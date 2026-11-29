@@ -237,9 +237,14 @@ void TINEarthworkCalculator::triangulate_design(
     }
     origin_ = {ox, oy};
 
-    std::vector<SurveyPoint> base;
-    base.reserve(uniq.size());
-    for (int idx : uniq) base.push_back(points_[idx]);
+    std::vector<SurveyPoint> base_local;
+    base_local.reserve(uniq.size());
+    for (int idx : uniq) {
+        SurveyPoint pt = points_[idx];
+        pt.x -= ox;
+        pt.y -= oy;
+        base_local.push_back(std::move(pt));
+    }
 
     std::vector<Breakline> local_bl;
     breakline_polylines_.clear();
@@ -258,12 +263,6 @@ void TINEarthworkCalculator::triangulate_design(
         }
         breakline_polylines_.push_back(std::move(poly));
         local_bl.push_back(std::move(copy));
-    }
-
-    std::vector<SurveyPoint> base_local = base;
-    for (auto& pt : base_local) {
-        pt.x -= ox;
-        pt.y -= oy;
     }
 
     auto cdt = build_constrained_delaunay(base_local, local_bl, DUPLICATE_TOL);

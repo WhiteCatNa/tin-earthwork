@@ -68,19 +68,28 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
 
     // 空间蛇形网格排序：相邻插入点在平面上高度局域，保证三角形行走 Locate 仅需 O(1) 步
     const int G = std::clamp(static_cast<int>(std::sqrt(static_cast<double>(n))), 4, 256);
-    std::vector<int> order(n);
-    std::iota(order.begin(), order.end(), 0);
-    std::sort(order.begin(), order.end(), [&](int i, int j) {
-        int gy_i = std::clamp(static_cast<int>(norm[i].y * G), 0, G - 1);
-        int gy_j = std::clamp(static_cast<int>(norm[j].y * G), 0, G - 1);
-        if (gy_i != gy_j) return gy_i < gy_j;
-        int gx_i = std::clamp(static_cast<int>(norm[i].x * G), 0, G - 1);
-        int gx_j = std::clamp(static_cast<int>(norm[j].x * G), 0, G - 1);
-        bool rev = (gy_i & 1) != 0;
-        if (gx_i != gx_j) return rev ? (gx_i > gx_j) : (gx_i < gx_j);
-        if (norm[i].x != norm[j].x) return rev ? (norm[i].x > norm[j].x) : (norm[i].x < norm[j].x);
-        return norm[i].y < norm[j].y;
+    struct SortItem {
+        int cell_key;
+        int gy;
+        int idx;
+    };
+    std::vector<SortItem> items(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        int gy = std::clamp(static_cast<int>(norm[i].y * G), 0, G - 1);
+        int gx = std::clamp(static_cast<int>(norm[i].x * G), 0, G - 1);
+        int col = (gy & 1) ? (G - 1 - gx) : gx;
+        items[static_cast<size_t>(i)] = {gy * G + col, gy, i};
+    }
+    std::sort(items.begin(), items.end(), [&](const SortItem& a, const SortItem& b) {
+        if (a.cell_key != b.cell_key) return a.cell_key < b.cell_key;
+        bool rev = (a.gy & 1) != 0;
+        if (norm[a.idx].x != norm[b.idx].x) {
+            return rev ? (norm[a.idx].x > norm[b.idx].x) : (norm[a.idx].x < norm[b.idx].x);
+        }
+        return norm[a.idx].y < norm[b.idx].y;
     });
+    std::vector<int> order(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) order[static_cast<size_t>(i)] = items[static_cast<size_t>(i)].idx;
 
     std::vector<LTri> tris;
     tris.reserve(static_cast<size_t>(n) * 2 + 8);
@@ -153,16 +162,23 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
         // 判断点是否近似落在某条边上：若共线则执行 2->4 剖分，避免产生零面积退化三角形
         const LTri tcopy = tris[static_cast<size_t>(cur)];
         int edge_k = -1;
-        double min_norm_d = 1e30;
+        double min_norm_d2 = 1e30;
         for (int k = 0; k < 3; ++k) {
+            if (tcopy.nb[k] < 0) continue;
             const XY& eu = norm[tcopy.v[(k + 1) % 3]];
             const XY& ev = norm[tcopy.v[(k + 2) % 3]];
-            double elen = std::hypot(ev.x - eu.x, ev.y - eu.y);
-            if (elen > 1e-14) {
-                double d = std::abs(orient2d(eu, ev, pt)) / elen;
-                if (d < 1e-11 && d < min_norm_d && tcopy.nb[k] >= 0) {
-                    min_norm_d = d;
-                    edge_k = k;
+            double edx = ev.x - eu.x;
+            double edy = ev.y - eu.y;
+            double elen2 = edx * edx + edy * edy;
+            if (elen2 > 1e-28) {
+                double o = orient2d(eu, ev, pt);
+                double o2 = o * o;
+                if (o2 < 1e-22 * elen2) {
+                    double d2 = o2 / elen2;
+                    if (d2 < min_norm_d2) {
+                        min_norm_d2 = d2;
+                        edge_k = k;
+                    }
                 }
             }
         }
@@ -717,7 +733,8 @@ void TinSurface::build(const std::vector<XY>& pts,
     simplices_ = simplices;
     nat_z_ = natural_z;
     des_z_ = design_z;
-    buckets_.clear();
+    cell_offsets_.clear();
+    cell_indices_.clear();
 
     if (pts_.empty() || simplices_.empty()) return;
 
@@ -735,42 +752,74 @@ void TinSurface::build(const std::vector<XY>& pts,
     double span_y = std::max(ymax_ - ymin_, 1e-6);
     cell_w_ = span_x / grid_res_;
     cell_h_ = span_y / grid_res_;
-    buckets_.assign(grid_res_ * grid_res_, {});
+    const double inv_cell_w = 1.0 / cell_w_;
+    const double inv_cell_h = 1.0 / cell_h_;
 
-    for (int ti = 0; ti < static_cast<int>(simplices_.size()); ++ti) {
-        const auto& t = simplices_[ti];
-        const XY& a = pts_[t.a];
-        const XY& b = pts_[t.b];
-        const XY& c = pts_[t.c];
+    const int num_cells = grid_res_ * grid_res_;
+    cell_offsets_.assign(static_cast<size_t>(num_cells + 1), 0);
+
+    struct TriBox {
+        int gx0, gx1, gy0, gy1;
+    };
+    const int nt = static_cast<int>(simplices_.size());
+    std::vector<TriBox> boxes(static_cast<size_t>(nt));
+
+    for (int ti = 0; ti < nt; ++ti) {
+        const auto& t = simplices_[static_cast<size_t>(ti)];
+        const XY& a = pts_[static_cast<size_t>(t.a)];
+        const XY& b = pts_[static_cast<size_t>(t.b)];
+        const XY& c = pts_[static_cast<size_t>(t.c)];
         double tx0 = std::min({a.x, b.x, c.x});
         double tx1 = std::max({a.x, b.x, c.x});
         double ty0 = std::min({a.y, b.y, c.y});
         double ty1 = std::max({a.y, b.y, c.y});
-        int gx0 = std::clamp(static_cast<int>((tx0 - xmin_) / cell_w_), 0, grid_res_ - 1);
-        int gx1 = std::clamp(static_cast<int>((tx1 - xmin_) / cell_w_), 0, grid_res_ - 1);
-        int gy0 = std::clamp(static_cast<int>((ty0 - ymin_) / cell_h_), 0, grid_res_ - 1);
-        int gy1 = std::clamp(static_cast<int>((ty1 - ymin_) / cell_h_), 0, grid_res_ - 1);
+        int gx0 = std::clamp(static_cast<int>((tx0 - xmin_) * inv_cell_w), 0, grid_res_ - 1);
+        int gx1 = std::clamp(static_cast<int>((tx1 - xmin_) * inv_cell_w), 0, grid_res_ - 1);
+        int gy0 = std::clamp(static_cast<int>((ty0 - ymin_) * inv_cell_h), 0, grid_res_ - 1);
+        int gy1 = std::clamp(static_cast<int>((ty1 - ymin_) * inv_cell_h), 0, grid_res_ - 1);
+        boxes[static_cast<size_t>(ti)] = {gx0, gx1, gy0, gy1};
         for (int gy = gy0; gy <= gy1; ++gy) {
+            const int row = gy * grid_res_;
             for (int gx = gx0; gx <= gx1; ++gx) {
-                buckets_[gy * grid_res_ + gx].push_back(ti);
+                ++cell_offsets_[static_cast<size_t>(row + gx + 1)];
+            }
+        }
+    }
+
+    for (int c = 1; c <= num_cells; ++c) {
+        cell_offsets_[static_cast<size_t>(c)] += cell_offsets_[static_cast<size_t>(c - 1)];
+    }
+    cell_indices_.resize(static_cast<size_t>(cell_offsets_[static_cast<size_t>(num_cells)]));
+    std::vector<int> write_pos = cell_offsets_;
+
+    for (int ti = 0; ti < nt; ++ti) {
+        const auto& box = boxes[static_cast<size_t>(ti)];
+        for (int gy = box.gy0; gy <= box.gy1; ++gy) {
+            const int row = gy * grid_res_;
+            for (int gx = box.gx0; gx <= box.gx1; ++gx) {
+                const int pos = write_pos[static_cast<size_t>(row + gx)]++;
+                cell_indices_[static_cast<size_t>(pos)] = ti;
             }
         }
     }
 }
 
 int TinSurface::find_simplex(double x, double y, double& w0, double& w1, double& w2) const {
-    if (simplices_.empty()) return -1;
+    if (simplices_.empty() || cell_offsets_.empty()) return -1;
     if (x < xmin_ - 1e-6 || x > xmax_ + 1e-6 || y < ymin_ - 1e-6 || y > ymax_ + 1e-6) {
         return -1;
     }
     int gx = std::clamp(static_cast<int>((x - xmin_) / cell_w_), 0, grid_res_ - 1);
     int gy = std::clamp(static_cast<int>((y - ymin_) / cell_h_), 0, grid_res_ - 1);
-    const auto& cand = buckets_[gy * grid_res_ + gx];
-    for (int ti : cand) {
-        const auto& t = simplices_[ti];
-        const XY& a = pts_[t.a];
-        const XY& b = pts_[t.b];
-        const XY& c = pts_[t.c];
+    const int cell = gy * grid_res_ + gx;
+    const int begin = cell_offsets_[static_cast<size_t>(cell)];
+    const int end = cell_offsets_[static_cast<size_t>(cell + 1)];
+    for (int idx = begin; idx < end; ++idx) {
+        const int ti = cell_indices_[static_cast<size_t>(idx)];
+        const auto& t = simplices_[static_cast<size_t>(ti)];
+        const XY& a = pts_[static_cast<size_t>(t.a)];
+        const XY& b = pts_[static_cast<size_t>(t.b)];
+        const XY& c = pts_[static_cast<size_t>(t.c)];
         double denom = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
         if (std::abs(denom) <= 1e-18) continue;
         double u = ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / denom;

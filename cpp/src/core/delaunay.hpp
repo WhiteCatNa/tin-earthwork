@@ -62,7 +62,8 @@ private:
     double xmin_ = 0.0, ymin_ = 0.0, xmax_ = 0.0, ymax_ = 0.0;
     double cell_w_ = 1.0, cell_h_ = 1.0;
     int grid_res_ = 1;
-    std::vector<std::vector<int>> buckets_;
+    std::vector<int> cell_offsets_;
+    std::vector<int> cell_indices_;
 };
 
 } // namespace tin

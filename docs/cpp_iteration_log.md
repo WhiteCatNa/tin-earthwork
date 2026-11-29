@@ -496,3 +496,30 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - 空间索引实测加速比 **3,966.02x**，`50,176` 测点 TIN 全流程耗时 **5.83 ms**；
   - **v3.0 / v4.0 / v5.0 / v6.0 四大北极星榜单全部达到 100.00 / 100.00**。
 - **下一步持续迭代方向**：进入 `v6.5.0`（ASan+UBSan 全量内存与未定义行为审计、`README.md` 与版本总表定稿，完成 v6.0 收官发布）。
+
+---
+
+## Iteration 28 — 核心构网提速、v6.0 全栈 ASan+UBSan 审计与文档定稿 (v6.5.0)
+
+- **改进与新增内容**：
+  - **核心 TIN 构网与插值性能进一步提速（`cpp/src/core/delaunay.hpp`、`cpp/src/core/delaunay.cpp`、`cpp/src/core/calculator.cpp`）**：
+    - `TinSurface` 由 `std::vector<std::vector<int>> buckets_` 重构为紧凑扁平 CSR 索引（`cell_offsets_` + `cell_indices_`），消除千级独立堆分配；
+    - `build_delaunay` 预计算蛇形排序单元键 `SortItem` 并以无 `hypot` 平方距离判断边共线性；
+    - `TINEarthworkCalculator::triangulate_design` 消除冗余全量测点拷贝；
+    - Release 实测 `1,000` 测点构网算量从 `1.58 ms` 降至 **`1.14 ms`**，`10,201` 测点从 `11.58 ms` 降至 **`8.98 ms`**，`50,176` 测点耗时 **`5.60 ms`**，`TriangleSpatialIndex` 加速比 **`3,632.87×`**。
+  - **全栈 ASan + UBSan 消毒器安全审计（`RelWithDebInfo`）**：
+    - 使用 `-fsanitize=address,undefined -fno-omit-frame-pointer` 全量编译构建 `tin_earthwork_core`、`tin_earthwork_ui_lib`、`tin_earthwork_cass`、`tin_earthwork_cli` 及 4 套测试套件；
+    - `ctest --test-dir cpp/build_asan --output-on-failure` 全量通过（`4/4 Passed`，总耗时 `25.64 s`：`tin_earthwork_core_tests` 2.70 s、`tin_earthwork_ui_tests` 9.21 s、`tin_earthwork_ai_benchmark` 8.59 s、`tin_earthwork_cli_smoke` 5.14 s），零内存越界、零内存泄漏、零未定义行为；审计后已清理临时 `cpp/build_asan` 目录。
+  - **文档全面同步定稿（`README.md`）**：
+    - 更新版本至 `v6.5.0`，完整补充 macOS Cocoa + Metal Retina 工作站、工业 CAD 石墨灰主题与全局万物悬停探针、三维岩土分层造价（`GEOSTRATA`）、Bishop 圆弧稳定分析（`BISHOP`）、LandXML 1.2 / Wavefront OBJ / Binary STL 导出、`O(1)` CSR `TriangleSpatialIndex` 与 50k 测点实测数据以及四榜评测构建指南。
+- **`v6.1.0` → `v6.5.0` 四榜北极星评分演进总表**：
+
+| 版本 | 核心里程碑 | v3.0 评分 | v4.0 评分 | v5.0 评分 | v6.0 评分 | 关键实测指标 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| `v6.1.0` | `ITERATION_GOAL_V6.md` 设立 + 岩土分层造价 + Bishop 边坡稳态（Test 42） | 100.00 | 100.00 | 100.00 | 40.00 | `bishop_ms = 2.20 ms`（`Dim 1 = 25/25`） |
+| `v6.2.0` | LandXML 1.2 / OBJ / Binary STL 导出 + 3D 视口悬停拾取与工程叠层（Test 43） | 100.00 | 100.00 | 100.00 | 67.00 | `Dim 2 = 25/25`，`0` 警告 |
+| `v6.3.0` | `O(1)` CSR `TriangleSpatialIndex` + 50,176 点基准（Test 44） | 100.00 | 100.00 | 100.00 | 88.00 | 加速 **3,104.81×**，`50k = 5.71 ms` |
+| `v6.4.0` | Tab 6 分层造价栈图 + Bishop 圆弧剖面 + 导出菜单与 CLI 扩展 | 100.00 | 100.00 | 100.00 | 100.00 | 加速 **3,966.02×**，`50k = 5.83 ms` |
+| `v6.5.0` | `TinSurface` 扁平 CSR + 构网提速 + 全栈 ASan+UBSan 审计 + 文档定稿 | 100.00 | 100.00 | 100.00 | 100.00 | `1k = 1.14 ms`，`10k = 8.98 ms`，ASan 4/4 PASS |
+
+- **收官结论**：`TIN-CASS-ENG v6.0` 全周期圆满收官，`v3.0 / v4.0 / v5.0 / v6.0` 四榜均稳居 **100.00 / 100.00** 满分。
