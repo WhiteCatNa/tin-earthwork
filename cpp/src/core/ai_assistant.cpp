@@ -196,6 +196,26 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::RunHelmert;
         return out;
     }
+    if (up == "TRENCH" || up == "PIPETRENCH" || up == "PIPE") {
+        out.action = AssistantAction::RunTrench;
+        return out;
+    }
+    if (up == "PROGRESS" || up == "AUDIT" || up == "SETTLE") {
+        out.action = AssistantAction::RunProgressAudit;
+        return out;
+    }
+    if (up == "STOCKPILE" || up == "HEAP" || up == "PILE") {
+        out.action = AssistantAction::RunStockpile;
+        return out;
+    }
+    if (up == "VIEWSHED" || up == "LOS") {
+        out.action = AssistantAction::RunViewshed;
+        return out;
+    }
+    if (up == "SOLAR" || up == "ASPECT" || up == "PV") {
+        out.action = AssistantAction::RunSolar;
+        return out;
+    }
     if (up == "DIAG" || up == "ANOMALY" || up == "CHECK" || up == "AI") {
         out.action = AssistantAction::RunDiagnostics;
         return out;
@@ -338,6 +358,10 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
     }
     if (up == "EXP_STAKEOUT" || up == "EXPORT_STAKEOUT") {
         out.action = AssistantAction::ExportStakeoutCsv;
+        return out;
+    }
+    if (up == "EXP_TRENCH" || up == "EXPORT_TRENCH") {
+        out.action = AssistantAction::ExportTrenchCsv;
         return out;
     }
     if (up == "IMPORT_LANDXML" || up == "IMP_XML") {
@@ -509,7 +533,36 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.reply = "AI助手: 求解挖填零平衡设计标高 H0";
         return out;
     }
-    if (contains_any(lo, {"基坑", "沟槽", "开挖算量", "马道", "pit", "trench", "excavation pit"})) {
+    if (contains_any(lo, {"导出管沟", "export trench"})) {
+        out.action = AssistantAction::ExportTrenchCsv;
+        return out;
+    }
+    if (contains_any(lo, {"管沟", "排水沟开挖", "电缆沟", "pipe trench", "trench"})) {
+        out.action = AssistantAction::RunTrench;
+        out.reply = "AI助手: 执行市政管沟开挖/回填/超深支护计算";
+        return out;
+    }
+    if (contains_any(lo, {"进度结算", "两期进度", "超挖", "进度审计", "progress audit", "over-excavation"})) {
+        out.action = AssistantAction::RunProgressAudit;
+        out.reply = "AI助手: 执行两期实测地形动态进度结算与超挖审计";
+        return out;
+    }
+    if (contains_any(lo, {"料堆", "渣土堆", "煤堆", "砂石堆", "stockpile"})) {
+        out.action = AssistantAction::RunStockpile;
+        out.reply = "AI助手: 执行斜坡基底料堆体体积与价值测算";
+        return out;
+    }
+    if (contains_any(lo, {"通视", "视域", "视线遮挡", "viewshed", "line of sight"})) {
+        out.action = AssistantAction::RunViewshed;
+        out.reply = "AI助手: 执行两点通视剖面与 360° 视域覆盖分析";
+        return out;
+    }
+    if (contains_any(lo, {"光伏", "坡向", "太阳能", "日照", "solar", "aspect rose"})) {
+        out.action = AssistantAction::RunSolar;
+        out.reply = "AI助手: 执行光伏场区坡向玫瑰与适建性评估";
+        return out;
+    }
+    if (contains_any(lo, {"基坑", "沟槽", "开挖算量", "马道", "pit", "excavation pit"})) {
         out.action = AssistantAction::RunPit;
         out.reply = "AI助手: 执行多级放坡基坑/沟槽开挖土方估算";
         return out;
@@ -726,10 +779,10 @@ std::vector<std::string> suggest_command_completions(const std::string& prefix) 
     static const char* kCommands[] = {
         "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH", "BISHOP", "BOXQUERY",
         "CALC", "CARBON", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "CORRIDOR", "DARK", "DAT",
-        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_DEM", "EXP_GEOJSON", "EXP_GLB", "EXP_REC", "EXP_STAKEOUT", "FITPLANE", "FLEET", "GEOJSON", "GEOSTRATA", "GLB", "GRID", "H0", "HAUL",
-        "HELP", "HELMERT", "HTMLRPT", "IMPORT_DEM", "IMPORT_LANDXML", "LANDXML", "LIGHT", "MEASURE", "MULTIBENCH", "OBJ", "OPT", "OUTLINE", "PAD", "PARETO", "PIT", "PROFILE",
-        "QUERYPT", "REDO", "RUNOFF", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "STABILITY", "STAKEOUT", "STL", "STORAGE", "STORMWATER", "STRATA", "SWAP", "THIN", "UNCERT",
-        "UNDO", "WALL", "ZE", "2D", "3D"
+        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_DEM", "EXP_GEOJSON", "EXP_GLB", "EXP_REC", "EXP_STAKEOUT", "EXP_TRENCH", "FITPLANE", "FLEET", "GEOJSON", "GEOSTRATA", "GLB", "GRID", "H0", "HAUL",
+        "HELP", "HELMERT", "HTMLRPT", "IMPORT_DEM", "IMPORT_LANDXML", "LANDXML", "LIGHT", "LOS", "MEASURE", "MULTIBENCH", "OBJ", "OPT", "OUTLINE", "PAD", "PARETO", "PIT", "PROFILE", "PROGRESS",
+        "QUERYPT", "REDO", "RUNOFF", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "SOLAR", "STABILITY", "STAKEOUT", "STL", "STOCKPILE", "STORAGE", "STORMWATER", "STRATA", "SWAP", "THIN", "TRENCH", "UNCERT",
+        "UNDO", "VIEWSHED", "WALL", "ZE", "2D", "3D"
     };
     std::string up = upper_str(trim_str(prefix));
     std::vector<std::string> matches;

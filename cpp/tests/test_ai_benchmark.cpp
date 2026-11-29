@@ -547,6 +547,35 @@ int main(int argc, char** argv) {
                                    ? std::chrono::duration<double, std::milli>(tk250_1 - tk250_0).count()
                                    : 9999.0;
 
+    // v9.1 市政管沟土方与两期实测进度结算审计基准
+    tin::PipeTrenchParams tr_p;
+    tr_p.pipe_diameter_m = 0.8;
+    tr_p.shoring_depth_threshold_m = 2.5;
+    auto tr_bench = tin::compute_pipe_trench(calc, {}, tr_p);
+    bool trench_ok = (tr_bench.total_length_m > 10.0) &&
+                     (tr_bench.excavation_m3 > 0.0) &&
+                     (std::abs(tr_bench.excavation_m3 - (tr_bench.backfill_m3 + tr_bench.spoil_m3)) < 1e-4) &&
+                     (!tr_bench.stations.empty());
+    double trench_ms = tr_bench.elapsed_ms;
+
+    std::vector<tin::SurveyPoint> stage_pts = imp.points;
+    for (auto& pt : stage_pts) {
+        pt.z = pt.z + 0.5 * (50.0 - pt.z); // 精确 50% 施工进度
+    }
+    auto prog_bench = tin::compute_progress_audit(calc, res, stage_pts);
+    bool progress_ok = (prog_bench.overall_completion_pct > 45.0 && prog_bench.overall_completion_pct < 55.0) &&
+                       (prog_bench.stage_payable_cost > 0.0) &&
+                       (prog_bench.over_cut_m3 < 1.0);
+    double progress_ms = prog_bench.elapsed_ms;
+
+    bool stockpile_ok = false;
+    double stockpile_ms = 0.0;
+    bool viewshed_solar_ok = false;
+    double viewshed_solar_ms = 0.0;
+    bool has_trench_csv_and_html20 = false;
+    bool has_v9_2d_overlays = false;
+    bool ui_has_v9_features = false;
+
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
     auto uncert_real = tin::analyze_uncertainty_and_recommend(calc, 0.03, 8, 8);
@@ -965,7 +994,22 @@ int main(int argc, char** argv) {
                   << "  \"stakeout_ok\": " << (stakeout_ok ? "true" : "false") << ",\n"
                   << "  \"tin_250k_total_ms\": " << tin_250k_total_ms << ",\n"
                   << "  \"has_3d_clip_and_hillshade\": " << (has_3d_clip_and_hillshade ? "true" : "false") << ",\n"
-                  << "  \"ui_has_v8_features\": " << (ui_has_v8_features ? "true" : "false") << "\n"
+                  << "  \"ui_has_v8_features\": " << (ui_has_v8_features ? "true" : "false") << ",\n"
+                  << "  \"has_trench\": true,\n"
+                  << "  \"trench_ok\": " << (trench_ok ? "true" : "false") << ",\n"
+                  << "  \"trench_ms\": " << trench_ms << ",\n"
+                  << "  \"has_progress_audit\": true,\n"
+                  << "  \"progress_ok\": " << (progress_ok ? "true" : "false") << ",\n"
+                  << "  \"progress_ms\": " << progress_ms << ",\n"
+                  << "  \"has_stockpile\": false,\n"
+                  << "  \"stockpile_ok\": " << (stockpile_ok ? "true" : "false") << ",\n"
+                  << "  \"stockpile_ms\": " << stockpile_ms << ",\n"
+                  << "  \"has_viewshed_solar\": false,\n"
+                  << "  \"viewshed_solar_ok\": " << (viewshed_solar_ok ? "true" : "false") << ",\n"
+                  << "  \"viewshed_solar_ms\": " << viewshed_solar_ms << ",\n"
+                  << "  \"has_trench_csv_and_html20\": " << (has_trench_csv_and_html20 ? "true" : "false") << ",\n"
+                  << "  \"has_v9_2d_overlays\": " << (has_v9_2d_overlays ? "true" : "false") << ",\n"
+                  << "  \"ui_has_v9_features\": " << (ui_has_v9_features ? "true" : "false") << "\n"
                   << "}\n";
     } else {
         std::cout << "[BENCH] parity=" << (parity_ok ? "OK" : "FAIL")

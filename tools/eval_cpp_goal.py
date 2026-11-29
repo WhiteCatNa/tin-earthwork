@@ -443,6 +443,83 @@ def compute_scores_v8(m: dict, ctest_ok: bool, warnings: int) -> dict:
     }
 
 
+def compute_scores_v9(m: dict, ctest_ok: bool, warnings: int) -> dict:
+    # 1. Pipe Trench Earthwork & Two-Stage Progress Audit (25 pts)
+    s_tr = 0.0
+    if m.get("has_trench"):
+        s_tr += 5.0
+        if m.get("trench_ok"):
+            s_tr += 5.0
+        tms = float(m.get("trench_ms", 999.0))
+        if tms <= 10.0:
+            s_tr += 2.0
+        elif tms <= 30.0:
+            s_tr += round(2.0 * (30.0 - tms) / 20.0, 2)
+    s_pr = 0.0
+    if m.get("has_progress_audit"):
+        s_pr += 5.0
+        if m.get("progress_ok"):
+            s_pr += 5.0
+        pms = float(m.get("progress_ms", 999.0))
+        if pms <= 25.0:
+            s_pr += 3.0
+        elif pms <= 60.0:
+            s_pr += round(3.0 * (60.0 - pms) / 35.0, 2)
+    dim1 = round(s_tr + s_pr, 2)
+
+    # 2. Stockpile Volume & 360 Viewshed / Solar Suitability (25 pts)
+    s_sp = 0.0
+    if m.get("has_stockpile"):
+        s_sp += 5.0
+        if m.get("stockpile_ok"):
+            s_sp += 5.0
+        sp_ms = float(m.get("stockpile_ms", 999.0))
+        if sp_ms <= 15.0:
+            s_sp += 2.0
+        elif sp_ms <= 40.0:
+            s_sp += round(2.0 * (40.0 - sp_ms) / 25.0, 2)
+    s_vs = 0.0
+    if m.get("has_viewshed_solar"):
+        s_vs += 5.0
+        if m.get("viewshed_solar_ok"):
+            s_vs += 5.0
+        vs_ms = float(m.get("viewshed_solar_ms", 999.0))
+        if vs_ms <= 20.0:
+            s_vs += 3.0
+        elif vs_ms <= 50.0:
+            s_vs += round(3.0 * (50.0 - vs_ms) / 30.0, 2)
+    dim2 = round(s_sp + s_vs, 2)
+
+    # 3. 2D Solar Suitability / v9 Overlays, 20-Sec HTML & Trench CSV / CLI v9 (20 pts)
+    s_io9 = 10.0 if m.get("has_trench_csv_and_html20") else 0.0
+    s_cad9 = 10.0 if m.get("has_v9_2d_overlays") else 0.0
+    dim3 = round(s_io9 + s_cad9, 2)
+
+    # 4. Workstation v9 UI/UX & Interactive Polar/Profile Charts (20 pts)
+    s_ui8 = 8.0 if (m.get("ui_ok") and m.get("ui_has_v8_features") and ctest_ok) else 0.0
+    s_ui9 = 12.0 if m.get("ui_has_v9_features") else 0.0
+    dim4 = round(s_ui8 + s_ui9, 2)
+
+    # 5. Engineering Audit & v9 Recursive Iteration Proof (10 pts)
+    s_warn = 4.0 if warnings == 0 else max(0.0, 4.0 - 0.5 * warnings)
+    s_cross = 3.0 if ((CPP_DIR / "ITERATION_GOAL_V9.md").exists() and (CPP_DIR / "CMakeLists.txt").exists()) else 0.0
+    iter_rounds = 0
+    if ITER_LOG.exists():
+        txt = ITER_LOG.read_text(encoding="utf-8", errors="ignore")
+        iter_rounds = min(3, len(re.findall(r"v9\.[1-9]\d*\.\d+", txt)))
+    dim5 = round(s_warn + s_cross + float(iter_rounds), 2)
+
+    total = round(dim1 + dim2 + dim3 + dim4 + dim5, 2)
+    return {
+        "trench_progress_eng": dim1,
+        "stockpile_viewshed_solar": dim2,
+        "cad_v9_overlays_io": dim3,
+        "workstation_v9_ux": dim4,
+        "engineering_audit_v9": dim5,
+        "total": total,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-build", action="store_true")
@@ -478,6 +555,7 @@ def main():
     scores_v6 = compute_scores_v6(metrics, ctest_ok, warnings)
     scores_v7 = compute_scores_v7(metrics, ctest_ok, warnings)
     scores_v8 = compute_scores_v8(metrics, ctest_ok, warnings)
+    scores_v9 = compute_scores_v9(metrics, ctest_ok, warnings)
 
     print("=" * 68)
     print("TIN-CASS-AI-UI v3.0 — Regression Guard Scorecard")
@@ -539,12 +617,22 @@ def main():
     print(f"5. Engineering & Iteration  : {scores_v8['engineering_audit_v8']:5.2f} / 10.00  (target >=  9.0)")
     print("-" * 68)
     print(f"TOTAL SCORE (v8.0)          : {scores_v8['total']:5.2f} / 100.00 (TARGET >= 96.00)")
+    print("=" * 68)
+    print("TIN-CASS-PRO v9.0 — Municipal, Progress & Geospatial Scorecard")
+    print("=" * 68)
+    print(f"1. Pipe Trench & Progress   : {scores_v9['trench_progress_eng']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"2. Stockpile, LOS & Solar   : {scores_v9['stockpile_viewshed_solar']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"3. 2D Overlays & HTML20/CLI : {scores_v9['cad_v9_overlays_io']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"4. Pro CASS v9.0 UI/UX      : {scores_v9['workstation_v9_ux']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"5. Engineering & Iteration  : {scores_v9['engineering_audit_v9']:5.2f} / 10.00  (target >=  9.0)")
+    print("-" * 68)
+    print(f"TOTAL SCORE (v9.0)          : {scores_v9['total']:5.2f} / 100.00 (TARGET >= 96.00)")
     print(f"Warnings (project src/tests): {warnings} | CTest: {'PASS' if ctest_ok else 'FAIL'}")
     print("Raw metrics:", json.dumps(metrics, ensure_ascii=False))
     print("=" * 68)
 
     if args.json_out:
-        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5, "scores_v6": scores_v6, "scores_v7": scores_v7, "scores_v8": scores_v8}, indent=2), encoding="utf-8")
+        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5, "scores_v6": scores_v6, "scores_v7": scores_v7, "scores_v8": scores_v8, "scores_v9": scores_v9}, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

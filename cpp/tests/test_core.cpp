@@ -1769,6 +1769,78 @@ int main(int argc, char** argv) {
         check_true(total_ms < k250kLimitMs, "250,000-pt true end-to-end TIN completes <= 260 ms");
     });
 
+    run_test("51_v9_pipe_trench_and_progress_audit", [&]() {
+        // 1) 市政管沟开挖、回填、垫层与超深支护（解析比对）
+        auto flat_pts = make_grid_points(11, 11, 10.0, [](double, double) {
+            return 25.0;
+        });
+        tin::TINEarthworkCalculator calc_tr(25.0);
+        calc_tr.add_points(flat_pts);
+        calc_tr.build_tin();
+        calc_tr.calculate_volumes();
+
+        tin::PipeTrenchParams tp;
+        tp.pipe_diameter_m = 0.8;
+        tp.bedding_thickness_m = 0.2;
+        tp.work_width_each_side_m = 0.5;
+        tp.side_slope_ratio = 0.5;
+        tp.shoring_depth_threshold_m = 5.0;
+        tp.auto_invert_from_cover = false;
+        tp.start_invert_z = 22.7; // trench_bottom_z = 22.5 -> constant depth = 2.5 m
+        tp.pipe_slope_pct = 0.0;
+        tp.sample_step_m = 5.0;
+
+        auto tr = tin::compute_pipe_trench(calc_tr, {{10.0, 50.0}, {90.0, 50.0}}, tp);
+        double bw = 0.8 + 2.0 * 0.5;
+        double tw = bw + 2.0 * 0.5 * 2.5;
+        double exp_exc = 0.5 * (bw + tw) * 2.5 * 80.0;
+        check_near(tr.total_length_m, 80.0, 1e-6, "Pipe trench length exact 80m");
+        check_near(tr.excavation_m3, exp_exc, 1e-3, "Pipe trench trapezoidal excavation matches analytical formula");
+        check_near(tr.excavation_m3, tr.backfill_m3 + tr.spoil_m3, 1e-6, "Pipe trench spoil conservation");
+        check_true(tr.shoring_area_m2 == 0.0, "Shallow trench (<5m) needs no shoring");
+
+        // 超深支护分支（threshold = 2.0 < 2.5m）
+        tp.shoring_depth_threshold_m = 2.0;
+        auto tr_shored = tin::compute_pipe_trench(calc_tr, {{10.0, 50.0}, {90.0, 50.0}}, tp);
+        check_near(tr_shored.excavation_m3, bw * 2.5 * 80.0, 1e-3, "Shored trench vertical excavation matches rectangle");
+        check_near(tr_shored.shoring_area_m2, 2.0 * 2.5 * 80.0, 1e-3, "Shored trench double-wall area exact");
+
+        auto tmp = std::filesystem::temp_directory_path() / L"tin_earthwork_cpp_tests";
+        std::filesystem::create_directories(tmp);
+        std::string tr_csv = tin::wide_to_utf8((tmp / L"v9_trench.csv").wstring());
+        tin::export_trench_csv(tr_shored, tr_csv);
+        std::ifstream ifs(std::filesystem::path(tin::utf8_to_wide(tr_csv)), std::ios::binary);
+        std::string csv((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        check_true(csv.rfind("\xEF\xBB\xBF", 0) == 0 &&
+                   csv.find("开挖深度(m)") != std::string::npos &&
+                   csv.find("是") != std::string::npos,
+                   "Trench CSV exports UTF-8 BOM, headers and shored flags");
+
+        // 2) 两期实测进度结算与超挖审计（原地面 Z=24, 设计 Z=20 -> 计划挖深 4m）
+        auto orig_pts = make_grid_points(11, 11, 10.0, [](double, double) {
+            return 24.0;
+        });
+        tin::TINEarthworkCalculator calc_orig(20.0);
+        calc_orig.add_points(orig_pts);
+        auto res_orig = calc_orig.run_full_calculation();
+
+        auto half_pts = make_grid_points(11, 11, 10.0, [](double, double) {
+            return 22.0; // 恰挖 50% (2m / 4m)
+        });
+        auto prog50 = tin::compute_progress_audit(calc_orig, res_orig, half_pts);
+        check_near(prog50.cut_completion_pct, 50.0, 1.0, "Half-excavated terrain yields 50% completion");
+        check_near(prog50.over_cut_m3, 0.0, 1e-2, "Half-excavated terrain yields zero over-cut");
+
+        auto over_pts = make_grid_points(11, 11, 10.0, [](double, double) {
+            return 19.5; // 超挖 0.5 m（计划仅 4m，实挖 4.5m）
+        });
+        auto prog_over = tin::compute_progress_audit(calc_orig, res_orig, over_pts);
+        double expected_over_cut = 100.0 * 100.0 * 0.5;
+        double expected_payable = 100.0 * 100.0 * 4.0;
+        check_near(prog_over.over_cut_m3, expected_over_cut, 5.0, "0.5m over-excavation volume detected accurately");
+        check_near(prog_over.payable_cut_m3, expected_payable, 5.0, "Payable cut excludes contractor over-excavation");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

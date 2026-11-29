@@ -2524,4 +2524,18 @@ void export_stakeout_csv(const StakeoutTableResult& stakeout, const std::string&
     write_utf8_text(utf8_path, os.str(), true);
 }
 
+void export_trench_csv(const PipeTrenchResult& trench, const std::string& utf8_path) {
+    std::ostringstream os;
+    os << std::fixed << std::setprecision(4);
+    os << "桩号(m),东坐标X(m),北坐标Y(m),原地面Z(m),管内底Z(m),沟槽底Z(m),开挖深度(m),管顶覆土(m),槽底宽(m),槽顶宽(m),断面开挖(m2),断面回填(m2),支护\n";
+    for (const auto& st : trench.stations) {
+        os << st.chainage << "," << st.x << "," << st.y << ","
+           << st.natural_z << "," << st.invert_z << "," << st.trench_bottom_z << ","
+           << st.depth_m << "," << st.cover_m << "," << st.bottom_width_m << ","
+           << st.top_width_m << "," << st.excavation_area_m2 << ","
+           << st.backfill_area_m2 << "," << (st.shored ? "是" : "否") << "\n";
+    }
+    write_utf8_text(utf8_path, os.str(), true);
+}
+
 } // namespace tin

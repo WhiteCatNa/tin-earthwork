@@ -2554,4 +2554,248 @@ StakeoutTableResult generate_stakeout_table(
     return out;
 }
 
+PipeTrenchResult compute_pipe_trench(
+    const TINEarthworkCalculator& calc,
+    const std::vector<XY>& alignment,
+    const PipeTrenchParams& params) {
+    auto t0 = std::chrono::steady_clock::now();
+    PipeTrenchResult out;
+    out.min_cover_m = 1e9;
+    out.cover_ok = true;
+
+    if (!calc.has_tin() || calc.points().size() < 3) {
+        out.summary = "请先导入地形测点并构建 TIN 曲面，再计算市政管沟土方";
+        out.min_cover_m = 0.0;
+        return out;
+    }
+
+    std::vector<XY> line = alignment;
+    if (line.size() < 2) {
+        double xmin = 1e18, xmax = -1e18, ymin = 1e18, ymax = -1e18;
+        for (const auto& pt : calc.points()) {
+            xmin = std::min(xmin, pt.x);
+            xmax = std::max(xmax, pt.x);
+            ymin = std::min(ymin, pt.y);
+            ymax = std::max(ymax, pt.y);
+        }
+        double ym = 0.5 * (ymin + ymax);
+        double dx = std::max(1.0, xmax - xmin);
+        line = {{xmin + 0.2 * dx, ym}, {xmin + 0.8 * dx, ym}};
+    }
+    out.alignment = line;
+
+    double step = std::clamp(params.sample_step_m, 1.0, 50.0);
+    double d = std::max(0.1, params.pipe_diameter_m);
+    double bw = d + 2.0 * std::max(0.1, params.work_width_each_side_m);
+    constexpr double kPi = 3.14159265358979323846;
+    double pipe_area = kPi * 0.25 * d * d;
+
+    struct RawPt {
+        double chainage = 0.0;
+        double x = 0.0;
+        double y = 0.0;
+    };
+    std::vector<RawPt> raw_samples;
+    double cum_s = 0.0;
+    raw_samples.push_back({0.0, line.front().x, line.front().y});
+    for (size_t i = 0; i + 1 < line.size(); ++i) {
+        double dx = line[i + 1].x - line[i].x;
+        double dy = line[i + 1].y - line[i].y;
+        double seg_len = std::hypot(dx, dy);
+        if (seg_len <= 1e-9) continue;
+        int nsub = std::max(1, static_cast<int>(std::ceil(seg_len / step)));
+        for (int k = 1; k <= nsub; ++k) {
+            double u = static_cast<double>(k) / static_cast<double>(nsub);
+            raw_samples.push_back({cum_s + u * seg_len, line[i].x + u * dx, line[i].y + u * dy});
+        }
+        cum_s += seg_len;
+    }
+    out.total_length_m = cum_s;
+    if (raw_samples.size() < 2 || cum_s <= 1e-9) {
+        out.summary = "管线平面中心线过短，无法计算管沟土方";
+        out.min_cover_m = 0.0;
+        return out;
+    }
+
+    double first_nat_z = std::get<0>(calc.sample_surface(raw_samples.front().x, raw_samples.front().y, true));
+    double start_inv = params.auto_invert_from_cover
+                           ? (first_nat_z - params.min_cover_m - d)
+                           : params.start_invert_z;
+
+    out.stations.reserve(raw_samples.size());
+    double depth_sum = 0.0;
+    for (const auto& rs : raw_samples) {
+        PipeTrenchStation st;
+        st.chainage = rs.chainage;
+        st.x = rs.x;
+        st.y = rs.y;
+        st.natural_z = std::get<0>(calc.sample_surface(rs.x, rs.y, true));
+        st.invert_z = start_inv - rs.chainage * (params.pipe_slope_pct / 100.0);
+        st.trench_bottom_z = st.invert_z - params.bedding_thickness_m;
+        st.depth_m = std::max(0.0, st.natural_z - st.trench_bottom_z);
+        st.cover_m = st.natural_z - (st.invert_z + d);
+        st.shored = (st.depth_m > params.shoring_depth_threshold_m);
+        st.bottom_width_m = bw;
+        st.top_width_m = st.shored ? bw : (bw + 2.0 * params.side_slope_ratio * st.depth_m);
+        st.excavation_area_m2 = 0.5 * (st.bottom_width_m + st.top_width_m) * st.depth_m;
+        double bed_area = bw * std::min(params.bedding_thickness_m, st.depth_m);
+        double eff_pipe_area = (st.depth_m >= params.bedding_thickness_m + d) ? pipe_area : 0.0;
+        st.backfill_area_m2 = std::max(0.0, st.excavation_area_m2 - bed_area - eff_pipe_area);
+
+        out.max_depth_m = std::max(out.max_depth_m, st.depth_m);
+        out.min_cover_m = std::min(out.min_cover_m, st.cover_m);
+        if (st.cover_m + 1e-6 < params.min_cover_m) out.cover_ok = false;
+        depth_sum += st.depth_m;
+        out.stations.push_back(st);
+    }
+    out.avg_depth_m = depth_sum / static_cast<double>(out.stations.size());
+
+    for (size_t i = 1; i < out.stations.size(); ++i) {
+        const auto& a = out.stations[i - 1];
+        const auto& b = out.stations[i];
+        double ds = b.chainage - a.chainage;
+        if (ds <= 1e-9) continue;
+        out.excavation_m3 += 0.5 * (a.excavation_area_m2 + b.excavation_area_m2) * ds;
+        out.backfill_m3 += 0.5 * (a.backfill_area_m2 + b.backfill_area_m2) * ds;
+        double bed_a = bw * std::min(params.bedding_thickness_m, a.depth_m);
+        double bed_b = bw * std::min(params.bedding_thickness_m, b.depth_m);
+        out.bedding_m3 += 0.5 * (bed_a + bed_b) * ds;
+        double pa = (a.depth_m >= params.bedding_thickness_m + d) ? pipe_area : 0.0;
+        double pb = (b.depth_m >= params.bedding_thickness_m + d) ? pipe_area : 0.0;
+        out.pipe_displacement_m3 += 0.5 * (pa + pb) * ds;
+        if (a.shored || b.shored) {
+            out.shoring_area_m2 += 2.0 * 0.5 * (a.depth_m + b.depth_m) * ds;
+        }
+    }
+    out.spoil_m3 = std::max(0.0, out.excavation_m3 - out.backfill_m3);
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "市政管沟（长 " << out.total_length_m << "m, DN" << static_cast<int>(std::lround(d * 1000.0))
+        << "）：开挖 " << out.excavation_m3 << " m³，回填 " << out.backfill_m3
+        << " m³，弃土 " << out.spoil_m3 << " m³，双侧支护 " << out.shoring_area_m2
+        << " m²（最大挖深 " << out.max_depth_m << " m，最小覆土 " << out.min_cover_m << " m）";
+    out.summary = oss.str();
+    return out;
+}
+
+ProgressAuditResult compute_progress_audit(
+    const TINEarthworkCalculator& orig_calc,
+    const CalculationResult& orig_res,
+    const std::vector<SurveyPoint>& stage_pts,
+    const ProgressAuditParams& params) {
+    (void)orig_calc;
+    auto t0 = std::chrono::steady_clock::now();
+    ProgressAuditResult out;
+
+    if (orig_res.triangles.empty() || stage_pts.size() < 3) {
+        out.summary = "缺少原期计算三角网或后期收方测点，无法执行两期进度结算审计";
+        return out;
+    }
+
+    TINEarthworkCalculator stage_calc(0.0);
+    stage_calc.add_points(stage_pts);
+    stage_calc.build_tin();
+    CalculationResult stage_res = stage_calc.calculate_volumes();
+
+    TriangleSpatialIndex stage_idx;
+    stage_idx.build(stage_res);
+
+    constexpr double kWeights[4][3] = {
+        {0.5, 0.25, 0.25},
+        {0.25, 0.5, 0.25},
+        {0.25, 0.25, 0.5},
+        {1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0}
+    };
+
+    for (const auto& tri : orig_res.triangles) {
+        if (tri.is_boundary || tri.area <= 1e-12) continue;
+        double w_area = tri.area * 0.25;
+        out.evaluated_area_m2 += tri.area;
+
+        for (int q = 0; q < 4; ++q) {
+            double w0 = kWeights[q][0];
+            double w1 = kWeights[q][1];
+            double w2 = kWeights[q][2];
+
+            double qx = w0 * tri.p0.x + w1 * tri.p1.x + w2 * tri.p2.x;
+            double qy = w0 * tri.p0.y + w1 * tri.p1.y + w2 * tri.p2.y;
+            double z_orig = w0 * tri.p0.z + w1 * tri.p1.z + w2 * tri.p2.z;
+            double z_des = w0 * tri.p0.design_z + w1 * tri.p1.design_z + w2 * tri.p2.design_z;
+
+            double z_curr = z_orig;
+            if (auto hit = stage_idx.locate(qx, qy)) {
+                z_curr = hit->nat_z;
+            } else {
+                auto [nz, dz, valid] = stage_calc.sample_surface(qx, qy, true);
+                (void)dz;
+                if (valid && std::isfinite(nz)) z_curr = nz;
+            }
+            if (!std::isfinite(z_curr)) z_curr = z_orig;
+
+            if (z_orig >= z_des) {
+                double plan_c = z_orig - z_des;
+                out.planned_cut_m3 += plan_c * w_area;
+                if (z_curr <= z_orig) {
+                    double done_c = z_orig - z_curr;
+                    out.done_cut_m3 += done_c * w_area;
+                    if (z_curr < z_des) {
+                        out.over_cut_m3 += (z_des - z_curr) * w_area;
+                    } else {
+                        out.remaining_cut_m3 += (z_curr - z_des) * w_area;
+                    }
+                } else {
+                    out.over_fill_m3 += (z_curr - z_orig) * w_area;
+                    out.remaining_cut_m3 += plan_c * w_area;
+                }
+            } else {
+                double plan_f = z_des - z_orig;
+                out.planned_fill_m3 += plan_f * w_area;
+                if (z_curr >= z_orig) {
+                    double done_f = z_curr - z_orig;
+                    out.done_fill_m3 += done_f * w_area;
+                    if (z_curr > z_des) {
+                        out.over_fill_m3 += (z_curr - z_des) * w_area;
+                    } else {
+                        out.remaining_fill_m3 += (z_des - z_curr) * w_area;
+                    }
+                } else {
+                    out.over_cut_m3 += (z_orig - z_curr) * w_area;
+                    out.remaining_fill_m3 += plan_f * w_area;
+                }
+            }
+        }
+    }
+
+    out.payable_cut_m3 = std::max(0.0, out.done_cut_m3 - out.over_cut_m3);
+    out.payable_fill_m3 = std::max(0.0, out.done_fill_m3 - out.over_fill_m3);
+    out.cut_completion_pct = out.planned_cut_m3 > 1e-6
+                                 ? std::min(100.0, out.payable_cut_m3 / out.planned_cut_m3 * 100.0)
+                                 : 100.0;
+    out.fill_completion_pct = out.planned_fill_m3 > 1e-6
+                                  ? std::min(100.0, out.payable_fill_m3 / out.planned_fill_m3 * 100.0)
+                                  : 100.0;
+    double plan_sum = out.planned_cut_m3 + out.planned_fill_m3;
+    out.overall_completion_pct = plan_sum > 1e-6
+                                     ? std::min(100.0, (out.payable_cut_m3 + out.payable_fill_m3) / plan_sum * 100.0)
+                                     : 100.0;
+    out.stage_payable_cost = out.payable_cut_m3 * params.cut_unit_price +
+                             out.payable_fill_m3 * params.fill_unit_price;
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "两期进度结算审计：总体完工率 " << out.overall_completion_pct
+        << "%，应结算挖方 " << out.payable_cut_m3 << " m³ / 填方 " << out.payable_fill_m3
+        << " m³（核减超挖 " << out.over_cut_m3 << " m³ / 超填 " << out.over_fill_m3
+        << " m³），阶段应付工程款 ¥" << out.stage_payable_cost;
+    out.summary = oss.str();
+    return out;
+}
+
 } // namespace tin

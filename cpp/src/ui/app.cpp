@@ -1903,6 +1903,14 @@ void CassApp::execute_command(const std::string& raw_cmd) {
     case AssistantAction::ExportStakeoutCsv:
         action_export_stakeout_csv();
         break;
+    case AssistantAction::RunTrench:
+    case AssistantAction::RunProgressAudit:
+    case AssistantAction::RunStockpile:
+    case AssistantAction::RunViewshed:
+    case AssistantAction::RunSolar:
+    case AssistantAction::ExportTrenchCsv:
+        log_cmd("v9.x 专业工具即将于下阶段界面面板开放");
+        break;
     case AssistantAction::Undo:
         undo();
         break;

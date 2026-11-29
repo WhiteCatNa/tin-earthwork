@@ -708,3 +708,14 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   | `v8.5.0` | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | ASan+UBSan 4/4 全栈审计 PASS、`README.md` 与六榜定稿 (`Dim 5 = 10/10`) |
 - **收口状态**:
   - `TIN-CASS-ULTRA v8.0` 全周期达成：编译器 0 告警、ASan+UBSan 4/4 全绿、**`v3.0` ~ `v8.0` 六榜全部 100.00 / 100.00**。
+
+## Iteration 39 — v9.0 目标体系、市政管沟开挖支护与两期实测进度结算审计 (v9.1.0)
+- **修改文件**:
+  - `cpp/ITERATION_GOAL_V9.md` & `tools/eval_cpp_goal.py`：建立 `TIN-CASS-PRO v9.0` 5 维 100 分制量化评分卡（`compute_scores_v9`，第 7 张评分卡）。
+  - `cpp/src/core/engineering.hpp` / `engineering.cpp`：实现市政管沟土方与超深支护核算（`compute_pipe_trench`）及两期实测地形动态进度结算与超挖/超填核减审计（`compute_progress_audit`）。
+  - `cpp/src/io/io.hpp` / `io.cpp` & `cpp/src/core/ai_assistant.hpp` / `ai_assistant.cpp` & `cpp/src/ui/app.cpp`：实现 UTF-8 BOM `export_trench_csv`，扩充 `TRENCH`/`PROGRESS`/`STOCKPILE`/`VIEWSHED`/`SOLAR`/`EXP_TRENCH` 中英文指令路由。
+  - `cpp/tests/test_core.cpp` & `cpp/tests/test_ai_benchmark.cpp`：新增单测 `51_v9_pipe_trench_and_progress_audit`（含平地解析方量、支护矩形断面、50% 完工率与 0.5m 超挖审计校验）及 Benchmark 探针。
+- **验证结果** (`python3 tools/eval_cpp_goal.py`):
+  - **0 个编译告警**，CTest 4/4（含 51 项核心测试）全部 PASS。
+  - **`v3.0 ~ v8.0` 六榜保持 100.00 / 100.00**，`v9.0 = 40.00 / 100.00`（第 1 维满分 `25.00/25.00`，`trench_ms = 0.0105 ms`、`progress_ms = 1.1972 ms`）。
+- **下一步持续迭代方向**：进入 `v9.2.0`（斜坡基底料堆测算、360° 通视视域与光伏坡向玫瑰适建性评估）。

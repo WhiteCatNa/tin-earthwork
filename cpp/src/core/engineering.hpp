@@ -545,4 +545,88 @@ StakeoutTableResult generate_stakeout_table(
     const std::vector<XY>& boundary = {},
     double grid_spacing = 20.0);
 
+// v9.0: 市政管沟开挖/垫层/回填与超深支护计算 + 两期实测进度结算与超挖审计
+struct PipeTrenchParams {
+    double pipe_diameter_m = 0.6;
+    double bedding_thickness_m = 0.2;
+    double work_width_each_side_m = 0.4;
+    double side_slope_ratio = 0.5;
+    double shoring_depth_threshold_m = 3.0;
+    double min_cover_m = 1.0;
+    double start_invert_z = 0.0;
+    bool auto_invert_from_cover = true;
+    double pipe_slope_pct = 0.5;
+    double sample_step_m = 5.0;
+};
+
+struct PipeTrenchStation {
+    double chainage = 0.0;
+    double x = 0.0;
+    double y = 0.0;
+    double natural_z = 0.0;
+    double invert_z = 0.0;
+    double trench_bottom_z = 0.0;
+    double depth_m = 0.0;
+    double cover_m = 0.0;
+    double bottom_width_m = 0.0;
+    double top_width_m = 0.0;
+    double excavation_area_m2 = 0.0;
+    double backfill_area_m2 = 0.0;
+    bool shored = false;
+};
+
+struct PipeTrenchResult {
+    double total_length_m = 0.0;
+    double excavation_m3 = 0.0;
+    double pipe_displacement_m3 = 0.0;
+    double bedding_m3 = 0.0;
+    double backfill_m3 = 0.0;
+    double spoil_m3 = 0.0;
+    double shoring_area_m2 = 0.0;
+    double max_depth_m = 0.0;
+    double avg_depth_m = 0.0;
+    double min_cover_m = 0.0;
+    bool cover_ok = true;
+    std::vector<PipeTrenchStation> stations;
+    std::vector<XY> alignment;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+PipeTrenchResult compute_pipe_trench(
+    const TINEarthworkCalculator& calc,
+    const std::vector<XY>& alignment = {},
+    const PipeTrenchParams& params = PipeTrenchParams{});
+
+struct ProgressAuditParams {
+    double cut_unit_price = 28.0;
+    double fill_unit_price = 22.0;
+};
+
+struct ProgressAuditResult {
+    double planned_cut_m3 = 0.0;
+    double planned_fill_m3 = 0.0;
+    double done_cut_m3 = 0.0;
+    double done_fill_m3 = 0.0;
+    double remaining_cut_m3 = 0.0;
+    double remaining_fill_m3 = 0.0;
+    double over_cut_m3 = 0.0;
+    double over_fill_m3 = 0.0;
+    double payable_cut_m3 = 0.0;
+    double payable_fill_m3 = 0.0;
+    double cut_completion_pct = 0.0;
+    double fill_completion_pct = 0.0;
+    double overall_completion_pct = 0.0;
+    double stage_payable_cost = 0.0;
+    double evaluated_area_m2 = 0.0;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+ProgressAuditResult compute_progress_audit(
+    const TINEarthworkCalculator& orig_calc,
+    const CalculationResult& orig_res,
+    const std::vector<SurveyPoint>& stage_pts,
+    const ProgressAuditParams& params = ProgressAuditParams{});
+
 } // namespace tin
