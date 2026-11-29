@@ -572,6 +572,42 @@ int main(int argc, char** argv) {
     double stockpile_ms = 0.0;
     bool viewshed_solar_ok = false;
     double viewshed_solar_ms = 0.0;
+    {
+        // v9.2 料堆测算、360° 通视视域与光伏坡向玫瑰适建性基准
+        constexpr double kPi = 3.14159265358979323846;
+        auto cone_pts = make_grid_points(31, 31, 3.0, [](double x, double y) {
+            double zb = 10.0 + 0.04 * x - 0.02 * y;
+            double r = std::hypot(x - 45.0, y - 45.0);
+            return zb + (r < 21.0 ? 7.0 * (1.0 - r / 21.0) : 0.0);
+        });
+        tin::TINEarthworkCalculator sp_calc(10.0);
+        sp_calc.add_points(cone_pts);
+        sp_calc.run_full_calculation();
+        std::vector<tin::XY> sp_toe;
+        for (int i = 0; i < 20; ++i) {
+            double ang = 2.0 * kPi * static_cast<double>(i) / 20.0;
+            sp_toe.push_back({45.0 + 24.5 * std::cos(ang), 45.0 + 24.5 * std::sin(ang)});
+        }
+        auto sp_res = tin::compute_stockpile_volume(sp_calc, sp_toe);
+        double exp_v = (1.0 / 3.0) * kPi * 21.0 * 21.0 * 7.0;
+        stockpile_ok = (std::abs(sp_res.volume_above_m3 - exp_v) / exp_v < 0.04) &&
+                       (std::abs(sp_res.base_plane_a - 0.04) < 1e-4) &&
+                       (std::abs(sp_res.base_plane_b + 0.02) < 1e-4) &&
+                       (sp_res.mass_ton > 0.0);
+        stockpile_ms = sp_res.elapsed_ms;
+
+        double cx_b = 0.0, cy_b = 0.0;
+        for (const auto& pt : calc.points()) { cx_b += pt.x; cy_b += pt.y; }
+        if (!calc.points().empty()) {
+            cx_b /= static_cast<double>(calc.points().size());
+            cy_b /= static_cast<double>(calc.points().size());
+        }
+        auto vs_res = tin::compute_viewshed_analysis(calc, tin::XY{cx_b, cy_b});
+        auto sol_res = tin::compute_solar_suitability(res);
+        viewshed_solar_ok = (vs_res.rays.size() == 72) && (vs_res.visible_ratio_pct > 0.0) &&
+                            (sol_res.sectors.size() == 8) && (sol_res.total_area_m2 > 0.0);
+        viewshed_solar_ms = vs_res.elapsed_ms + sol_res.elapsed_ms;
+    }
     bool has_trench_csv_and_html20 = false;
     bool has_v9_2d_overlays = false;
     bool ui_has_v9_features = false;
@@ -1001,10 +1037,10 @@ int main(int argc, char** argv) {
                   << "  \"has_progress_audit\": true,\n"
                   << "  \"progress_ok\": " << (progress_ok ? "true" : "false") << ",\n"
                   << "  \"progress_ms\": " << progress_ms << ",\n"
-                  << "  \"has_stockpile\": false,\n"
+                  << "  \"has_stockpile\": true,\n"
                   << "  \"stockpile_ok\": " << (stockpile_ok ? "true" : "false") << ",\n"
                   << "  \"stockpile_ms\": " << stockpile_ms << ",\n"
-                  << "  \"has_viewshed_solar\": false,\n"
+                  << "  \"has_viewshed_solar\": true,\n"
                   << "  \"viewshed_solar_ok\": " << (viewshed_solar_ok ? "true" : "false") << ",\n"
                   << "  \"viewshed_solar_ms\": " << viewshed_solar_ms << ",\n"
                   << "  \"has_trench_csv_and_html20\": " << (has_trench_csv_and_html20 ? "true" : "false") << ",\n"

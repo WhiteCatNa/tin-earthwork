@@ -629,4 +629,132 @@ ProgressAuditResult compute_progress_audit(
     const std::vector<SurveyPoint>& stage_pts,
     const ProgressAuditParams& params = ProgressAuditParams{});
 
+// 料堆/渣土堆体体积测算（斜坡基底最小二乘拟合 + 精确棱柱积分）
+struct StockpileParams {
+    double bulk_density_t_m3 = 1.65;
+    double unit_price_per_ton = 65.0;
+    std::string material_name = "碎石/砂料";
+};
+
+struct StockpileResult {
+    double volume_above_m3 = 0.0;
+    double volume_below_m3 = 0.0;
+    double footprint_area_m2 = 0.0;
+    double surface_area_3d_m2 = 0.0;
+    double perimeter_m = 0.0;
+    double peak_z = 0.0;
+    double base_avg_z = 0.0;
+    double max_height_m = 0.0;
+    double mean_height_m = 0.0;
+    double mass_ton = 0.0;
+    double estimated_value = 0.0;
+    double base_plane_a = 0.0;
+    double base_plane_b = 0.0;
+    double base_plane_c = 0.0;
+    std::vector<XY> toe_ring;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+StockpileResult compute_stockpile_volume(
+    const TINEarthworkCalculator& calc,
+    const std::vector<XY>& toe_polygon = {},
+    const StockpileParams& params = StockpileParams{});
+
+// 两点视线通视剖面 & 360° 极坐标视域覆盖分析
+struct LosProfilePoint {
+    double dist_m = 0.0;
+    double x = 0.0;
+    double y = 0.0;
+    double ground_z = 0.0;
+    double ray_z = 0.0;
+    bool visible = true;
+};
+
+struct LineOfSightResult {
+    bool visible = true;
+    double distance_m = 0.0;
+    double min_clearance_m = 0.0;
+    XY blocking_point{0.0, 0.0};
+    std::vector<LosProfilePoint> profile;
+    std::string summary;
+};
+
+LineOfSightResult compute_line_of_sight(
+    const TINEarthworkCalculator& calc,
+    const XY& observer,
+    const XY& target,
+    double obs_h = 2.5,
+    double tgt_h = 1.5,
+    int samples = 80);
+
+struct ViewshedRay {
+    double azimuth_deg = 0.0;
+    XY end_pt{0.0, 0.0};
+    double visible_dist_m = 0.0;
+    double total_dist_m = 0.0;
+    int samples_visible = 0;
+};
+
+struct ViewshedParams {
+    double observer_height_m = 2.5;
+    double target_height_m = 1.5;
+    double max_radius_m = 0.0;
+    int n_azimuths = 72;
+    int n_steps = 36;
+};
+
+struct ViewshedResult {
+    XY observer{0.0, 0.0};
+    double observer_z = 0.0;
+    double max_radius_m = 0.0;
+    double visible_ratio_pct = 0.0;
+    double visible_area_m2 = 0.0;
+    double total_area_m2 = 0.0;
+    std::vector<ViewshedRay> rays;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+ViewshedResult compute_viewshed_analysis(
+    const TINEarthworkCalculator& calc,
+    const XY& observer,
+    const ViewshedParams& params = ViewshedParams{});
+
+// 光伏/开发场地 8 方位坡向玫瑰与适建性评估
+struct AspectSectorStat {
+    std::string label;
+    double center_deg = 0.0;
+    double area_m2 = 0.0;
+    double area_pct = 0.0;
+    double avg_slope_deg = 0.0;
+};
+
+struct SolarSuitabilityParams {
+    double latitude_deg = 31.2;
+    double m2_per_kwp = 12.0;
+    double peak_sun_hours_yr = 1350.0;
+};
+
+struct SolarSuitabilityResult {
+    double total_area_m2 = 0.0;
+    double grade_a_area_m2 = 0.0;
+    double grade_b_area_m2 = 0.0;
+    double grade_c_area_m2 = 0.0;
+    double grade_d_area_m2 = 0.0;
+    double optimal_area_pct = 0.0;
+    double avg_slope_deg = 0.0;
+    double avg_irradiance_factor = 0.0;
+    double installable_mwp = 0.0;
+    double annual_mwh = 0.0;
+    std::vector<AspectSectorStat> sectors;
+    std::string dominant_aspect;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+SolarSuitabilityResult compute_solar_suitability(
+    const CalculationResult& result,
+    const SolarSuitabilityParams& params = SolarSuitabilityParams{});
+
 } // namespace tin

@@ -1841,6 +1841,67 @@ int main(int argc, char** argv) {
         check_near(prog_over.payable_cut_m3, expected_payable, 5.0, "Payable cut excludes contractor over-excavation");
     });
 
+    run_test("52_v9_stockpile_viewshed_and_solar_suitability", [&]() {
+        // 1) 斜坡基底圆锥料堆测算：倾斜平面 z_base = 10 + 0.05x - 0.03y，中心叠加 R=20m, H=8m 圆锥堆
+        constexpr double kPi = 3.14159265358979323846;
+        const double R = 20.0;
+        const double H = 8.0;
+        auto cone_pts = make_grid_points(41, 41, 2.0, [R, H](double x, double y) {
+            double zbase = 10.0 + 0.05 * x - 0.03 * y;
+            double r = std::hypot(x - 40.0, y - 40.0);
+            return zbase + (r < R ? H * (1.0 - r / R) : 0.0);
+        });
+        tin::TINEarthworkCalculator calc_sp(10.0);
+        calc_sp.add_points(cone_pts);
+        calc_sp.run_full_calculation();
+
+        std::vector<tin::XY> toe;
+        const double r_toe = R + 2.5;
+        for (int i = 0; i < 24; ++i) {
+            double ang = 2.0 * kPi * static_cast<double>(i) / 24.0;
+            toe.push_back({40.0 + r_toe * std::cos(ang), 40.0 + r_toe * std::sin(ang)});
+        }
+        auto sp = tin::compute_stockpile_volume(calc_sp, toe);
+        double expected_cone = (1.0 / 3.0) * kPi * R * R * H;
+        check_near(sp.base_plane_a, 0.05, 1e-5, "Stockpile sloping base X-gradient exact");
+        check_near(sp.base_plane_b, -0.03, 1e-5, "Stockpile sloping base Y-gradient exact");
+        check_true(std::abs(sp.volume_above_m3 - expected_cone) / expected_cone < 0.03,
+                   "Sloping-base cone stockpile volume matches 1/3*pi*R^2*H within 3%");
+        check_near(sp.max_height_m, H, 0.35, "Stockpile peak height above sloping base ~8m");
+        check_true(sp.mass_ton > 0.0 && sp.estimated_value > 0.0, "Stockpile computes tonnage and value");
+
+        // 2) 两点视线通视与 360° 视域覆盖（中央横向山脊阻挡）
+        auto ridge_pts = make_grid_points(21, 21, 5.0, [](double, double y) {
+            double dy = y - 50.0;
+            return 10.0 + 10.0 * std::exp(-(dy * dy) / (2.0 * 9.0 * 9.0));
+        });
+        tin::TINEarthworkCalculator calc_vs(10.0);
+        calc_vs.add_points(ridge_pts);
+        calc_vs.build_tin();
+
+        auto los_blk = tin::compute_line_of_sight(calc_vs, {50.0, 10.0}, {50.0, 90.0}, 1.5, 1.5);
+        check_true(!los_blk.visible && los_blk.min_clearance_m < 0.0, "Ridge blocks low observer LOS");
+        auto los_clr = tin::compute_line_of_sight(calc_vs, {50.0, 10.0}, {50.0, 90.0}, 15.0, 15.0);
+        check_true(los_clr.visible && los_clr.min_clearance_m > 0.0, "Elevated observer clears ridge LOS");
+
+        auto vs = tin::compute_viewshed_analysis(calc_vs, {50.0, 20.0});
+        check_true(vs.visible_ratio_pct > 5.0 && vs.visible_ratio_pct < 99.0 && vs.rays.size() == 72,
+                   "360 viewshed detects partial terrain occlusion across ridge");
+
+        // 3) 纯正南向 8° 斜坡光伏坡向适建性
+        const double tan8 = std::tan(8.0 * kPi / 180.0);
+        auto south_pts = make_grid_points(11, 11, 10.0, [tan8](double, double y) {
+            return 20.0 + y * tan8;
+        });
+        tin::TINEarthworkCalculator calc_sol(20.0);
+        calc_sol.add_points(south_pts);
+        auto res_sol = calc_sol.run_full_calculation();
+        auto sol = tin::compute_solar_suitability(res_sol);
+        check_true(sol.dominant_aspect == "S", "South-facing slope classified with dominant S aspect");
+        check_true(sol.optimal_area_pct > 95.0 && sol.installable_mwp > 0.0,
+                   "8-deg south slope achieves >95% A+B optimal suitability");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

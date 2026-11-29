@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <limits>
 #include <map>
+#include <memory>
 #include <queue>
 #include <set>
 #include <sstream>
@@ -2794,6 +2795,448 @@ ProgressAuditResult compute_progress_audit(
         << "%，应结算挖方 " << out.payable_cut_m3 << " m³ / 填方 " << out.payable_fill_m3
         << " m³（核减超挖 " << out.over_cut_m3 << " m³ / 超填 " << out.over_fill_m3
         << " m³），阶段应付工程款 ¥" << out.stage_payable_cost;
+    out.summary = oss.str();
+    return out;
+}
+
+StockpileResult compute_stockpile_volume(
+    const TINEarthworkCalculator& calc,
+    const std::vector<XY>& toe_polygon,
+    const StockpileParams& params) {
+    auto t0 = std::chrono::steady_clock::now();
+    StockpileResult out;
+
+    if (calc.points().size() < 3) {
+        out.summary = "请先导入地形/料堆测点并构建 TIN，再执行料堆体体积测算";
+        return out;
+    }
+
+    std::unique_ptr<TINEarthworkCalculator> fallback_calc;
+    const TINEarthworkCalculator* active_calc = &calc;
+    if (!calc.has_tin() || calc.triangles().empty()) {
+        fallback_calc = std::make_unique<TINEarthworkCalculator>(0.0);
+        fallback_calc->add_points(calc.points());
+        fallback_calc->run_full_calculation();
+        active_calc = fallback_calc.get();
+    }
+
+    constexpr double kPi = 3.14159265358979323846;
+    double xmin = 1e18, xmax = -1e18, ymin = 1e18, ymax = -1e18;
+    for (const auto& pt : active_calc->points()) {
+        xmin = std::min(xmin, pt.x);
+        xmax = std::max(xmax, pt.x);
+        ymin = std::min(ymin, pt.y);
+        ymax = std::max(ymax, pt.y);
+    }
+
+    std::vector<XY> ring = normalize_ring(toe_polygon);
+    if (ring.size() < 3) {
+        double cx = 0.5 * (xmin + xmax);
+        double cy = 0.5 * (ymin + ymax);
+        double r = 0.32 * std::max(5.0, std::min(xmax - xmin, ymax - ymin));
+        ring.clear();
+        for (int i = 0; i < 8; ++i) {
+            double ang = 2.0 * kPi * static_cast<double>(i) / 8.0;
+            ring.push_back({cx + r * std::cos(ang), cy + r * std::sin(ang)});
+        }
+    }
+    out.toe_ring = ring;
+
+    double rxmin = 1e18, rxmax = -1e18, rymin = 1e18, rymax = -1e18;
+    double cx0 = 0.0, cy0 = 0.0;
+    for (size_t i = 0; i < ring.size(); ++i) {
+        const XY& a = ring[i];
+        const XY& b = ring[(i + 1) % ring.size()];
+        out.perimeter_m += std::hypot(b.x - a.x, b.y - a.y);
+        rxmin = std::min(rxmin, a.x);
+        rxmax = std::max(rxmax, a.x);
+        rymin = std::min(rymin, a.y);
+        rymax = std::max(rymax, a.y);
+        cx0 += a.x;
+        cy0 += a.y;
+    }
+    cx0 /= static_cast<double>(ring.size());
+    cy0 /= static_cast<double>(ring.size());
+
+    // 沿坡脚线采点并用最小二乘拟合基底平面 z = a*(x - cx0) + b*(y - cy0) + c
+    double mat[3][4] = {};
+    double mean_z = 0.0;
+    for (const auto& pt : ring) {
+        double z = std::get<0>(active_calc->sample_surface(pt.x, pt.y, true));
+        double dx = pt.x - cx0;
+        double dy = pt.y - cy0;
+        mean_z += z;
+        double row[3] = {dx, dy, 1.0};
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) mat[r][c] += row[r] * row[c];
+            mat[r][3] += row[r] * z;
+        }
+    }
+    mean_z /= static_cast<double>(ring.size());
+
+    double pa = 0.0, pb = 0.0, pc = mean_z;
+    bool solved = true;
+    for (int col = 0; col < 3; ++col) {
+        int piv = col;
+        for (int r = col + 1; r < 3; ++r) {
+            if (std::abs(mat[r][col]) > std::abs(mat[piv][col])) piv = r;
+        }
+        if (std::abs(mat[piv][col]) < 1e-12) {
+            solved = false;
+            break;
+        }
+        if (piv != col) {
+            for (int j = col; j < 4; ++j) std::swap(mat[col][j], mat[piv][j]);
+        }
+        double inv = 1.0 / mat[col][col];
+        for (int j = col; j < 4; ++j) mat[col][j] *= inv;
+        for (int r = 0; r < 3; ++r) {
+            if (r == col) continue;
+            double f = mat[r][col];
+            for (int j = col; j < 4; ++j) mat[r][j] -= f * mat[col][j];
+        }
+    }
+    if (solved) {
+        pa = mat[0][3];
+        pb = mat[1][3];
+        pc = mat[2][3];
+    }
+    out.base_plane_a = pa;
+    out.base_plane_b = pb;
+    out.base_plane_c = pc;
+    out.base_avg_z = pc;
+    out.peak_z = -1e18;
+
+    for (const auto& tri : active_calc->triangles()) {
+        if (tri.is_boundary || tri.area <= 1e-12) continue;
+        double txmin = std::min({tri.p0.x, tri.p1.x, tri.p2.x});
+        double txmax = std::max({tri.p0.x, tri.p1.x, tri.p2.x});
+        double tymin = std::min({tri.p0.y, tri.p1.y, tri.p2.y});
+        double tymax = std::max({tri.p0.y, tri.p1.y, tri.p2.y});
+        if (txmax < rxmin || txmin > rxmax || tymax < rymin || tymin > rymax) continue;
+
+        XY p0{tri.p0.x, tri.p0.y}, p1{tri.p1.x, tri.p1.y}, p2{tri.p2.x, tri.p2.y};
+        std::vector<XY> sub = clip_ring_to_triangle(ring, p0, p1, p2);
+        if (sub.size() < 3) continue;
+
+        std::vector<double> z_nat = eval_plane_on_poly(sub, p0, p1, p2, tri.p0.z, tri.p1.z, tri.p2.z);
+        std::vector<double> h_vals(sub.size());
+        for (size_t k = 0; k < sub.size(); ++k) {
+            double z_base = pa * (sub[k].x - cx0) + pb * (sub[k].y - cy0) + pc;
+            h_vals[k] = z_nat[k] - z_base;
+            out.peak_z = std::max(out.peak_z, z_nat[k]);
+            out.max_height_m = std::max(out.max_height_m, h_vals[k]);
+        }
+
+        auto [sub_area, net_dummy] = polygon_integral(sub, h_vals);
+        (void)net_dummy;
+        out.footprint_area_m2 += sub_area;
+
+        auto [pos_poly, pos_vals] = clip_by_sign(sub, h_vals, true);
+        if (pos_poly.size() >= 3) {
+            auto [a_pos, v_pos] = polygon_integral(pos_poly, pos_vals);
+            (void)a_pos;
+            out.volume_above_m3 += std::max(0.0, v_pos);
+        }
+        auto [neg_poly, neg_vals] = clip_by_sign(sub, h_vals, false);
+        if (neg_poly.size() >= 3) {
+            auto [a_neg, v_neg] = polygon_integral(neg_poly, neg_vals);
+            (void)a_neg;
+            out.volume_below_m3 += std::abs(v_neg);
+        }
+
+        double ux = tri.p1.x - tri.p0.x, uy = tri.p1.y - tri.p0.y, uz = tri.p1.z - tri.p0.z;
+        double vx = tri.p2.x - tri.p0.x, vy = tri.p2.y - tri.p0.y, vz = tri.p2.z - tri.p0.z;
+        double cx_n = uy * vz - uz * vy;
+        double cy_n = uz * vx - ux * vz;
+        double cz_n = ux * vy - uy * vx;
+        double area3d_full = 0.5 * std::sqrt(cx_n * cx_n + cy_n * cy_n + cz_n * cz_n);
+        double area2d_full = 0.5 * std::abs(ux * vy - uy * vx);
+        if (area2d_full > 1e-12) {
+            out.surface_area_3d_m2 += area3d_full * (sub_area / area2d_full);
+        }
+    }
+
+    if (out.peak_z < -1e17) out.peak_z = out.base_avg_z;
+    out.mean_height_m = out.footprint_area_m2 > 1e-6 ? (out.volume_above_m3 / out.footprint_area_m2) : 0.0;
+    out.mass_ton = out.volume_above_m3 * params.bulk_density_t_m3;
+    out.estimated_value = out.mass_ton * params.unit_price_per_ton;
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << params.material_name << "堆体测算：净堆体积 " << out.volume_above_m3
+        << " m³（基底面积 " << out.footprint_area_m2 << " m²，最大堆高 " << out.max_height_m
+        << " m），折合质量 " << out.mass_ton << " t，估值 ¥" << out.estimated_value;
+    out.summary = oss.str();
+    return out;
+}
+
+LineOfSightResult compute_line_of_sight(
+    const TINEarthworkCalculator& calc,
+    const XY& observer,
+    const XY& target,
+    double obs_h,
+    double tgt_h,
+    int samples) {
+    LineOfSightResult out;
+    out.distance_m = std::hypot(target.x - observer.x, target.y - observer.y);
+    out.min_clearance_m = 1e9;
+    if (!calc.has_tin() || calc.points().size() < 3 || out.distance_m <= 1e-6) {
+        out.min_clearance_m = 0.0;
+        out.summary = "无有效地形 TIN 或观测两点重合，无法分析视线通视";
+        return out;
+    }
+
+    double obs_z = std::get<0>(calc.sample_surface(observer.x, observer.y, true)) + obs_h;
+    double tgt_z = std::get<0>(calc.sample_surface(target.x, target.y, true)) + tgt_h;
+    int n = std::clamp(samples, 16, 400);
+    out.profile.reserve(static_cast<size_t>(n + 1));
+
+    for (int i = 0; i <= n; ++i) {
+        double u = static_cast<double>(i) / static_cast<double>(n);
+        double px = observer.x + u * (target.x - observer.x);
+        double py = observer.y + u * (target.y - observer.y);
+        double gz = std::get<0>(calc.sample_surface(px, py, true));
+        double rz = obs_z + u * (tgt_z - obs_z);
+        bool vis = true;
+        if (i > 0 && i < n) {
+            double clr = rz - gz;
+            if (clr < out.min_clearance_m) {
+                out.min_clearance_m = clr;
+                if (clr < 0.0) {
+                    out.blocking_point = {px, py};
+                }
+            }
+            if (clr < -1e-4) {
+                vis = false;
+                out.visible = false;
+            }
+        }
+        out.profile.push_back(LosProfilePoint{u * out.distance_m, px, py, gz, rz, vis});
+    }
+    if (out.min_clearance_m > 1e8) out.min_clearance_m = 0.0;
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "视线通视（距 " << out.distance_m << " m）："
+        << (out.visible ? "完全通视" : "受山体/堆体遮挡")
+        << "（最小净空 " << out.min_clearance_m << " m）";
+    out.summary = oss.str();
+    return out;
+}
+
+ViewshedResult compute_viewshed_analysis(
+    const TINEarthworkCalculator& calc,
+    const XY& observer,
+    const ViewshedParams& params) {
+    auto t0 = std::chrono::steady_clock::now();
+    ViewshedResult out;
+    out.observer = observer;
+
+    if (!calc.has_tin() || calc.triangles().empty() || calc.points().size() < 3) {
+        out.summary = "请先导入地形并构网，再执行 360° 视域分析";
+        return out;
+    }
+
+    constexpr double kPi = 3.14159265358979323846;
+    double xmin = 1e18, xmax = -1e18, ymin = 1e18, ymax = -1e18;
+    for (const auto& pt : calc.points()) {
+        xmin = std::min(xmin, pt.x);
+        xmax = std::max(xmax, pt.x);
+        ymin = std::min(ymin, pt.y);
+        ymax = std::max(ymax, pt.y);
+    }
+
+    double radius = params.max_radius_m;
+    if (radius <= 0.0) {
+        radius = 0.45 * std::max(10.0, std::min(xmax - xmin, ymax - ymin));
+    }
+    out.max_radius_m = radius;
+
+    CalculationResult tmp_res;
+    tmp_res.triangles = calc.triangles();
+    TriangleSpatialIndex idx;
+    idx.build(tmp_res);
+
+    auto query_z = [&](double qx, double qy) -> double {
+        if (auto hit = idx.locate(qx, qy)) return hit->nat_z;
+        auto [nz, dz, ok] = calc.sample_surface(qx, qy, true);
+        (void)dz;
+        return ok ? nz : 0.0;
+    };
+
+    out.observer_z = query_z(observer.x, observer.y);
+    double eye_z = out.observer_z + params.observer_height_m;
+
+    int na = std::clamp(params.n_azimuths, 12, 360);
+    int ns = std::clamp(params.n_steps, 8, 120);
+    double dtheta = 2.0 * kPi / static_cast<double>(na);
+    double dr = radius / static_cast<double>(ns);
+
+    out.rays.reserve(static_cast<size_t>(na));
+    for (int a = 0; a < na; ++a) {
+        double az_deg = static_cast<double>(a) * 360.0 / static_cast<double>(na);
+        double rad = az_deg * kPi / 180.0;
+        double ux = std::sin(rad);
+        double uy = std::cos(rad);
+
+        double max_ang = -1e18;
+        double ray_vis_area = 0.0;
+        double ray_tot_area = 0.0;
+        double max_vis_dist = 0.0;
+        int vis_cnt = 0;
+
+        for (int s = 1; s <= ns; ++s) {
+            double r0 = static_cast<double>(s - 1) * dr;
+            double r1 = static_cast<double>(s) * dr;
+            double r = 0.5 * (r0 + r1);
+            double qx = observer.x + ux * r;
+            double qy = observer.y + uy * r;
+            double gz = query_z(qx, qy);
+            double ang = std::atan2(gz + params.target_height_m - eye_z, std::max(0.1, r));
+            double dA = 0.5 * (r1 * r1 - r0 * r0) * dtheta;
+            ray_tot_area += dA;
+
+            if (ang >= max_ang - 1e-6) {
+                max_ang = ang;
+                ray_vis_area += dA;
+                max_vis_dist = r1;
+                ++vis_cnt;
+            }
+        }
+        out.visible_area_m2 += ray_vis_area;
+        out.total_area_m2 += ray_tot_area;
+        out.rays.push_back(ViewshedRay{
+            az_deg,
+            XY{observer.x + ux * radius, observer.y + uy * radius},
+            max_vis_dist,
+            radius,
+            vis_cnt
+        });
+    }
+
+    out.visible_ratio_pct = out.total_area_m2 > 1e-6
+                                ? (out.visible_area_m2 / out.total_area_m2 * 100.0)
+                                : 0.0;
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "360° 视域覆盖（半径 " << radius << " m）：可视率 " << out.visible_ratio_pct
+        << "%，可视面积 " << out.visible_area_m2 << " / " << out.total_area_m2 << " m²";
+    out.summary = oss.str();
+    return out;
+}
+
+SolarSuitabilityResult compute_solar_suitability(
+    const CalculationResult& result,
+    const SolarSuitabilityParams& params) {
+    auto t0 = std::chrono::steady_clock::now();
+    SolarSuitabilityResult out;
+
+    static const char* kSectorLabels[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+    out.sectors.resize(8);
+    for (int i = 0; i < 8; ++i) {
+        out.sectors[static_cast<size_t>(i)].label = kSectorLabels[i];
+        out.sectors[static_cast<size_t>(i)].center_deg = static_cast<double>(i) * 45.0;
+    }
+
+    if (result.triangles.empty()) {
+        out.dominant_aspect = "N/A";
+        out.summary = "缺少构网三角面，无法评估光伏/开发坡向适建性";
+        return out;
+    }
+
+    constexpr double kPi = 3.14159265358979323846;
+    double lat_rad = std::clamp(params.latitude_deg, 0.0, 66.5) * kPi / 180.0;
+    double sun_y = -std::sin(lat_rad);
+    double sun_z = std::cos(lat_rad);
+
+    double slope_area_sum = 0.0;
+    double irrad_area_sum = 0.0;
+    std::array<double, 8> sec_slope_area{};
+
+    for (const auto& tri : result.triangles) {
+        if (tri.is_boundary || tri.area <= 1e-12) continue;
+
+        double ux = tri.p1.x - tri.p0.x, uy = tri.p1.y - tri.p0.y, uz = tri.p1.z - tri.p0.z;
+        double vx = tri.p2.x - tri.p0.x, vy = tri.p2.y - tri.p0.y, vz = tri.p2.z - tri.p0.z;
+        double nx = uy * vz - uz * vy;
+        double ny = uz * vx - ux * vz;
+        double nz = ux * vy - uy * vx;
+        if (nz < 0.0) {
+            nx = -nx;
+            ny = -ny;
+            nz = -nz;
+        }
+        double nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (nlen <= 1e-12) continue;
+        nx /= nlen;
+        ny /= nlen;
+        nz /= nlen;
+
+        double slope_deg = std::acos(std::clamp(nz, -1.0, 1.0)) * 180.0 / kPi;
+        double cos_inc = std::max(0.0, ny * sun_y + nz * sun_z);
+
+        out.total_area_m2 += tri.area;
+        slope_area_sum += tri.area * slope_deg;
+        irrad_area_sum += tri.area * cos_inc;
+
+        double az_deg = std::atan2(nx, ny) * 180.0 / kPi;
+        if (az_deg < 0.0) az_deg += 360.0;
+        int sidx = static_cast<int>(std::floor((az_deg + 22.5) / 45.0)) % 8;
+        if (slope_deg < 0.5) sidx = 4; // 近似平地默认向南优等光照面
+        out.sectors[static_cast<size_t>(sidx)].area_m2 += tri.area;
+        sec_slope_area[static_cast<size_t>(sidx)] += tri.area * slope_deg;
+
+        double south_align = -ny / std::max(1e-6, std::hypot(nx, ny));
+        if (slope_deg <= 10.0 && (slope_deg <= 3.0 || south_align >= -0.35)) {
+            out.grade_a_area_m2 += tri.area;
+        } else if (slope_deg <= 15.0) {
+            out.grade_b_area_m2 += tri.area;
+        } else if (slope_deg <= 25.0) {
+            out.grade_c_area_m2 += tri.area;
+        } else {
+            out.grade_d_area_m2 += tri.area;
+        }
+    }
+
+    if (out.total_area_m2 > 1e-6) {
+        out.avg_slope_deg = slope_area_sum / out.total_area_m2;
+        out.avg_irradiance_factor = irrad_area_sum / out.total_area_m2;
+        out.optimal_area_pct = (out.grade_a_area_m2 + out.grade_b_area_m2) / out.total_area_m2 * 100.0;
+
+        int dom_i = 0;
+        for (int i = 0; i < 8; ++i) {
+            auto& sec = out.sectors[static_cast<size_t>(i)];
+            sec.area_pct = sec.area_m2 / out.total_area_m2 * 100.0;
+            sec.avg_slope_deg = sec.area_m2 > 1e-6 ? (sec_slope_area[static_cast<size_t>(i)] / sec.area_m2) : 0.0;
+            if (sec.area_m2 > out.sectors[static_cast<size_t>(dom_i)].area_m2) dom_i = i;
+        }
+        out.dominant_aspect = out.sectors[static_cast<size_t>(dom_i)].label;
+    } else {
+        out.dominant_aspect = "N/A";
+    }
+
+    double eff_area_m2 = out.grade_a_area_m2 + 0.70 * out.grade_b_area_m2;
+    out.installable_mwp = eff_area_m2 / std::max(4.0, params.m2_per_kwp) / 1000.0;
+    out.annual_mwh = out.installable_mwp * params.peak_sun_hours_yr * std::max(0.5, out.avg_irradiance_factor);
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "光伏/开发坡向适建性：A+B优等区占 " << out.optimal_area_pct
+        << "%，主导坡向 " << out.dominant_aspect
+        << "（均坡度 " << out.avg_slope_deg << "°），估算装机 "
+        << std::setprecision(2) << out.installable_mwp << " MWp / 年发电 "
+        << std::setprecision(0) << out.annual_mwh << " MWh";
     out.summary = oss.str();
     return out;
 }

@@ -719,3 +719,12 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - **0 个编译告警**，CTest 4/4（含 51 项核心测试）全部 PASS。
   - **`v3.0 ~ v8.0` 六榜保持 100.00 / 100.00**，`v9.0 = 40.00 / 100.00`（第 1 维满分 `25.00/25.00`，`trench_ms = 0.0105 ms`、`progress_ms = 1.1972 ms`）。
 - **下一步持续迭代方向**：进入 `v9.2.0`（斜坡基底料堆测算、360° 通视视域与光伏坡向玫瑰适建性评估）。
+
+## Iteration 40 — 斜坡基底料堆测算、360° 通视视域与光伏坡向玫瑰适建性 (v9.2.0)
+- **修改文件**:
+  - `cpp/src/core/engineering.hpp` / `engineering.cpp`：实现斜坡基底料堆体积与价值测算（`compute_stockpile_volume`：坡脚线最小二乘基底拟合 + 零交界面精确四档棱柱积分，并支持未预先调用 `calculate_volumes()` 的完整构网回退）、两点视线通视与 360° 极坐标视域分析（`compute_line_of_sight` / `compute_viewshed_analysis`：结合 `TriangleSpatialIndex` 加速 72 方位扇环面积积分）、光伏/开发场区 8 方位坡向玫瑰与 A–D 适建性分级（`compute_solar_suitability`）。
+  - `cpp/tests/test_core.cpp` & `cpp/tests/test_ai_benchmark.cpp`：新增单测 `52_v9_stockpile_viewshed_and_solar_suitability`（斜坡圆锥料堆 `< 3%` 精度及基底梯度恢复、山脊遮挡与抬升通视、正南 8° 斜坡 `S` 主导坡向与 `>95%` 适建性校验）及 Benchmark 探针。
+- **验证结果** (`python3 tools/eval_cpp_goal.py`):
+  - **0 个编译告警**，CTest 4/4（含 52 项核心测试）全部 PASS。
+  - **`v3.0 ~ v8.0` 六榜保持 100.00 / 100.00**，`v9.0` 升至 **67.00 / 100.00**（第 2 维满分 `25.00/25.00`，`stockpile_ms = 0.3908 ms`、`viewshed_solar_ms = 0.3797 ms`）。
+- **下一步持续迭代方向**：进入 `v9.3.0`（2D 画布光伏适建着色与管沟/料堆/视域专题叠加、HTML 报告升级至第 17–20 节与 CLI v9）。
