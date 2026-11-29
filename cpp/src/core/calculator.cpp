@@ -9,6 +9,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
 namespace tin {
 
@@ -930,22 +931,75 @@ CalculationResult TINEarthworkCalculator::calculate_volumes() {
     result.is_compare = !compare_points_.empty();
     result.compare_point_count = static_cast<int>(compare_points_.size());
 
-    for (auto& tri : triangles_) {
-        tri.volume = tri.cut_volume = tri.fill_volume = 0.0;
-        tri.cut_area = tri.fill_area = tri.avg_delta_z = 0.0;
-        tri.is_mixed = false;
-        tri.cut_polygon.clear();
-        tri.fill_polygon.clear();
-        tri.zero_segments.clear();
-        if (tri.is_boundary) continue;
+    const size_t nt = triangles_.size();
+    unsigned nthreads = (nt >= 16384)
+        ? std::clamp(std::thread::hardware_concurrency(), 1u, 4u)
+        : 1u;
 
-        calculate_triangle(tri);
-        result.total_cut += tri.cut_volume;
-        result.total_fill += tri.fill_volume;
-        result.computed_area += tri.area;
-        result.triangle_count += 1;
-        if (tri.is_mixed) result.mixed_triangle_count += 1;
-        if (tri.is_clipped) result.clipped_triangle_count += 1;
+    if (nthreads <= 1u) {
+        for (size_t i = 0; i < nt; ++i) {
+            auto& tri = triangles_[i];
+            tri.volume = tri.cut_volume = tri.fill_volume = 0.0;
+            tri.cut_area = tri.fill_area = tri.avg_delta_z = 0.0;
+            tri.is_mixed = false;
+            if (!tri.cut_polygon.empty()) tri.cut_polygon.clear();
+            if (!tri.fill_polygon.empty()) tri.fill_polygon.clear();
+            if (!tri.zero_segments.empty()) tri.zero_segments.clear();
+            if (tri.is_boundary) continue;
+
+            calculate_triangle(tri);
+            result.total_cut += tri.cut_volume;
+            result.total_fill += tri.fill_volume;
+            result.computed_area += tri.area;
+            result.triangle_count += 1;
+            if (tri.is_mixed) result.mixed_triangle_count += 1;
+            if (tri.is_clipped) result.clipped_triangle_count += 1;
+        }
+    } else {
+        struct ChunkAcc {
+            double cut = 0.0, fill = 0.0, area = 0.0;
+            int tris = 0, mixed = 0, clipped = 0;
+        };
+        std::vector<ChunkAcc> accs(nthreads);
+        std::vector<std::thread> workers;
+        workers.reserve(nthreads);
+        const size_t chunk = (nt + nthreads - 1) / nthreads;
+
+        for (unsigned tid = 0; tid < nthreads; ++tid) {
+            size_t begin = static_cast<size_t>(tid) * chunk;
+            size_t end = std::min(nt, begin + chunk);
+            workers.emplace_back([&, tid, begin, end]() {
+                ChunkAcc local;
+                for (size_t i = begin; i < end; ++i) {
+                    auto& tri = triangles_[i];
+                    tri.volume = tri.cut_volume = tri.fill_volume = 0.0;
+                    tri.cut_area = tri.fill_area = tri.avg_delta_z = 0.0;
+                    tri.is_mixed = false;
+                    if (!tri.cut_polygon.empty()) tri.cut_polygon.clear();
+                    if (!tri.fill_polygon.empty()) tri.fill_polygon.clear();
+                    if (!tri.zero_segments.empty()) tri.zero_segments.clear();
+                    if (tri.is_boundary) continue;
+
+                    calculate_triangle(tri);
+                    local.cut += tri.cut_volume;
+                    local.fill += tri.fill_volume;
+                    local.area += tri.area;
+                    local.tris += 1;
+                    if (tri.is_mixed) local.mixed += 1;
+                    if (tri.is_clipped) local.clipped += 1;
+                }
+                accs[tid] = local;
+            });
+        }
+        for (auto& w : workers) w.join();
+        for (const auto& a : accs) {
+            result.total_cut += a.cut;
+            result.total_fill += a.fill;
+            result.computed_area += a.area;
+            result.triangle_count += a.tris;
+            result.mixed_triangle_count += a.mixed;
+            result.clipped_triangle_count += a.clipped;
+        }
     }
 
     result.net_volume = result.total_cut - result.total_fill;

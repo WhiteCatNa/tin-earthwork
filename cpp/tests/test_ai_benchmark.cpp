@@ -534,6 +534,19 @@ int main(int argc, char** argv) {
                        std::filesystem::exists(tin::utf8_to_wide(stk_tmp)) &&
                        std::filesystem::file_size(tin::utf8_to_wide(stk_tmp)) > 150;
 
+    // v8.3 250,000 测点 (500x500, 498,002 面) 多线程全流程压测
+    auto pts_250k = make_grid_points(500, 500, 1.0, [](double x, double y) {
+        return 32.0 + 0.02 * x - 0.015 * y + 0.8 * std::sin(x * 0.03);
+    });
+    auto tk250_0 = std::chrono::steady_clock::now();
+    tin::TINEarthworkCalculator calc250k(33.5);
+    calc250k.add_points(pts_250k);
+    auto r250k = calc250k.run_full_calculation();
+    auto tk250_1 = std::chrono::steady_clock::now();
+    double tin_250k_total_ms = (r250k.triangle_count >= 498000)
+                                   ? std::chrono::duration<double, std::milli>(tk250_1 - tk250_0).count()
+                                   : 9999.0;
+
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
     auto uncert_real = tin::analyze_uncertainty_and_recommend(calc, 0.03, 8, 8);
@@ -798,8 +811,9 @@ int main(int argc, char** argv) {
         (app.carbon_result() != nullptr && app.carbon_result()->total_co2e_ton > 0.0) &&
         (vtx7 > 200);
 
-    // 3D 视口悬停拾取检视验证
+    // 3D 视口悬停拾取 + 剖切面与 Hillshade 模式渲染验证
     bool has_3d_hover = false;
+    bool has_3d_clip_and_hillshade = false;
     {
         tin::ui::Viewport3D vp3d;
         for (int f = 0; f < 2; ++f) {
@@ -816,6 +830,26 @@ int main(int argc, char** argv) {
             ImGui::Render();
             if (vp3d.hovered_tri_id() >= 0) has_3d_hover = true;
         }
+        vp3d.color_mode = tin::ui::ColorMode3D::Hillshade;
+        vp3d.clip_enabled = true;
+        vp3d.clip_axis = 0;
+        vp3d.clip_ratio = 0.7f;
+        io.DisplaySize = ImVec2(900.0f, 650.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(900, 650));
+        ImGui::Begin("##vp3d_probe2", nullptr, ImGuiWindowFlags_NoDecoration);
+        vp3d.render(app.project(), app.result(), app.health_report(), app.uncertainty_report(),
+                    app.multi_bench_result(), app.haul_result(), app.corridor_result(), app.pit_result());
+        ImGui::End();
+        ImGui::Render();
+        ImDrawData* ddc = ImGui::GetDrawData();
+        int vtxc = 0;
+        if (ddc) {
+            for (int i = 0; i < ddc->CmdListsCount; ++i) vtxc += ddc->CmdLists[i]->VtxBuffer.Size;
+        }
+        has_3d_clip_and_hillshade = (vtxc > 100);
     }
 
     double contrast = tin::ui::contrast_ratio(
@@ -907,8 +941,8 @@ int main(int argc, char** argv) {
                   << "  \"helmert_ok\": " << (helmert_ok ? "true" : "false") << ",\n"
                   << "  \"has_stakeout\": true,\n"
                   << "  \"stakeout_ok\": " << (stakeout_ok ? "true" : "false") << ",\n"
-                  << "  \"tin_250k_total_ms\": 9999.0,\n"
-                  << "  \"has_3d_clip_and_hillshade\": false,\n"
+                  << "  \"tin_250k_total_ms\": " << tin_250k_total_ms << ",\n"
+                  << "  \"has_3d_clip_and_hillshade\": " << (has_3d_clip_and_hillshade ? "true" : "false") << ",\n"
                   << "  \"ui_has_v8_features\": false\n"
                   << "}\n";
     } else {

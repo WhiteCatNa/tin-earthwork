@@ -8,10 +8,11 @@
 namespace tin::ui {
 
 enum class ColorMode3D {
-    CutFill = 0,     // 挖填着色（红挖青填 + 光照）
-    Elevation = 1,   // 测绘高程色谱（蓝绿黄棕 + 光照）
-    Wireframe = 2,   // 经典 CAD 绿线框三角网
-    SlopeDrainage = 3 // 坡度与积水风险分级着色 (v4.4)
+    CutFill = 0,      // 挖填着色（红挖青填 + 光照）
+    Elevation = 1,    // 测绘高程色谱（蓝绿黄棕 + 光照）
+    Wireframe = 2,    // 经典 CAD 绿线框三角网
+    SlopeDrainage = 3,// 坡度与积水风险分级着色 (v4.4)
+    Hillshade = 4     // 制图地貌三维阴影渲染 (v8.3)
 };
 
 // 原生 Direct3D 11 / ImDrawList 交互式 3D 地形与挖填透视视口
@@ -26,6 +27,9 @@ public:
     bool show_design_plane = true;
     bool show_axes = true;
     bool dark_mode = true;
+    bool clip_enabled = false;
+    int clip_axis = 0;       // 0=X轴剖切, 1=Y轴剖切
+    float clip_ratio = 0.75f;
 
     void reset_isometric();
     void set_top_view();

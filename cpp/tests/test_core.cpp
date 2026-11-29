@@ -1736,6 +1736,39 @@ int main(int argc, char** argv) {
                    "Stakeout CSV writes UTF-8 BOM, headers and BND stakes");
     });
 
+    run_test("50_v8_parallel_250k_ultra_scale_engine", [&]() {
+        // 500 x 500 = 250,000 测点 (498,002 三角面) 多线程并发构网与卷算全流程
+        auto pts_250k = make_grid_points(500, 500, 1.0, [](double x, double y) {
+            return 35.0 + 0.018 * x - 0.012 * y;
+        });
+        auto t0 = std::chrono::steady_clock::now();
+        tin::TINEarthworkCalculator calc_250k(22.0);
+        calc_250k.add_points(pts_250k);
+        auto res_250k = calc_250k.run_full_calculation();
+        auto t1 = std::chrono::steady_clock::now();
+        double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        std::cout << "  [BENCH 250000 pts 500x500 Parallel Mega-TIN] tris=" << res_250k.triangle_count
+                  << " area=" << res_250k.computed_area << " ms=" << total_ms << "\n";
+
+        double expected_area = 499.0 * 499.0;
+        double mean_dz = (35.0 + 0.018 * 249.5 - 0.012 * 249.5) - 22.0;
+        check_true(res_250k.triangle_count == 498002, "500x500 grid forms 498,002 triangles");
+        check_near(res_250k.computed_area, expected_area, 1e-2, "250k TIN exact area");
+        check_near(res_250k.total_cut, expected_area * mean_dz, 1.0, "250k TIN exact volume");
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_UNDEFINED__)
+        constexpr double k250kLimitMs = 5500.0;
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer) || __has_feature(undefined_behavior_sanitizer)
+        constexpr double k250kLimitMs = 5500.0;
+#  else
+        constexpr double k250kLimitMs = 260.0;
+#  endif
+#else
+        constexpr double k250kLimitMs = 260.0;
+#endif
+        check_true(total_ms < k250kLimitMs, "250,000-pt true end-to-end TIN completes <= 260 ms");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

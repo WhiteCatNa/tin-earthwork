@@ -118,11 +118,22 @@ void Viewport3D::render(const ProjectData& project,
     ImGui::SameLine();
     if (ImGui::RadioButton("排水坡度", &cm, 3)) color_mode = ColorMode3D::SlopeDrainage;
     ImGui::SameLine();
+    if (ImGui::RadioButton("地貌阴影", &cm, 4)) color_mode = ColorMode3D::Hillshade;
+    ImGui::SameLine();
     ImGui::Checkbox("网格线", &show_wireframe);
     ImGui::SameLine();
     ImGui::Checkbox("设计面", &show_design_plane);
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(92.0f);
+    ImGui::Checkbox("剖切", &clip_enabled);
+    if (clip_enabled) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton(clip_axis == 0 ? "X切" : "Y切")) clip_axis = 1 - clip_axis;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(64.0f);
+        ImGui::SliderFloat("##clipr", &clip_ratio, 0.10f, 1.0f, "%.2f");
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(82.0f);
     ImGui::SliderFloat("高程夸张", &z_exaggeration, 1.0f, 15.0f, "%.1fx");
     ImGui::SameLine();
     if (ImGui::SmallButton("等轴测")) reset_isometric();
@@ -249,9 +260,21 @@ void Viewport3D::render(const ProjectData& project,
     std::vector<DrawTri> draw_list;
     draw_list.reserve(result->triangles.size() + 128);
 
-    // 1. 实测地形 TIN 三角面片
-    for (const auto& t : result->triangles) {
+    // 1. 实测地形 TIN 三角面片（25万+面片自动 LOD 步进以保障 60 FPS，并支持 X/Y 实时剖切面）
+    const size_t tri_stride = std::max<size_t>(1, result->triangles.size() / 36000);
+    const double clip_cutoff = (clip_axis == 0)
+        ? (xmin + (xmax - xmin) * static_cast<double>(clip_ratio))
+        : (ymin + (ymax - ymin) * static_cast<double>(clip_ratio));
+
+    for (size_t ti = 0; ti < result->triangles.size(); ti += tri_stride) {
+        const auto& t = result->triangles[ti];
         if (t.is_boundary || t.area <= 0.0) continue;
+        if (clip_enabled) {
+            double cval = (clip_axis == 0)
+                ? ((t.p0.x + t.p1.x + t.p2.x) / 3.0)
+                : ((t.p0.y + t.p1.y + t.p2.y) / 3.0);
+            if (cval > clip_cutoff) continue;
+        }
         Vec3 v0 = to_norm(t.p0.x, t.p0.y, t.p0.z);
         Vec3 v1 = to_norm(t.p1.x, t.p1.y, t.p1.z);
         Vec3 v2 = to_norm(t.p2.x, t.p2.y, t.p2.z);
@@ -305,11 +328,39 @@ void Viewport3D::render(const ProjectData& project,
                 dt.fill_col = shade_rgb(0xC4, 0x57, 0x46, lambert, 245); // 陡坎/冲刷风险区
             }
             dt.line_col = IM_COL32(0x10, 0x15, 0x1D, 90);
+        } else if (color_mode == ColorMode3D::Hillshade) {
+            // 制图三维地貌阴影渲染 (Swiss Cartographic Hillshade)
+            float hill = 0.28f + 0.72f * std::max(0.0f, dot3(n, light_dir));
+            dt.fill_col = shade_rgb(0xC2, 0xBE, 0xB2, hill, 246);
+            dt.line_col = IM_COL32(0x28, 0x2C, 0x34, 48);
         } else {
             dt.fill_col = 0;
             dt.line_col = dark_mode ? IM_COL32(0x49, 0x9C, 0x6F, 185) : IM_COL32(0x0E, 0x7A, 0x54, 195);
         }
         draw_list.push_back(dt);
+    }
+
+    if (clip_enabled) {
+        double zb = std::min(zmin, dmin) - 0.05 * z_span;
+        double zt = std::max(zmax, dmax) + 0.05 * z_span;
+        Vec3 c0, c1, c2, c3;
+        if (clip_axis == 0) {
+            c0 = to_norm(clip_cutoff, ymin, zb);
+            c1 = to_norm(clip_cutoff, ymax, zb);
+            c2 = to_norm(clip_cutoff, ymax, zt);
+            c3 = to_norm(clip_cutoff, ymin, zt);
+        } else {
+            c0 = to_norm(xmin, clip_cutoff, zb);
+            c1 = to_norm(xmax, clip_cutoff, zb);
+            c2 = to_norm(xmax, clip_cutoff, zt);
+            c3 = to_norm(xmin, clip_cutoff, zt);
+        }
+        float cd0, cd1, cd2, cd3;
+        ImVec2 sc0 = project_pt(c0, cd0);
+        ImVec2 sc1 = project_pt(c1, cd1);
+        ImVec2 sc2 = project_pt(c2, cd2);
+        ImVec2 sc3 = project_pt(c3, cd3);
+        dl->AddQuad(sc0, sc1, sc2, sc3, IM_COL32(0xE0, 0x9F, 0x3E, 220), 1.8f);
     }
 
     // 2. 半透明设计基准面（仅平场/斜面模式渲染平滑格网）

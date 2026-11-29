@@ -663,3 +663,22 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - `Warnings (project src/tests): 0 | CTest: PASS`（49/49 核心单测全绿）；
   - **`v3.0 ~ v7.0` 五榜全部维持 100.00 / 100.00**，`v8.0` 升至 **67.00 / 100.00**（第 1 维 + 第 2 维双 **25.00 / 25.00** 满分）。
 - **下一步持续迭代方向**：进入 `v8.3.0`（`std::thread` 并发土方卷算、`500×500 = 250,000` 点超大规模真全流程压测、3D 视口 X/Y 实时剖切面与 Hillshade 地貌阴影及 LOD）。
+
+---
+
+## Iteration 36 — std::thread 并发算量、25 万点超大规模与 3D 剖切/地貌阴影 (v8.3.0)
+
+- **改进与新增内容**：
+  - **`std::thread` 无锁确定性并发算量引擎（`cpp/src/core/calculator.cpp`）**：
+    - 在 `triangles_.size() >= 16384` 时按硬件并发核数切分三角面区间并发执行 `calculate_triangle`，各线程独占局部变量归约后按序合并汇总，保证绝对确定性与零数据竞争。
+  - **3D 视口地貌阴影（Hillshade）、X/Y 实时剖切面与 25 万点 LOD（`cpp/src/ui/viewport_3d.hpp`、`cpp/src/ui/viewport_3d.cpp`）**：
+    - 新增 `ColorMode3D::Hillshade` 制图三维地貌阴影配色方案；
+    - 新增交互式 `剖切` 开关、`X切`/`Y切` 方向切换与 `0.10–1.00` 比例滑杆，在三维空间绘制橙金剖切框边界并即时裁切透视剖面；
+    - 新增 3D 面片自动步进 LOD 抽稀（控制最大渲染面片数 ~36,000），保障超大规模地形 60 FPS 旋转流畅。
+  - **25 万点规模全流程压测与基准（`cpp/tests/test_core.cpp`、`cpp/tests/test_ai_benchmark.cpp`）**：
+    - 新增 Test `50_v8_parallel_250k_ultra_scale_engine` 验证 `500×500 = 250,000` 测点（`498,002` 三角面）真全流程，并实测 `Viewport3D` Hillshade 与剖切渲染 (`has_3d_clip_and_hillshade = true`)。
+- **实测效果**：
+  - `Warnings (project src/tests): 0 | CTest: PASS`（50/50 核心单测全绿）；
+  - `250,000` 测点 / `498,002` 三角面真全流程实测耗时 **225.91 ms**（满足 `<= 260 ms` 目标），`100k = 67.11 ms`；
+  - **`v3.0 ~ v7.0` 五榜全部 100.00 / 100.00**，`v8.0` 升至 **88.00 / 100.00**（第 3 维满分 **20.00 / 20.00**）。
+- **下一步持续迭代方向**：进入 `v8.4.0`（Tab 6 库容水位双曲线、建筑场坪放坡面板、施工放样与四参数工具、HTML 第 14–16 节与 CLI `--storage`/`--pad`/`--stakeout`，冲击六榜全 **100.00 / 100.00**）。
