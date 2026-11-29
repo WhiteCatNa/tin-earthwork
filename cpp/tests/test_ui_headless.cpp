@@ -187,8 +187,15 @@ int main(int argc, char** argv) {
                "GEOSTRATA UI command populates 4 geological strata");
     check_true(app.bishop_result() != nullptr && app.bishop_result()->fs_min > 0.5,
                "BISHOP UI command populates slope stability Fs");
+    app.execute_command("STORMWATER");
+    app.execute_command("CARBON");
+    check_true(app.stormwater_result() != nullptr && app.stormwater_result()->peak_discharge_m3s > 0.0 &&
+               app.stormwater_result()->culvert_dn_mm >= 400,
+               "STORMWATER UI command populates peak discharge & culvert DN");
+    check_true(app.carbon_result() != nullptr && app.carbon_result()->total_co2e_ton > 0.0,
+               "CARBON UI command populates borrow/spoil balance & CO2e");
     app.set_inspector_tab(5);
-    check_true(render_one_frame(app) > 200, "Engineering tab with GeoStrata bar and Bishop slip chart renders");
+    check_true(render_one_frame(app) > 200, "Engineering tab with GeoStrata, Bishop, Stormwater & Carbon renders");
     app.set_3d_view(true);
     check_true(render_one_frame(app) > 200, "3D viewport with haul/corridor overlays renders cleanly");
     app.set_3d_view(false);

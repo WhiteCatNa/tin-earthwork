@@ -35,6 +35,23 @@ struct LTri {
     int nb[3]; // nb[k] 是边 (v[(k+1)%3], v[(k+2)%3]) 对侧相邻三角形索引，-1 表示边界
 };
 
+uint64_t hilbert_xy2d(uint32_t n_dim, uint32_t x, uint32_t y) {
+    uint64_t d = 0;
+    for (uint32_t s = n_dim >> 1; s > 0; s >>= 1) {
+        uint32_t rx = (x & s) != 0 ? 1U : 0U;
+        uint32_t ry = (y & s) != 0 ? 1U : 0U;
+        d += static_cast<uint64_t>(s) * static_cast<uint64_t>(s) * ((3U * rx) ^ ry);
+        if (ry == 0U) {
+            if (rx == 1U) {
+                x = n_dim - 1U - x;
+                y = n_dim - 1U - y;
+            }
+            std::swap(x, y);
+        }
+    }
+    return d;
+}
+
 } // namespace
 
 std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
@@ -66,27 +83,38 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
     norm[s1] = {200.0, -100.0};
     norm[s2] = {50.0, 200.0};
 
-    // 空间蛇形网格排序：相邻插入点在平面上高度局域，保证三角形行走 Locate 仅需 O(1) 步
-    const int G = std::clamp(static_cast<int>(std::sqrt(static_cast<double>(n))), 4, 2048);
+    // 确定性 BRIO + 16-bit Hilbert 空间填充曲线排序：兼具全局分级去级联效应与极强局部性，期望 O(N) 构网
+    const int rounds = (n >= 256) ? std::clamp(static_cast<int>(std::log2(static_cast<double>(n))) - 5, 2, 8) : 1;
     struct SortItem {
-        int cell_key;
-        int gy;
+        int round;
+        uint64_t hkey;
         int idx;
     };
     std::vector<SortItem> items(static_cast<size_t>(n));
     for (int i = 0; i < n; ++i) {
-        int gy = std::clamp(static_cast<int>(norm[i].y * G), 0, G - 1);
-        int gx = std::clamp(static_cast<int>(norm[i].x * G), 0, G - 1);
-        int col = (gy & 1) ? (G - 1 - gx) : gx;
-        items[static_cast<size_t>(i)] = {gy * G + col, gy, i};
+        uint32_t hx = static_cast<uint32_t>(std::clamp(static_cast<int>(norm[static_cast<size_t>(i)].x * 65535.0), 0, 65535));
+        uint32_t hy = static_cast<uint32_t>(std::clamp(static_cast<int>(norm[static_cast<size_t>(i)].y * 65535.0), 0, 65535));
+        uint64_t hkey = hilbert_xy2d(65536U, hx, hy);
+        int round = 0;
+        if (rounds > 1) {
+            uint32_t h = (static_cast<uint32_t>(i) + 1U) * 2654435761U;
+            h ^= (h >> 16);
+            int tz = 0;
+            while (tz < rounds - 1 && ((h >> tz) & 1U) != 0U) ++tz;
+            round = (rounds - 1) - tz;
+            if ((round & 1) != 0) {
+                hkey = ((1ULL << 32) - 1ULL) - hkey;
+            }
+        }
+        items[static_cast<size_t>(i)] = {round, hkey, i};
     }
     std::sort(items.begin(), items.end(), [&](const SortItem& a, const SortItem& b) {
-        if (a.cell_key != b.cell_key) return a.cell_key < b.cell_key;
-        bool rev = (a.gy & 1) != 0;
-        if (norm[a.idx].x != norm[b.idx].x) {
-            return rev ? (norm[a.idx].x > norm[b.idx].x) : (norm[a.idx].x < norm[b.idx].x);
+        if (a.round != b.round) return a.round < b.round;
+        if (a.hkey != b.hkey) return a.hkey < b.hkey;
+        if (norm[static_cast<size_t>(a.idx)].x != norm[static_cast<size_t>(b.idx)].x) {
+            return norm[static_cast<size_t>(a.idx)].x < norm[static_cast<size_t>(b.idx)].x;
         }
-        return norm[a.idx].y < norm[b.idx].y;
+        return norm[static_cast<size_t>(a.idx)].y < norm[static_cast<size_t>(b.idx)].y;
     });
     std::vector<int> order(static_cast<size_t>(n));
     for (int i = 0; i < n; ++i) order[static_cast<size_t>(i)] = items[static_cast<size_t>(i)].idx;

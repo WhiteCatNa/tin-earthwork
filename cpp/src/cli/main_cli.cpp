@@ -6,6 +6,8 @@
 #include "io/io.hpp"
 #include "nlohmann/json.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -16,9 +18,9 @@
 namespace {
 
 void print_usage() {
-    std::cout << "TIN Earthwork CLI v5.3 (C++20 Batch Engine)\n"
+    std::cout << "TIN Earthwork CLI v7.4 (C++20 Batch & Digital Twin Engine)\n"
               << "Usage:\n"
-              << "  tin_earthwork_cli --input <points.xlsx|csv|dat|las> [options]\n"
+              << "  tin_earthwork_cli --input <points.xlsx|csv|dat|las|xml|asc> [options]\n"
               << "Options:\n"
               << "  --design-z <elev>     Set flat design elevation (default: median/balance)\n"
               << "  --balance             Solve zero cut/fill balance elevation H0\n"
@@ -28,8 +30,16 @@ void print_usage() {
               << "  --corridor            Run sample corridor earthwork & grade optimization\n"
               << "  --strata              Compute multi-stratum geotechnical excavation cost\n"
               << "  --bishop              Compute Bishop simplified circular slope stability\n"
-              << "  --out-dir <dir>       Export BOQ CSV, HTML, GeoJSON, LandXML, OBJ, STL, DXF\n"
+              << "  --stormwater          Compute watershed stormwater peak & ditch/culvert sizing\n"
+              << "  --carbon              Compute borrow/spoil balance & diesel/CO2e footprint\n"
+              << "  --out-dir <dir>       Export BOQ CSV, HTML, GeoJSON, LandXML, OBJ, STL, GLB, DEM, DXF\n"
               << "  --json                Emit machine-readable JSON summary to stdout\n";
+}
+
+std::string lower_ext(const std::string& p) {
+    std::string ext = std::filesystem::path(tin::utf8_to_wide(p)).extension().string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext;
 }
 
 } // namespace
@@ -45,6 +55,8 @@ int main(int argc, char** argv) {
     bool run_corridor = false;
     bool run_strata = false;
     bool run_bishop = false;
+    bool run_stormwater = false;
+    bool run_carbon = false;
     bool json_mode = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -72,6 +84,10 @@ int main(int argc, char** argv) {
             run_strata = true;
         } else if (a == "--bishop") {
             run_bishop = true;
+        } else if (a == "--stormwater") {
+            run_stormwater = true;
+        } else if (a == "--carbon") {
+            run_carbon = true;
         } else if (a == "--json") {
             json_mode = true;
         }
@@ -84,7 +100,17 @@ int main(int argc, char** argv) {
     }
 
     try {
-        auto imp = tin::import_points_file(input_path);
+        tin::ImportPointsResult imp;
+        std::string ext = lower_ext(input_path);
+        if (ext == ".xml") {
+            auto xml = tin::import_landxml_12(input_path);
+            imp.points = std::move(xml.points);
+            imp.detected_format = "LandXML 1.2 Surface (.xml)";
+        } else if (ext == ".asc") {
+            imp = tin::import_dem_asc(input_path, 1);
+        } else {
+            imp = tin::import_points_file(input_path);
+        }
         tin::ProjectData proj;
         proj.project_name = std::filesystem::path(tin::utf8_to_wide(input_path)).stem().string();
         proj.points = imp.points;
@@ -134,6 +160,12 @@ int main(int argc, char** argv) {
         std::optional<tin::BishopStabilityResult> bishop_stab;
         if (run_bishop) bishop_stab = tin::compute_slope_stability_bishop();
 
+        std::optional<tin::StormwaterDesignResult> stormwater;
+        if (run_stormwater) stormwater = tin::compute_watershed_stormwater(res);
+
+        std::optional<tin::CarbonBalanceResult> carbon;
+        if (run_carbon) carbon = tin::compute_carbon_and_borrow_balance(res, &haul);
+
         auto fleet = tin::estimate_earthwork_fleet(res, &haul);
         auto diag = tin::generate_site_diagnosis(
             proj, &res, &health,
@@ -151,7 +183,11 @@ int main(int argc, char** argv) {
                 &health, &uncert, &sig, &drain, &diag, j(L"ai_report.html"),
                 nullptr, &fleet,
                 pareto ? &(*pareto) : nullptr,
-                mb ? &(*mb) : nullptr);
+                mb ? &(*mb) : nullptr,
+                geo_strata ? &(*geo_strata) : nullptr,
+                bishop_stab ? &(*bishop_stab) : nullptr,
+                stormwater ? &(*stormwater) : nullptr,
+                carbon ? &(*carbon) : nullptr);
             tin::export_geojson(
                 proj, &res, &health, &uncert,
                 mb ? &(*mb) : nullptr,
@@ -161,6 +197,8 @@ int main(int argc, char** argv) {
             tin::export_landxml_12(proj, res, j(L"terrain.xml"));
             tin::export_obj_mesh(res, j(L"terrain.obj"), 1.0);
             tin::export_stl_binary(res, j(L"terrain.stl"), 1.0, 1.0);
+            tin::export_glb_mesh(res, j(L"terrain.glb"), 1.0, true);
+            tin::export_dem_asc(res, j(L"terrain.asc"), 0.0, false);
             tin::export_ai_overlays_dxf(&res, &health, &uncert, &haul, nullptr, j(L"ai_overlays.dxf"));
             if (pareto) tin::export_pareto_csv(*pareto, j(L"pareto.csv"));
             if (cor) tin::export_corridor_csv(*cor, j(L"corridor.csv"));
@@ -188,6 +226,11 @@ int main(int argc, char** argv) {
                 js["rock_ratio_pct"] = geo_strata->rock_ratio_pct;
             }
             if (bishop_stab) js["bishop_fs_min"] = bishop_stab->fs_min;
+            if (stormwater) {
+                js["stormwater_qp_m3s"] = stormwater->peak_discharge_m3s;
+                js["culvert_dn_mm"] = stormwater->culvert_dn_mm;
+            }
+            if (carbon) js["total_co2e_ton"] = carbon->total_co2e_ton;
             std::cout << js.dump(2) << "\n";
         } else {
             std::cout << "[" << proj.project_name << "] pts=" << proj.points.size()

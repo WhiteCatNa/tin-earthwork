@@ -1207,6 +1207,23 @@ bool CassApp::run_bishop_stability_action() {
     return true;
 }
 
+bool CassApp::run_stormwater_action() {
+    if (!result_ && !run_calculation()) return false;
+    stormwater_result_ = compute_watershed_stormwater(*result_, stormwater_params_);
+    status_text_ = stormwater_result_->summary;
+    log_cmd("命令: _STORMWATER -> " + stormwater_result_->summary);
+    return true;
+}
+
+bool CassApp::run_carbon_action() {
+    if (!result_ && !run_calculation()) return false;
+    carbon_result_ = compute_carbon_and_borrow_balance(
+        *result_, haul_result_ ? &(*haul_result_) : nullptr, carbon_params_);
+    status_text_ = carbon_result_->summary;
+    log_cmd("命令: _CARBON -> " + carbon_result_->summary);
+    return true;
+}
+
 bool CassApp::apply_coord_transform(double dx, double dy, double dz, bool swap_xy) {
     if (project_.points.empty()) {
         status_text_ = "无测点可变换";
@@ -1272,6 +1289,10 @@ bool CassApp::load_preset_scenario(int scenario_idx) {
     pit_result_.reset();
     depth_hist_.reset();
     runoff_result_.reset();
+    geo_strata_result_.reset();
+    bishop_result_.reset();
+    stormwater_result_.reset();
+    carbon_result_.reset();
     canvas_.clear_queries();
 
     auto make_grid = [&](int nx, int ny, double sx, double sy, auto z_fn) {
@@ -1768,28 +1789,24 @@ void CassApp::execute_command(const std::string& raw_cmd) {
         action_export_geojson();
         break;
     case AssistantAction::RunStormwater:
-        if (result_) {
-            auto sw = compute_watershed_stormwater(*result_);
-            status_text_ = sw.summary;
-            log_cmd(sw.summary);
-        } else {
-            log_cmd("提示: 请先计算 TIN 土方成果再执行排洪水力设计");
-        }
+        run_stormwater_action();
+        set_inspector_tab(5);
         break;
     case AssistantAction::RunCarbonBalance:
-        if (result_) {
-            auto cb = compute_carbon_and_borrow_balance(*result_, haul_result_.has_value() ? &(*haul_result_) : nullptr);
-            status_text_ = cb.summary;
-            log_cmd(cb.summary);
-        } else {
-            log_cmd("提示: 请先计算 TIN 土方成果再执行绿色碳排核算");
-        }
+        run_carbon_action();
+        set_inspector_tab(5);
         break;
     case AssistantAction::ExportGlbMesh:
+        action_export_glb();
+        break;
     case AssistantAction::ExportDemAsc:
+        action_export_dem_asc();
+        break;
     case AssistantAction::ImportLandXml:
+        action_import_landxml();
+        break;
     case AssistantAction::ImportDemAsc:
-        log_cmd("提示: 该 BIM/GIS v7.2 双向格式将于下一阶段界面接线后启用");
+        action_import_dem_asc();
         break;
     case AssistantAction::Undo:
         undo();
@@ -2050,7 +2067,11 @@ void CassApp::action_export_ai_report_html() {
                 stepped_result_ ? &(*stepped_result_) : nullptr,
                 fleet_result_ ? &(*fleet_result_) : nullptr,
                 pareto_result_ ? &(*pareto_result_) : nullptr,
-                multi_bench_result_ ? &(*multi_bench_result_) : nullptr);
+                multi_bench_result_ ? &(*multi_bench_result_) : nullptr,
+                geo_strata_result_ ? &(*geo_strata_result_) : nullptr,
+                bishop_result_ ? &(*bishop_result_) : nullptr,
+                stormwater_result_ ? &(*stormwater_result_) : nullptr,
+                carbon_result_ ? &(*carbon_result_) : nullptr);
             status_text_ = "已导出 HTML 智能决策报告: " + *p;
             log_cmd("命令: HTMLRPT -> " + status_text_);
         } catch (const std::exception& e) {
@@ -2220,6 +2241,76 @@ void CassApp::action_export_stl() {
     }
 }
 
+void CassApp::action_export_glb() {
+    if (!result_ && !run_calculation()) return;
+    static const wchar_t filter[] = L"Binary glTF 2.0 (*.glb)\0*.glb\0\0";
+    if (auto p = save_file_dialog(L"导出 Binary glTF 2.0 三维数字孪生模型 (.glb)", filter, L"glb", project_.project_name + "_数字孪生.glb")) {
+        try {
+            export_glb_mesh(*result_, *p, 1.0, true);
+            status_text_ = "已导出 glTF 2.0 模型: " + *p;
+            log_cmd("命令: GLB -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导出 GLB 失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
+void CassApp::action_export_dem_asc() {
+    if (!result_ && !run_calculation()) return;
+    static const wchar_t filter[] = L"Esri ASCII DEM (*.asc)\0*.asc\0\0";
+    if (auto p = save_file_dialog(L"导出 Esri ASCII DEM 高程栅格 (.asc)", filter, L"asc", project_.project_name + "_DEM.asc")) {
+        try {
+            export_dem_asc(*result_, *p, 0.0, false);
+            status_text_ = "已导出 Esri ASCII DEM: " + *p;
+            log_cmd("命令: EXP_DEM -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导出 DEM 失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
+void CassApp::action_import_landxml() {
+    static const wchar_t filter[] = L"LandXML 1.2 BIM 曲面 (*.xml)\0*.xml\0\0";
+    if (auto p = open_file_dialog(L"导入 LandXML 1.2 三维地形曲面", filter)) {
+        try {
+            auto xml = import_landxml_12(*p);
+            push_undo_snapshot();
+            project_.points = std::move(xml.points);
+            if (!xml.surface_name.empty()) project_.project_name = xml.surface_name;
+            update_point_stats();
+            zoom_extents();
+            run_calculation();
+            status_text_ = "已导入 LandXML 1.2 曲面: " + *p;
+            log_cmd("命令: IMPORT_LANDXML -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导入 LandXML 失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
+void CassApp::action_import_dem_asc() {
+    static const wchar_t filter[] = L"Esri ASCII DEM (*.asc)\0*.asc\0\0";
+    if (auto p = open_file_dialog(L"导入 Esri ASCII DEM 高程栅格", filter)) {
+        try {
+            auto dem = import_dem_asc(*p, 1);
+            push_undo_snapshot();
+            project_.points = std::move(dem.points);
+            issues_ = std::move(dem.issues);
+            update_point_stats();
+            zoom_extents();
+            run_calculation();
+            status_text_ = "已导入 Esri ASCII DEM 栅格: " + *p;
+            log_cmd("命令: IMPORT_DEM -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导入 DEM 失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
 void CassApp::render() {
     // 全局快捷键处理
     if (!ImGui::GetIO().WantTextInput) {
@@ -2300,6 +2391,9 @@ void CassApp::render_menu_bar() {
         if (ImGui::MenuItem("保存工程", "Ctrl+S")) action_save_project(false);
         if (ImGui::MenuItem("工程另存为...")) action_save_project(true);
         ImGui::Separator();
+        if (ImGui::MenuItem("导入 LandXML 1.2 BIM 曲面 (.xml)...")) action_import_landxml();
+        if (ImGui::MenuItem("导入 Esri ASCII DEM 高程栅格 (.asc)...")) action_import_dem_asc();
+        ImGui::Separator();
         if (ImGui::MenuItem("退出工作站", "Alt+F4")) {
 #ifdef _WIN32
             if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
@@ -2379,6 +2473,8 @@ void CassApp::render_menu_bar() {
         if (ImGui::MenuItem("导出 LandXML 1.2 BIM 地形 (.xml)...")) action_export_landxml();
         if (ImGui::MenuItem("导出 Wavefront OBJ 三维曲面 (.obj)...")) action_export_obj();
         if (ImGui::MenuItem("导出 Binary STL 3D打印实体 (.stl)...")) action_export_stl();
+        if (ImGui::MenuItem("导出 Binary glTF 2.0 数字孪生模型 (.glb)...")) action_export_glb();
+        if (ImGui::MenuItem("导出 Esri ASCII DEM 高程栅格 (.asc)...")) action_export_dem_asc();
         ImGui::EndMenu();
     }
 
@@ -3520,6 +3616,124 @@ void CassApp::render_tab_engineering() {
             std::snprintf(fbuf, sizeof(fbuf), "Bishop Fs_min = %.3f", bishop_result_->fs_min);
             sdl->AddText(ImVec2(cp0.x + 8.0f, cp0.y + 4.0f), arc_col, fbuf);
         }
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("流域排洪水力与涵洞设计 (Rational + Manning)");
+    ImGui::InputDouble("暴雨强度 q(mm/h)##sw", &stormwater_params_.rainfall_intensity_mm_hr, 5.0, 20.0, "%.1f");
+    ImGui::InputDouble("径流系数 Ψ##sw", &stormwater_params_.runoff_coeff, 0.05, 0.1, "%.2f");
+    ImGui::InputDouble("曼宁糙率 n##sw", &stormwater_params_.manning_n, 0.001, 0.005, "%.3f");
+    if (colored_button("计算流域汇水与涵洞尺寸", rgba(0x2B, 0x5B, 0x7A), rgba(0x36, 0x73, 0x99), rgba(0x20, 0x47, 0x60), ImVec2(-1, 0))) {
+        run_stormwater_action();
+    }
+    if (stormwater_result_) {
+        const auto& sw = *stormwater_result_;
+        ImGui::TextWrapped("%s", sw.summary.c_str());
+
+        // DrawList 梯形衬砌边沟水力断面图 + 悬停水深/过流检查
+        float cw = std::max(160.0f, ImGui::GetContentRegionAvail().x);
+        float ch = 92.0f;
+        ImVec2 dp0 = ImGui::GetCursorScreenPos();
+        ImVec2 dp1(dp0.x + cw, dp0.y + ch);
+        ImGui::InvisibleButton("##ditch_section", ImVec2(cw, ch));
+        bool ditch_hovered = ImGui::IsItemHovered();
+        ImDrawList* ddl = ImGui::GetWindowDrawList();
+        ddl->AddRectFilled(dp0, dp1, IM_COL32(0x16, 0x18, 0x1C, 255), 1.0f);
+        ddl->AddRect(dp0, dp1, IM_COL32(0x38, 0x3C, 0x43, 255), 1.0f);
+
+        const double H = std::max(0.3, sw.ditch_depth_m);
+        const double hw = std::max(0.1, H - 0.20);
+        const double b = std::max(0.3, sw.ditch_bottom_width_m);
+        const double m = std::max(0.1, stormwater_params_.ditch_side_slope);
+        const double top_w = b + 2.0 * m * H;
+        const double water_w = b + 2.0 * m * hw;
+
+        const float pad_x = 18.0f, pad_y = 14.0f;
+        const float scx = (cw - 2.0f * pad_x) / static_cast<float>(top_w + 0.6);
+        const float scy = (ch - pad_y - 24.0f) / static_cast<float>(H);
+        const float cx = dp0.x + cw * 0.5f;
+        const float yb = dp1.y - 12.0f;
+
+        auto dpt = [&](double dx, double dy) -> ImVec2 {
+            return ImVec2(cx + static_cast<float>(dx) * scx, yb - static_cast<float>(dy) * scy);
+        };
+        ImVec2 wl_l = dpt(-water_w * 0.5, hw);
+        ImVec2 wl_r = dpt(water_w * 0.5, hw);
+        ImVec2 bot_r = dpt(b * 0.5, 0.0);
+        ImVec2 bot_l = dpt(-b * 0.5, 0.0);
+        ddl->AddQuadFilled(wl_l, wl_r, bot_r, bot_l, IM_COL32(0x38, 0x7A, 0x99, 175));
+        ddl->AddLine(wl_l, wl_r, IM_COL32(0x63, 0xB3, 0xD6, 235), 1.5f);
+
+        ImVec2 top_l = dpt(-top_w * 0.5, H);
+        ImVec2 top_r = dpt(top_w * 0.5, H);
+        ddl->AddLine(dpt(-top_w * 0.5 - 0.25, H), top_l, IM_COL32(0x9C, 0xA6, 0xB4, 240), 2.0f);
+        ddl->AddLine(top_l, bot_l, IM_COL32(0x9C, 0xA6, 0xB4, 240), 2.2f);
+        ddl->AddLine(bot_l, bot_r, IM_COL32(0x9C, 0xA6, 0xB4, 240), 2.2f);
+        ddl->AddLine(bot_r, top_r, IM_COL32(0x9C, 0xA6, 0xB4, 240), 2.2f);
+        ddl->AddLine(top_r, dpt(top_w * 0.5 + 0.25, H), IM_COL32(0x9C, 0xA6, 0xB4, 240), 2.0f);
+
+        char dbuf[72];
+        std::snprintf(dbuf, sizeof(dbuf), "Qp=%.3fm³/s  DN%d  b=%.2fm  H=%.2fm",
+                      sw.peak_discharge_m3s, sw.culvert_dn_mm, sw.ditch_bottom_width_m, sw.ditch_depth_m);
+        ddl->AddText(ImVec2(dp0.x + 8.0f, dp0.y + 4.0f), IM_COL32(0xD8, 0xE0, 0xE8, 245), dbuf);
+        if (ditch_hovered) {
+            ImGui::BeginTooltip();
+            ImGui::Text("汇水面积: %.3f ha | 汇流历时 tc: %.1f min", sw.total_catchment_ha, sw.tc_min);
+            ImGui::Text("边沟设计流速: %.2f m/s | 圆管涵过流能力: %.3f m³/s",
+                        sw.ditch_velocity_ms, sw.culvert_capacity_m3s);
+            ImGui::Text("汇水盆地数: %d | 最长汇流路径: %.1f m", sw.basin_count, sw.longest_flow_path_m);
+            ImGui::EndTooltip();
+        }
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("绿色施工碳排放与借弃土平衡 (ESG)");
+    ImGui::InputDouble("外借运距(km)##cb", &carbon_params_.borrow_dist_km, 0.5, 2.0, "%.1f");
+    ImGui::InputDouble("外弃运距(km)##cb", &carbon_params_.spoil_dist_km, 0.5, 2.0, "%.1f");
+    ImGui::InputDouble("碳价(元/tCO2e)##cb", &carbon_params_.carbon_price_per_ton, 10.0, 25.0, "%.0f");
+    if (colored_button("核算借弃土平衡与碳足迹", rgba(0x2F, 0x6B, 0x55), rgba(0x3C, 0x87, 0x6B), rgba(0x23, 0x52, 0x41), ImVec2(-1, 0))) {
+        run_carbon_action();
+    }
+    if (carbon_result_) {
+        const auto& cb = *carbon_result_;
+        ImGui::TextWrapped("%s", cb.summary.c_str());
+
+        double tot_c = std::max(cb.total_co2e_ton, 1e-9);
+        float bw = std::max(140.0f, ImGui::GetContentRegionAvail().x);
+        float bh = 18.0f;
+        ImVec2 bp0 = ImGui::GetCursorScreenPos();
+        ImDrawList* cdl = ImGui::GetWindowDrawList();
+        const struct {
+            const char* name;
+            double co2;
+            double diesel;
+            ImU32 col;
+        } segs[4] = {
+            {"挖装", cb.co2e_excavation_t, cb.diesel_excavation_l, IM_COL32(0xC4, 0x57, 0x46, 240)},
+            {"场内调配", cb.co2e_internal_haul_t, cb.diesel_internal_haul_l, IM_COL32(0x3B, 0x82, 0xA6, 240)},
+            {"借弃外运", cb.co2e_external_t, cb.diesel_external_l, IM_COL32(0xCC, 0x96, 0x3E, 240)},
+            {"碾压", cb.co2e_compaction_t, cb.diesel_compaction_l, IM_COL32(0x49, 0x9C, 0x6F, 240)},
+        };
+        ImGui::InvisibleButton("##carbon_bar", ImVec2(bw, bh));
+        bool bar_hovered = ImGui::IsItemHovered();
+        float mx = ImGui::GetIO().MousePos.x;
+        float xcur = bp0.x;
+        for (int i = 0; i < 4; ++i) {
+            float seg_w = bw * static_cast<float>(segs[i].co2 / tot_c);
+            if (seg_w > 0.5f) {
+                cdl->AddRectFilled(ImVec2(xcur, bp0.y), ImVec2(xcur + seg_w, bp0.y + bh), segs[i].col);
+            }
+            if (bar_hovered && mx >= xcur && mx <= xcur + std::max(seg_w, 2.0f)) {
+                ImGui::BeginTooltip();
+                ImGui::Text("%s阶段: %.3f tCO2e (柴油 %.1f L, %.1f%%)",
+                            segs[i].name, segs[i].co2, segs[i].diesel, segs[i].co2 / tot_c * 100.0);
+                ImGui::Text("总柴油: %.1f L | 场内回用率: %.1f%% | 碳成本: ¥%.0f",
+                            cb.total_diesel_l, cb.reuse_ratio_pct, cb.carbon_cost);
+                ImGui::EndTooltip();
+            }
+            xcur += seg_w;
+        }
+        cdl->AddRect(bp0, ImVec2(bp0.x + bw, bp0.y + bh), IM_COL32(0x38, 0x3C, 0x43, 255));
     }
 
     ImGui::EndChild();

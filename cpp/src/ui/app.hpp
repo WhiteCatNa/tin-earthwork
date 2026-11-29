@@ -68,6 +68,8 @@ public:
     bool run_wall_compare_action();
     bool run_geo_strata_action();
     bool run_bishop_stability_action();
+    bool run_stormwater_action();
+    bool run_carbon_action();
     bool load_preset_scenario(int scenario_idx);
     bool apply_coord_transform(double dx, double dy, double dz, bool swap_xy);
     bool run_ai_full_workflow_action();
@@ -102,6 +104,8 @@ public:
     const WallCompareResult* wall_compare_result() const { return wall_result_ ? &(*wall_result_) : nullptr; }
     const GeoStrataResult* geo_strata_result() const { return geo_strata_result_ ? &(*geo_strata_result_) : nullptr; }
     const BishopStabilityResult* bishop_result() const { return bishop_result_ ? &(*bishop_result_) : nullptr; }
+    const StormwaterDesignResult* stormwater_result() const { return stormwater_result_ ? &(*stormwater_result_) : nullptr; }
+    const CarbonBalanceResult* carbon_result() const { return carbon_result_ ? &(*carbon_result_) : nullptr; }
     const DiagnosisSummary* diagnosis_summary() const { return diagnosis_summary_ ? &(*diagnosis_summary_) : nullptr; }
     const ProjectData& project() const { return project_; }
     double min_z() const { return min_nat_z_; }
@@ -167,6 +171,10 @@ private:
     void action_export_landxml();
     void action_export_obj();
     void action_export_stl();
+    void action_export_glb();
+    void action_export_dem_asc();
+    void action_import_landxml();
+    void action_import_dem_asc();
 
     [[maybe_unused]] NativeWindowHandle hwnd_ = nullptr;
     ThemeFonts fonts_;
@@ -198,6 +206,8 @@ private:
     std::optional<WallCompareResult> wall_result_;
     std::optional<GeoStrataResult> geo_strata_result_;
     std::optional<BishopStabilityResult> bishop_result_;
+    std::optional<StormwaterDesignResult> stormwater_result_;
+    std::optional<CarbonBalanceResult> carbon_result_;
     std::optional<DiagnosisSummary> diagnosis_summary_;
     std::optional<std::string> current_project_path_;
 
@@ -254,6 +264,8 @@ private:
     WallCompareParams wall_params_;
     std::vector<GeoStratumDef> geo_strata_defs_;
     BishopSlopeParams bishop_params_;
+    StormwaterParams stormwater_params_;
+    CarbonAccountingParams carbon_params_;
     double tx_dx_ = 0.0;
     double tx_dy_ = 0.0;
     double tx_dz_ = 0.0;

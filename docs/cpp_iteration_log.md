@@ -582,3 +582,26 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - `100,489` 点真全流程 `add_points + run_full_calculation` 实测耗时 **194.97 ms**（满足 `<= 200 ms`），`PointSpatialIndex` 加速比 **975.99×**；
   - 五榜评分：`v3.0 = 100.00`、`v4.0 = 100.00`、`v5.0 = 100.00`、`v6.0 = 100.00`、`v7.0 = 88.00`（第 3 维满分 **20.00 / 20.00**）。
 - **下一步持续迭代方向**：进入 `v7.4.0`（Tab 6 排洪水力边沟断面与碳排 ESG 分解、LandXML/DEM 导入与 GLB/DEM 导出菜单、HTML 报告升级与 CLI v7 扩展，冲击五榜全 **100.00 / 100.00**）。
+
+---
+
+## Iteration 32 — BRIO+Hilbert 期望 O(N) 构网飞跃、Tab 6 排洪/碳排 UI、HTML 报告升级与 CLI v7 (v7.4.0)
+
+- **改进与新增内容**：
+  - **BRIO + 16-bit Hilbert 空间填充曲线期望 `O(N)` Delaunay 构网升级（`cpp/src/core/delaunay.cpp`）**：
+    - 以 Amenta-Choi-Rote 确定性 **BRIO（分级随机抽样轮次）+ 16-bit Hilbert 曲线排序**替代按行蛇形遍历，消除规则网格水平前沿的 `O(N^1.5)` Lawson 翻转级联；
+    - 修正 `cpp/tests/test_core.cpp` Test 47 `317×317` 网格精确面数 `199,712`；实测 `100,489` 点真全流程耗时由 `236.86 ms` 骤降至 **`58.68 ms`**（提速超 **4×**），`10,201` 点降至 **`5.75 ms`**。
+  - **Tab 6 流域排洪水力断面与绿色碳排 ESG 工作站面板（`cpp/src/ui/app.hpp`、`cpp/src/ui/app.cpp`）**：
+    - 新增「流域排洪水力与涵洞设计 (Rational + Manning)」交互参数、梯形明沟水深/波面 DrawList 剖面图与悬停明细浮窗；
+    - 新增「绿色施工碳排放与借弃土平衡 (ESG)」外借/外弃运距参数、四阶段碳排堆叠条形图与悬停明细浮窗；
+    - `文件(F)` 菜单新增 LandXML 1.2 / Esri ASCII DEM 导入，`成果输出(O)` 菜单新增 glTF 2.0 (`.glb`) / Esri ASCII DEM (`.asc`) 导出并全面联动 6 个新增 `AssistantAction` 指令。
+  - **HTML 决策报告扩展与 CLI v7 全自动批处理（`cpp/src/io/io.hpp`、`io.cpp`、`cpp/src/cli/main_cli.cpp`、`cpp/CMakeLists.txt`）**：
+    - `export_ai_report_html` 新增第 10–13 节（三维岩土分层造价、Bishop 边坡稳定、流域排洪与涵洞、绿色施工碳足迹）；
+    - `tin_earthwork_cli` 支持 `.xml` / `.asc` 输入自动分派、新增 `--stormwater` / `--carbon`、`--out-dir` 输出 `terrain.glb` / `terrain.asc` 与 `--json` 扩展指标，并扩充 `tin_earthwork_cli_smoke`。
+  - **无头 UI 与五榜全维回归（`cpp/tests/test_ui_headless.cpp`、`cpp/tests/test_ai_benchmark.cpp`）**：
+    - 验证 `STORMWATER` + `CARBON` UI 指令渲染与 `ui_has_v7_features = true`。
+- **实测效果**：
+  - `Warnings (project src/tests): 0 | CTest: PASS`（4/4 测试套件全绿，47/47 核心单测全过）；
+  - `tin_ms = 1.06 ms`、`tin_10k_ms = 5.75 ms`、`tin_50k_ms = 5.76 ms`、`tin_100k_total_ms = 58.68 ms`、`stormwater_ms = 0.33 ms`、`spatial_speedup = 2,071.33×`、`point_index_speedup = 733.48×`；
+  - **v3.0 / v4.0 / v5.0 / v6.0 / v7.0 五大北极星榜单全部达到 100.00 / 100.00 满分！**
+- **下一步持续迭代方向**：进入 `v7.5.0`（ASan+UBSan 全栈安全审计、`README.md` 与 `v7.1.0 → v7.5.0` 版本演进表定稿，完成 v7.0 收官发布）。

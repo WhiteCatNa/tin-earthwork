@@ -1489,7 +1489,11 @@ void export_ai_report_html(
     const SteppedPlatformResult* stepped,
     const FleetEstimateResult* fleet,
     const GradeParetoResult* pareto,
-    const MultiBenchResult* multi_bench) {
+    const MultiBenchResult* multi_bench,
+    const GeoStrataResult* geo_strata,
+    const BishopStabilityResult* bishop,
+    const StormwaterDesignResult* stormwater,
+    const CarbonBalanceResult* carbon) {
     auto esc = [](const std::string& s) {
         std::string r;
         r.reserve(s.size());
@@ -1645,6 +1649,51 @@ void export_ai_report_html(
                << "</td><td>" << bz.fill_volume << "</td></tr>";
         }
         os << "</table>";
+    }
+
+    if (geo_strata && !geo_strata->strata.empty()) {
+        os << "<h2>10. 三维岩土分层算量与开挖造价</h2>"
+           << "<p>" << esc(geo_strata->summary) << "</p>"
+           << "<table><tr><th>岩土层</th><th>深度区间(m)</th><th>自然方(m³)</th><th>松散方(m³)</th><th>单价(元/m³)</th><th>造价(元)</th></tr>";
+        for (const auto& s : geo_strata->strata) {
+            os << "<tr><td>" << esc(s.name) << "</td><td>" << s.depth_from_m << "~" << s.depth_to_m
+               << "</td><td>" << s.natural_volume_m3 << "</td><td>" << s.loose_volume_m3
+               << "</td><td>" << s.unit_cost_per_m3 << "</td><td><b>" << s.subtotal_cost << "</b></td></tr>";
+        }
+        os << "</table>";
+    }
+
+    if (bishop && bishop->fs_min > 0.0) {
+        os << "<h2>11. 边坡圆弧稳定分析 (Bishop 简化法)</h2>"
+           << "<p>" << esc(bishop->summary) << "</p>"
+           << "<div class=\"grid\">"
+           << "<div class=\"card\"><div class=\"k\">最小安全系数 Fs</div><div class=\"v\">" << bishop->fs_min << "</div></div>"
+           << "<div class=\"card\"><div class=\"k\">滑弧半径 R</div><div class=\"v\">" << bishop->crit_radius << " m</div></div>"
+           << "<div class=\"card\"><div class=\"k\">入坡/出坡 X</div><div class=\"v\">" << bishop->entry_x << " ~ " << bishop->exit_x << " m</div></div>"
+           << "<div class=\"card\"><div class=\"k\">稳定等级</div><div class=\"v\" style=\"font-size:14px\">" << esc(bishop->grade) << "</div></div>"
+           << "</div>";
+    }
+
+    if (stormwater && stormwater->peak_discharge_m3s > 0.0) {
+        os << "<h2>12. 流域排洪与涵洞水力设计 (Rational + Manning)</h2>"
+           << "<p>" << esc(stormwater->summary) << "</p>"
+           << "<div class=\"grid\">"
+           << "<div class=\"card\"><div class=\"k\">设计洪峰流量 Qp</div><div class=\"v\">" << stormwater->peak_discharge_m3s << " m³/s</div></div>"
+           << "<div class=\"card\"><div class=\"k\">推荐圆管涵</div><div class=\"v\">DN" << stormwater->culvert_dn_mm << "</div></div>"
+           << "<div class=\"card\"><div class=\"k\">梯形边沟 b×H</div><div class=\"v\">" << stormwater->ditch_bottom_width_m << "×" << stormwater->ditch_depth_m << " m</div></div>"
+           << "<div class=\"card\"><div class=\"k\">汇流历时 / 盆地</div><div class=\"v\">" << stormwater->tc_min << " min / " << stormwater->basin_count << " 处</div></div>"
+           << "</div>";
+    }
+
+    if (carbon) {
+        os << "<h2>13. 绿色施工碳排放与借弃土平衡 (ESG)</h2>"
+           << "<p>" << esc(carbon->summary) << "</p>"
+           << "<div class=\"grid\">"
+           << "<div class=\"card\"><div class=\"k\">场内回用 (压实)</div><div class=\"v\">" << carbon->internal_reuse_m3 << " m³</div></div>"
+           << "<div class=\"card\"><div class=\"k\">外部借土 / 弃土</div><div class=\"v\" style=\"font-size:16px\">借 " << carbon->external_borrow_m3 << " / 弃 " << carbon->external_spoil_m3 << "</div></div>"
+           << "<div class=\"card\"><div class=\"k\">全周期总油耗</div><div class=\"v\">" << carbon->total_diesel_l << " L</div></div>"
+           << "<div class=\"card\"><div class=\"k\">碳排放当量</div><div class=\"v\" style=\"color:#0f766e\">" << carbon->total_co2e_ton << " tCO2e</div></div>"
+           << "</div>";
     }
 
     os << "</body></html>";

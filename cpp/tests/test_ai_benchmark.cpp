@@ -737,6 +737,24 @@ int main(int argc, char** argv) {
         (app.bishop_result() != nullptr && app.bishop_result()->fs_min > 0.5 && !app.bishop_result()->slices.empty()) &&
         (vtx6 > 200);
 
+    app.execute_command("STORMWATER");
+    app.execute_command("CARBON");
+    app.set_inspector_tab(5);
+    io.DisplaySize = ImVec2(1440.0f, 900.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    app.render();
+    ImGui::Render();
+    ImDrawData* dd7 = ImGui::GetDrawData();
+    int vtx7 = 0;
+    if (dd7) {
+        for (int i = 0; i < dd7->CmdListsCount; ++i) vtx7 += dd7->CmdLists[i]->VtxBuffer.Size;
+    }
+    bool ui_has_v7_features =
+        (app.stormwater_result() != nullptr && app.stormwater_result()->peak_discharge_m3s > 0.0) &&
+        (app.carbon_result() != nullptr && app.carbon_result()->total_co2e_ton > 0.0) &&
+        (vtx7 > 200);
+
     // 3D 视口悬停拾取检视验证
     bool has_3d_hover = false;
     {
@@ -835,7 +853,7 @@ int main(int argc, char** argv) {
                   << "  \"has_point_spatial_index\": " << (pt_hit_idx == 1000 ? "true" : "false") << ",\n"
                   << "  \"point_index_speedup\": " << point_index_speedup << ",\n"
                   << "  \"tin_100k_total_ms\": " << tin_100k_total_ms << ",\n"
-                  << "  \"ui_has_v7_features\": false\n"
+                  << "  \"ui_has_v7_features\": " << (ui_has_v7_features ? "true" : "false") << "\n"
                   << "}\n";
     } else {
         std::cout << "[BENCH] parity=" << (parity_ok ? "OK" : "FAIL")
