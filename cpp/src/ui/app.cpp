@@ -1224,6 +1224,78 @@ bool CassApp::run_carbon_action() {
     return true;
 }
 
+bool CassApp::run_storage_curve_action() {
+    if (!result_ && !run_calculation()) return false;
+    storage_result_ = compute_storage_curve(*result_, 21, storage_target_vol_);
+    status_text_ = storage_result_->summary;
+    log_cmd("命令: _STORAGE -> " + storage_result_->summary);
+    return true;
+}
+
+bool CassApp::run_pad_grading_action() {
+    if (project_.points.size() < 4) {
+        status_text_ = "测点不足，无法计算建筑场坪放坡";
+        return false;
+    }
+    try {
+        TINEarthworkCalculator calc(project_.settings.design_elevation);
+        configure_calculator(calc);
+        calc.build_tin();
+        update_point_stats();
+        double cx = 0.5 * (min_x_ + max_x_), cy = 0.5 * (min_y_ + max_y_);
+        double hx = std::max(5.0, 0.22 * (max_x_ - min_x_));
+        double hy = std::max(5.0, 0.22 * (max_y_ - min_y_));
+        std::vector<XY> pad_ring = {
+            XY{cx - hx, cy - hy}, XY{cx + hx, cy - hy},
+            XY{cx + hx, cy + hy}, XY{cx - hx, cy + hy}
+        };
+        if (pad_params_.ffe_elevation == 0.0 || pad_params_.auto_balance_ffe) {
+            pad_params_.ffe_elevation = avg_nat_z_;
+        }
+        pad_result_ = compute_building_pad_grading(calc, pad_ring, pad_params_);
+        pad_params_.ffe_elevation = pad_result_->ffe_elevation;
+        status_text_ = pad_result_->summary;
+        log_cmd("命令: _PAD -> " + pad_result_->summary);
+        return true;
+    } catch (const std::exception& e) {
+        status_text_ = std::string("建筑场坪设计失败: ") + e.what();
+        log_cmd("错误: " + status_text_);
+        return false;
+    }
+}
+
+bool CassApp::run_stakeout_action() {
+    if (!result_ && !run_calculation()) return false;
+    stakeout_result_ = generate_stakeout_table(*result_, project_.boundary, stakeout_grid_spacing_);
+    status_text_ = stakeout_result_->summary;
+    log_cmd("命令: _STAKEOUT -> " + stakeout_result_->summary);
+    return true;
+}
+
+bool CassApp::run_helmert_demo_action() {
+    update_point_stats();
+    double sx = std::max(10.0, max_x_ - min_x_);
+    double sy = std::max(10.0, max_y_ - min_y_);
+    const double rad = 1.5 * 3.14159265358979323846 / 180.0;
+    const double ca = 1.0001 * std::cos(rad), sb = 1.0001 * std::sin(rad);
+    std::vector<XY> loc = {
+        {min_x_, min_y_}, {min_x_ + sx, min_y_},
+        {min_x_ + sx, min_y_ + sy}, {min_x_, min_y_ + sy}
+    };
+    std::vector<HelmertControlPair> pairs;
+    for (size_t i = 0; i < loc.size(); ++i) {
+        pairs.push_back(HelmertControlPair{
+            "BM" + std::to_string(i + 1), loc[i].x, loc[i].y,
+            500000.0 + ca * loc[i].x - sb * loc[i].y,
+            3400000.0 + sb * loc[i].x + ca * loc[i].y
+        });
+    }
+    helmert_result_ = fit_helmert_4param(pairs);
+    status_text_ = helmert_result_->summary;
+    log_cmd("命令: _HELMERT -> " + helmert_result_->summary);
+    return helmert_result_->valid;
+}
+
 bool CassApp::apply_coord_transform(double dx, double dy, double dz, bool swap_xy) {
     if (project_.points.empty()) {
         status_text_ = "无测点可变换";
@@ -1293,6 +1365,10 @@ bool CassApp::load_preset_scenario(int scenario_idx) {
     bishop_result_.reset();
     stormwater_result_.reset();
     carbon_result_.reset();
+    storage_result_.reset();
+    pad_result_.reset();
+    stakeout_result_.reset();
+    helmert_result_.reset();
     canvas_.clear_queries();
 
     auto make_grid = [&](int nx, int ny, double sx, double sy, auto z_fn) {
@@ -1809,11 +1885,23 @@ void CassApp::execute_command(const std::string& raw_cmd) {
         action_import_dem_asc();
         break;
     case AssistantAction::RunStorageCurve:
+        run_storage_curve_action();
+        set_inspector_tab(5);
+        break;
     case AssistantAction::RunPadGrading:
+        run_pad_grading_action();
+        set_inspector_tab(5);
+        break;
     case AssistantAction::RunStakeout:
+        run_stakeout_action();
+        set_inspector_tab(5);
+        break;
     case AssistantAction::RunHelmert:
+        run_helmert_demo_action();
+        set_inspector_tab(5);
+        break;
     case AssistantAction::ExportStakeoutCsv:
-        log_cmd("提示: v8.0 功能指令已识别，正在构建对应工作站模块");
+        action_export_stakeout_csv();
         break;
     case AssistantAction::Undo:
         undo();
@@ -2078,7 +2166,10 @@ void CassApp::action_export_ai_report_html() {
                 geo_strata_result_ ? &(*geo_strata_result_) : nullptr,
                 bishop_result_ ? &(*bishop_result_) : nullptr,
                 stormwater_result_ ? &(*stormwater_result_) : nullptr,
-                carbon_result_ ? &(*carbon_result_) : nullptr);
+                carbon_result_ ? &(*carbon_result_) : nullptr,
+                storage_result_ ? &(*storage_result_) : nullptr,
+                pad_result_ ? &(*pad_result_) : nullptr,
+                stakeout_result_ ? &(*stakeout_result_) : nullptr);
             status_text_ = "已导出 HTML 智能决策报告: " + *p;
             log_cmd("命令: HTMLRPT -> " + status_text_);
         } catch (const std::exception& e) {
@@ -2318,6 +2409,21 @@ void CassApp::action_import_dem_asc() {
     }
 }
 
+void CassApp::action_export_stakeout_csv() {
+    if (!stakeout_result_ && !run_stakeout_action()) return;
+    static const wchar_t filter[] = L"施工放样清单 CSV (*.csv)\0*.csv\0\0";
+    if (auto p = save_file_dialog(L"导出施工放样清单 (CSV)", filter, L"csv", project_.project_name + "_放样清单.csv")) {
+        try {
+            export_stakeout_csv(*stakeout_result_, *p);
+            status_text_ = "已导出施工放样清单 CSV: " + *p;
+            log_cmd("命令: EXP_STAKEOUT -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导出放样清单失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
 void CassApp::render() {
     // 全局快捷键处理
     if (!ImGui::GetIO().WantTextInput) {
@@ -2482,6 +2588,7 @@ void CassApp::render_menu_bar() {
         if (ImGui::MenuItem("导出 Binary STL 3D打印实体 (.stl)...")) action_export_stl();
         if (ImGui::MenuItem("导出 Binary glTF 2.0 数字孪生模型 (.glb)...")) action_export_glb();
         if (ImGui::MenuItem("导出 Esri ASCII DEM 高程栅格 (.asc)...")) action_export_dem_asc();
+        if (ImGui::MenuItem("导出施工现场放样清单 (.csv)...")) action_export_stakeout_csv();
         ImGui::EndMenu();
     }
 
@@ -3741,6 +3848,94 @@ void CassApp::render_tab_engineering() {
             xcur += seg_w;
         }
         cdl->AddRect(bp0, ImVec2(bp0.x + bw, bp0.y + bh), IM_COL32(0x38, 0x3C, 0x43, 255));
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("调蓄池/库容水位曲线 (Storage Curve)");
+    ImGui::InputDouble("目标调蓄库容(m³)##st", &storage_target_vol_, 100.0, 500.0, "%.0f");
+    if (colored_button("计算库容-面积-水位曲线", rgba(0x28, 0x5E, 0x7A), rgba(0x33, 0x78, 0x9C), rgba(0x1E, 0x4A, 0x60), ImVec2(-1, 0))) {
+        run_storage_curve_action();
+    }
+    if (storage_result_ && storage_result_->points.size() >= 2) {
+        const auto& st = *storage_result_;
+        ImGui::TextWrapped("%s", st.summary.c_str());
+        float cw = std::max(160.0f, ImGui::GetContentRegionAvail().x);
+        float ch = 96.0f;
+        ImVec2 sp0 = ImGui::GetCursorScreenPos();
+        ImVec2 sp1(sp0.x + cw, sp0.y + ch);
+        ImGui::InvisibleButton("##storage_canvas", ImVec2(cw, ch));
+        bool st_hov = ImGui::IsItemHovered();
+        ImDrawList* sdl = ImGui::GetWindowDrawList();
+        sdl->AddRectFilled(sp0, sp1, IM_COL32(0x16, 0x18, 0x1C, 255), 1.0f);
+        sdl->AddRect(sp0, sp1, IM_COL32(0x38, 0x3C, 0x43, 255), 1.0f);
+
+        double vmax = std::max(st.max_storage_m3, 1.0);
+        double amax = std::max(st.max_flooded_area_m2, 1.0);
+        double zspan = std::max(st.z_max - st.z_min, 1e-3);
+        const float pad = 10.0f;
+        const float pw = cw - 2.0f * pad;
+        const float ph = ch - 2.0f * pad - 14.0f;
+
+        auto pt_v = [&](const StorageCurvePoint& pt) -> ImVec2 {
+            float fx = static_cast<float>((pt.elevation - st.z_min) / zspan);
+            float fy = static_cast<float>(pt.storage_volume_m3 / vmax);
+            return ImVec2(sp0.x + pad + fx * pw, sp1.y - pad - fy * ph);
+        };
+        auto pt_a = [&](const StorageCurvePoint& pt) -> ImVec2 {
+            float fx = static_cast<float>((pt.elevation - st.z_min) / zspan);
+            float fy = static_cast<float>(pt.flooded_area_m2 / amax);
+            return ImVec2(sp0.x + pad + fx * pw, sp1.y - pad - fy * ph);
+        };
+        for (size_t i = 1; i < st.points.size(); ++i) {
+            sdl->AddLine(pt_a(st.points[i - 1]), pt_a(st.points[i]), IM_COL32(0x63, 0xB3, 0xD6, 175), 1.5f);
+            sdl->AddLine(pt_v(st.points[i - 1]), pt_v(st.points[i]), IM_COL32(0xCC, 0x96, 0x3E, 240), 2.2f);
+        }
+        if (st.target_reached) {
+            float tx = sp0.x + pad + static_cast<float>((st.target_water_level - st.z_min) / zspan) * pw;
+            sdl->AddLine(ImVec2(tx, sp0.y + 18.0f), ImVec2(tx, sp1.y - pad), IM_COL32(0x49, 0x9C, 0x6F, 220), 1.3f);
+        }
+        char sbuf[72];
+        std::snprintf(sbuf, sizeof(sbuf), "Vmax=%.0fm³  设计水位=%.2fm", st.max_storage_m3, st.target_water_level);
+        sdl->AddText(ImVec2(sp0.x + 8.0f, sp0.y + 4.0f), IM_COL32(0xD8, 0xE0, 0xE8, 245), sbuf);
+
+        if (st_hov) {
+            float frac = std::clamp((ImGui::GetIO().MousePos.x - (sp0.x + pad)) / std::max(pw, 1.0f), 0.0f, 1.0f);
+            size_t idx = std::min(st.points.size() - 1, static_cast<size_t>(std::llround(frac * static_cast<float>(st.points.size() - 1))));
+            const auto& hp = st.points[idx];
+            ImGui::BeginTooltip();
+            ImGui::Text("水位高程: %.2f m | 淹没面积: %.1f m² | 库容: %.1f m³",
+                        hp.elevation, hp.flooded_area_m2, hp.storage_volume_m3);
+            ImGui::EndTooltip();
+        }
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("建筑场坪放坡与自动平场 (Building Pad)");
+    ImGui::Checkbox("自动求解零平衡正负零 (FFE)##pad", &pad_params_.auto_balance_ffe);
+    if (!pad_params_.auto_balance_ffe) {
+        ImGui::InputDouble("正负零 FFE(m)##pad", &pad_params_.ffe_elevation, 0.2, 1.0, "%.2f");
+    }
+    ImGui::InputDouble("挖方边坡 1:m##pad", &pad_params_.cut_slope_ratio, 0.1, 0.25, "%.2f");
+    ImGui::InputDouble("填方边坡 1:m##pad", &pad_params_.fill_slope_ratio, 0.1, 0.25, "%.2f");
+    if (colored_button("计算场坪放坡与坡脚线", rgba(0x52, 0x5C, 0x7A), rgba(0x66, 0x73, 0x99), rgba(0x41, 0x4A, 0x63), ImVec2(-1, 0))) {
+        run_pad_grading_action();
+    }
+    if (pad_result_) {
+        ImGui::TextWrapped("%s", pad_result_->summary.c_str());
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("施工放样清单与四参数配准 (Stakeout & Helmert)");
+    ImGui::InputDouble("控制网桩距(m)##stk", &stakeout_grid_spacing_, 5.0, 10.0, "%.1f");
+    if (ImGui::Button("生成放样清单", ImVec2(148, 0))) run_stakeout_action();
+    ImGui::SameLine();
+    if (ImGui::Button("导出放样 CSV", ImVec2(-1, 0))) action_export_stakeout_csv();
+    if (ImGui::Button("Helmert 四参数配准验证", ImVec2(-1, 0))) run_helmert_demo_action();
+    if (stakeout_result_) {
+        ImGui::TextWrapped("%s", stakeout_result_->summary.c_str());
+    }
+    if (helmert_result_) {
+        ImGui::TextWrapped("%s", helmert_result_->summary.c_str());
     }
 
     ImGui::EndChild();

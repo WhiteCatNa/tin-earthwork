@@ -1493,7 +1493,10 @@ void export_ai_report_html(
     const GeoStrataResult* geo_strata,
     const BishopStabilityResult* bishop,
     const StormwaterDesignResult* stormwater,
-    const CarbonBalanceResult* carbon) {
+    const CarbonBalanceResult* carbon,
+    const StorageCurveResult* storage,
+    const BuildingPadResult* pad,
+    const StakeoutTableResult* stakeout) {
     auto esc = [](const std::string& s) {
         std::string r;
         r.reserve(s.size());
@@ -1694,6 +1697,35 @@ void export_ai_report_html(
            << "<div class=\"card\"><div class=\"k\">全周期总油耗</div><div class=\"v\">" << carbon->total_diesel_l << " L</div></div>"
            << "<div class=\"card\"><div class=\"k\">碳排放当量</div><div class=\"v\" style=\"color:#0f766e\">" << carbon->total_co2e_ton << " tCO2e</div></div>"
            << "</div>";
+    }
+
+    if (storage && !storage->points.empty()) {
+        os << "<h2>14. 调蓄池/库容-面积-水位曲线</h2>"
+           << "<p>" << esc(storage->summary) << "</p>"
+           << "<table><tr><th>水位高程(m)</th><th>淹没面积(m²)</th><th>累计库容(m³)</th></tr>";
+        size_t step = std::max<size_t>(1, storage->points.size() / 6);
+        for (size_t i = 0; i < storage->points.size(); i += step) {
+            const auto& sp = storage->points[i];
+            os << "<tr><td>" << sp.elevation << "</td><td>" << sp.flooded_area_m2
+               << "</td><td><b>" << sp.storage_volume_m3 << "</b></td></tr>";
+        }
+        os << "</table>";
+    }
+
+    if (pad && pad->pad_area_m2 > 0.0) {
+        os << "<h2>15. 建筑场坪放坡与正负零优化 (Building Pad)</h2>"
+           << "<p>" << esc(pad->summary) << "</p>"
+           << "<div class=\"grid\">"
+           << "<div class=\"card\"><div class=\"k\">优化正负零 FFE</div><div class=\"v\">" << pad->ffe_elevation << " m</div></div>"
+           << "<div class=\"card\"><div class=\"k\">场坪 / 扰动面积</div><div class=\"v\" style=\"font-size:16px\">" << pad->pad_area_m2 << " / " << pad->disturbed_area_m2 << " m²</div></div>"
+           << "<div class=\"card\"><div class=\"k\">总挖方 (含坡)</div><div class=\"v\" style=\"color:#dc2626\">" << pad->total_cut_m3 << " m³</div></div>"
+           << "<div class=\"card\"><div class=\"k\">总填方 (含坡)</div><div class=\"v\" style=\"color:#0284c7\">" << pad->total_fill_m3 << " m³</div></div>"
+           << "</div>";
+    }
+
+    if (stakeout && !stakeout->points.empty()) {
+        os << "<h2>16. 施工现场放样控制清单</h2>"
+           << "<p>" << esc(stakeout->summary) << "</p>";
     }
 
     os << "</body></html>";

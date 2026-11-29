@@ -811,6 +811,28 @@ int main(int argc, char** argv) {
         (app.carbon_result() != nullptr && app.carbon_result()->total_co2e_ton > 0.0) &&
         (vtx7 > 200);
 
+    app.execute_command("STORAGE");
+    app.execute_command("PAD");
+    app.execute_command("STAKEOUT");
+    app.execute_command("HELMERT");
+    app.set_inspector_tab(5);
+    io.DisplaySize = ImVec2(1440.0f, 900.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    app.render();
+    ImGui::Render();
+    ImDrawData* dd8 = ImGui::GetDrawData();
+    int vtx8 = 0;
+    if (dd8) {
+        for (int i = 0; i < dd8->CmdListsCount; ++i) vtx8 += dd8->CmdLists[i]->VtxBuffer.Size;
+    }
+    bool ui_has_v8_features =
+        (app.storage_result() != nullptr && app.storage_result()->points.size() >= 10) &&
+        (app.pad_result() != nullptr && app.pad_result()->pad_area_m2 > 0.0) &&
+        (app.stakeout_result() != nullptr && !app.stakeout_result()->points.empty()) &&
+        (app.helmert_result() != nullptr && app.helmert_result()->valid) &&
+        (vtx8 > 200);
+
     // 3D 视口悬停拾取 + 剖切面与 Hillshade 模式渲染验证
     bool has_3d_hover = false;
     bool has_3d_clip_and_hillshade = false;
@@ -943,7 +965,7 @@ int main(int argc, char** argv) {
                   << "  \"stakeout_ok\": " << (stakeout_ok ? "true" : "false") << ",\n"
                   << "  \"tin_250k_total_ms\": " << tin_250k_total_ms << ",\n"
                   << "  \"has_3d_clip_and_hillshade\": " << (has_3d_clip_and_hillshade ? "true" : "false") << ",\n"
-                  << "  \"ui_has_v8_features\": false\n"
+                  << "  \"ui_has_v8_features\": " << (ui_has_v8_features ? "true" : "false") << "\n"
                   << "}\n";
     } else {
         std::cout << "[BENCH] parity=" << (parity_ok ? "OK" : "FAIL")

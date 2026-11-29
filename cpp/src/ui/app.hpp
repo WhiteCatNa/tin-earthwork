@@ -70,6 +70,10 @@ public:
     bool run_bishop_stability_action();
     bool run_stormwater_action();
     bool run_carbon_action();
+    bool run_storage_curve_action();
+    bool run_pad_grading_action();
+    bool run_stakeout_action();
+    bool run_helmert_demo_action();
     bool load_preset_scenario(int scenario_idx);
     bool apply_coord_transform(double dx, double dy, double dz, bool swap_xy);
     bool run_ai_full_workflow_action();
@@ -106,6 +110,10 @@ public:
     const BishopStabilityResult* bishop_result() const { return bishop_result_ ? &(*bishop_result_) : nullptr; }
     const StormwaterDesignResult* stormwater_result() const { return stormwater_result_ ? &(*stormwater_result_) : nullptr; }
     const CarbonBalanceResult* carbon_result() const { return carbon_result_ ? &(*carbon_result_) : nullptr; }
+    const StorageCurveResult* storage_result() const { return storage_result_ ? &(*storage_result_) : nullptr; }
+    const BuildingPadResult* pad_result() const { return pad_result_ ? &(*pad_result_) : nullptr; }
+    const StakeoutTableResult* stakeout_result() const { return stakeout_result_ ? &(*stakeout_result_) : nullptr; }
+    const HelmertTransformResult* helmert_result() const { return helmert_result_ ? &(*helmert_result_) : nullptr; }
     const DiagnosisSummary* diagnosis_summary() const { return diagnosis_summary_ ? &(*diagnosis_summary_) : nullptr; }
     const ProjectData& project() const { return project_; }
     double min_z() const { return min_nat_z_; }
@@ -173,6 +181,7 @@ private:
     void action_export_stl();
     void action_export_glb();
     void action_export_dem_asc();
+    void action_export_stakeout_csv();
     void action_import_landxml();
     void action_import_dem_asc();
 
@@ -208,6 +217,10 @@ private:
     std::optional<BishopStabilityResult> bishop_result_;
     std::optional<StormwaterDesignResult> stormwater_result_;
     std::optional<CarbonBalanceResult> carbon_result_;
+    std::optional<StorageCurveResult> storage_result_;
+    std::optional<BuildingPadResult> pad_result_;
+    std::optional<StakeoutTableResult> stakeout_result_;
+    std::optional<HelmertTransformResult> helmert_result_;
     std::optional<DiagnosisSummary> diagnosis_summary_;
     std::optional<std::string> current_project_path_;
 
@@ -266,6 +279,9 @@ private:
     BishopSlopeParams bishop_params_;
     StormwaterParams stormwater_params_;
     CarbonAccountingParams carbon_params_;
+    BuildingPadParams pad_params_;
+    double storage_target_vol_ = 0.0;
+    double stakeout_grid_spacing_ = 20.0;
     double tx_dx_ = 0.0;
     double tx_dy_ = 0.0;
     double tx_dz_ = 0.0;

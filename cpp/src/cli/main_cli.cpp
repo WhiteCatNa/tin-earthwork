@@ -32,7 +32,10 @@ void print_usage() {
               << "  --bishop              Compute Bishop simplified circular slope stability\n"
               << "  --stormwater          Compute watershed stormwater peak & ditch/culvert sizing\n"
               << "  --carbon              Compute borrow/spoil balance & diesel/CO2e footprint\n"
-              << "  --out-dir <dir>       Export BOQ CSV, HTML, GeoJSON, LandXML, OBJ, STL, GLB, DEM, DXF\n"
+              << "  --storage             Compute detention pond elevation-area-storage curve\n"
+              << "  --pad                 Compute building pad grading & auto-balance FFE\n"
+              << "  --stakeout            Generate construction stakeout table & stakeout.csv\n"
+              << "  --out-dir <dir>       Export BOQ CSV, HTML, GeoJSON, LandXML, OBJ, STL, GLB, DEM, Stakeout, DXF\n"
               << "  --json                Emit machine-readable JSON summary to stdout\n";
 }
 
@@ -57,6 +60,9 @@ int main(int argc, char** argv) {
     bool run_bishop = false;
     bool run_stormwater = false;
     bool run_carbon = false;
+    bool run_storage = false;
+    bool run_pad = false;
+    bool run_stakeout = false;
     bool json_mode = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -88,6 +94,12 @@ int main(int argc, char** argv) {
             run_stormwater = true;
         } else if (a == "--carbon") {
             run_carbon = true;
+        } else if (a == "--storage") {
+            run_storage = true;
+        } else if (a == "--pad") {
+            run_pad = true;
+        } else if (a == "--stakeout") {
+            run_stakeout = true;
         } else if (a == "--json") {
             json_mode = true;
         }
@@ -166,6 +178,25 @@ int main(int argc, char** argv) {
         std::optional<tin::CarbonBalanceResult> carbon;
         if (run_carbon) carbon = tin::compute_carbon_and_borrow_balance(res, &haul);
 
+        std::optional<tin::StorageCurveResult> storage;
+        if (run_storage) storage = tin::compute_storage_curve(res, 21, 0.0);
+
+        std::optional<tin::BuildingPadResult> pad;
+        if (run_pad && !proj.points.empty()) {
+            double x0 = proj.points[0].x, x1 = x0, y0 = proj.points[0].y, y1 = y0;
+            for (const auto& p : proj.points) {
+                x0 = std::min(x0, p.x); x1 = std::max(x1, p.x);
+                y0 = std::min(y0, p.y); y1 = std::max(y1, p.y);
+            }
+            double cx = 0.5 * (x0 + x1), cy = 0.5 * (y0 + y1);
+            double hx = std::max(5.0, 0.18 * (x1 - x0)), hy = std::max(5.0, 0.18 * (y1 - y0));
+            pad = tin::compute_building_pad_grading(
+                calc, {{cx - hx, cy - hy}, {cx + hx, cy - hy}, {cx + hx, cy + hy}, {cx - hx, cy + hy}});
+        }
+
+        std::optional<tin::StakeoutTableResult> stakeout;
+        if (run_stakeout) stakeout = tin::generate_stakeout_table(res, proj.boundary, 20.0);
+
         auto fleet = tin::estimate_earthwork_fleet(res, &haul);
         auto diag = tin::generate_site_diagnosis(
             proj, &res, &health,
@@ -187,7 +218,10 @@ int main(int argc, char** argv) {
                 geo_strata ? &(*geo_strata) : nullptr,
                 bishop_stab ? &(*bishop_stab) : nullptr,
                 stormwater ? &(*stormwater) : nullptr,
-                carbon ? &(*carbon) : nullptr);
+                carbon ? &(*carbon) : nullptr,
+                storage ? &(*storage) : nullptr,
+                pad ? &(*pad) : nullptr,
+                stakeout ? &(*stakeout) : nullptr);
             tin::export_geojson(
                 proj, &res, &health, &uncert,
                 mb ? &(*mb) : nullptr,
@@ -199,6 +233,7 @@ int main(int argc, char** argv) {
             tin::export_stl_binary(res, j(L"terrain.stl"), 1.0, 1.0);
             tin::export_glb_mesh(res, j(L"terrain.glb"), 1.0, true);
             tin::export_dem_asc(res, j(L"terrain.asc"), 0.0, false);
+            if (stakeout) tin::export_stakeout_csv(*stakeout, j(L"stakeout.csv"));
             tin::export_ai_overlays_dxf(&res, &health, &uncert, &haul, nullptr, j(L"ai_overlays.dxf"));
             if (pareto) tin::export_pareto_csv(*pareto, j(L"pareto.csv"));
             if (cor) tin::export_corridor_csv(*cor, j(L"corridor.csv"));
@@ -231,6 +266,9 @@ int main(int argc, char** argv) {
                 js["culvert_dn_mm"] = stormwater->culvert_dn_mm;
             }
             if (carbon) js["total_co2e_ton"] = carbon->total_co2e_ton;
+            if (storage) js["storage_max_vol_m3"] = storage->max_storage_m3;
+            if (pad) js["pad_total_vol_m3"] = pad->total_cut_m3 + pad->total_fill_m3;
+            if (stakeout) js["stakeout_count"] = stakeout->points.size();
             std::cout << js.dump(2) << "\n";
         } else {
             std::cout << "[" << proj.project_name << "] pts=" << proj.points.size()

@@ -78,7 +78,10 @@ void export_ai_report_html(
     const GeoStrataResult* geo_strata = nullptr,
     const BishopStabilityResult* bishop = nullptr,
     const StormwaterDesignResult* stormwater = nullptr,
-    const CarbonBalanceResult* carbon = nullptr);
+    const CarbonBalanceResult* carbon = nullptr,
+    const StorageCurveResult* storage = nullptr,
+    const BuildingPadResult* pad = nullptr,
+    const StakeoutTableResult* stakeout = nullptr);
 void export_boq_csv(
     const ProjectData& project,
     const CalculationResult& result,

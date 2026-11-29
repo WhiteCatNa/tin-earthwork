@@ -194,10 +194,23 @@ int main(int argc, char** argv) {
                "STORMWATER UI command populates peak discharge & culvert DN");
     check_true(app.carbon_result() != nullptr && app.carbon_result()->total_co2e_ton > 0.0,
                "CARBON UI command populates borrow/spoil balance & CO2e");
+    app.execute_command("STORAGE");
+    app.execute_command("PAD");
+    app.execute_command("STAKEOUT");
+    app.execute_command("HELMERT");
+    check_true(app.storage_result() != nullptr && app.storage_result()->points.size() >= 10,
+               "STORAGE UI command populates curve points");
+    check_true(app.pad_result() != nullptr && app.pad_result()->pad_area_m2 > 0.0,
+               "PAD UI command populates building pad & daylight slope");
+    check_true(app.stakeout_result() != nullptr && !app.stakeout_result()->points.empty(),
+               "STAKEOUT UI command populates field stakeout table");
+    check_true(app.helmert_result() != nullptr && app.helmert_result()->valid,
+               "HELMERT UI command populates 4-param transform");
     app.set_inspector_tab(5);
-    check_true(render_one_frame(app) > 200, "Engineering tab with GeoStrata, Bishop, Stormwater & Carbon renders");
+    check_true(render_one_frame(app) > 200, "Engineering tab with v8 Storage, Pad, Stakeout & Helmert renders");
     app.set_3d_view(true);
-    check_true(render_one_frame(app) > 200, "3D viewport with haul/corridor overlays renders cleanly");
+    app.set_3d_color_mode(tin::ui::ColorMode3D::Hillshade);
+    check_true(render_one_frame(app) > 200, "3D viewport with haul/corridor/Hillshade overlays renders cleanly");
     app.set_3d_view(false);
 
     auto comps = tin::suggest_command_completions("AI");

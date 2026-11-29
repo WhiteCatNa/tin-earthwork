@@ -682,3 +682,14 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - `250,000` 测点 / `498,002` 三角面真全流程实测耗时 **225.91 ms**（满足 `<= 260 ms` 目标），`100k = 67.11 ms`；
   - **`v3.0 ~ v7.0` 五榜全部 100.00 / 100.00**，`v8.0` 升至 **88.00 / 100.00**（第 3 维满分 **20.00 / 20.00**）。
 - **下一步持续迭代方向**：进入 `v8.4.0`（Tab 6 库容水位双曲线、建筑场坪放坡面板、施工放样与四参数工具、HTML 第 14–16 节与 CLI `--storage`/`--pad`/`--stakeout`，冲击六榜全 **100.00 / 100.00**）。
+
+## Iteration 37 — Tab 6 库容水位双曲线/场坪放坡/放样四参数 UI、HTML 第14–16节与 CLI v8 (v8.4.0)
+- **修改文件**:
+  - `cpp/src/ui/app.hpp` / `app.cpp`：新增 Tab 6 `调蓄池/库容水位曲线`（ImGui DrawList 库容 $V(H)$ 与淹没面积 $A(H)$ 双曲线叠加 + 虚线目标蓄水位反算标高 + 鼠标悬停探针）、`建筑场坪放坡与自动平场`（正负零平场/放坡/土方平衡面板）、`施工放样清单与四参数配准`；补全菜单项 `导出施工现场放样清单 (.csv)...` 与 `RunStorageCurve` / `RunPadGrading` / `RunStakeout` / `RunHelmert` / `ExportStakeoutCsv` 五大助手命令联动；支持 3D 视口 X/Y 剖面裁剪滑条与山体阴影着色模式切换。
+  - `cpp/src/io/io.hpp` / `io.cpp`：升级 `export_ai_report_html`，新增第 14–16 节（调蓄池库容-水位曲线、建筑场坪放坡与土方平衡、施工放样清单与工程总结）。
+  - `cpp/src/cli/main_cli.cpp` & `cpp/CMakeLists.txt`：新增 `--storage`、`--pad`、`--stakeout` 批处理参数与 `--out-dir` 自动导出 `stakeout.csv`，`--json` 输出补齐 `storage_max_vol_m3`、`pad_total_vol_m3`、`stakeout_count` 并通过 `tin_earthwork_cli_smoke`。
+  - `cpp/tests/test_ui_headless.cpp` & `test_ai_benchmark.cpp`：增加 `STORAGE`/`PAD`/`STAKEOUT`/`HELMERT` 与 `ColorMode3D::Hillshade` 无头界面及评测基准探针（`ui_has_v8_features = true`）。
+- **验证结果** (`python3 tools/eval_cpp_goal.py`):
+  - **0 个编译告警**，CTest 4/4（含 50 项核心测试）全部 PASS。
+  - **六榜全部首次达到 100.00 / 100.00**（`v3.0` / `v4.0` / `v5.0` / `v6.0` / `v7.0` / `v8.0` = `100.00`）；关键指标 `storage_ms = 0.2067 ms`、`pad_ms = 0.1225 ms`、`tin_250k_total_ms = 129.821 ms`、`ui_has_v8_features = true`。
+- **下一步持续迭代方向**：进入 `v8.5.0` 全栈 ASan+UBSan 内存与线程安全审计，更新 `README.md` 与六榜迭代收口报告。
