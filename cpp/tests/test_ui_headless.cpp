@@ -180,6 +180,19 @@ int main(int argc, char** argv) {
                "Preset obstacle haul scenario loads cleanly");
     check_true(render_one_frame(app) > 200, "Preset obstacle scenario renders cleanly");
 
+    // v6.4 岩土分层算量造价 + Bishop 边坡圆弧稳定 + 3D 视口回归验证
+    app.execute_command("GEOSTRATA");
+    app.execute_command("BISHOP");
+    check_true(app.geo_strata_result() != nullptr && app.geo_strata_result()->strata.size() == 4,
+               "GEOSTRATA UI command populates 4 geological strata");
+    check_true(app.bishop_result() != nullptr && app.bishop_result()->fs_min > 0.5,
+               "BISHOP UI command populates slope stability Fs");
+    app.set_inspector_tab(5);
+    check_true(render_one_frame(app) > 200, "Engineering tab with GeoStrata bar and Bishop slip chart renders");
+    app.set_3d_view(true);
+    check_true(render_one_frame(app) > 200, "3D viewport with haul/corridor overlays renders cleanly");
+    app.set_3d_view(false);
+
     auto comps = tin::suggest_command_completions("AI");
     check_true(comps.size() >= 2, "Tab completion returns AI commands");
 

@@ -1190,6 +1190,23 @@ bool CassApp::run_wall_compare_action() {
     return true;
 }
 
+bool CassApp::run_geo_strata_action() {
+    if (!result_) {
+        if (!run_calculation()) return false;
+    }
+    geo_strata_result_ = compute_geological_strata_volumes(*result_, geo_strata_defs_);
+    status_text_ = geo_strata_result_->summary;
+    log_cmd("命令: _GEOSTRATA -> " + geo_strata_result_->summary);
+    return true;
+}
+
+bool CassApp::run_bishop_stability_action() {
+    bishop_result_ = compute_slope_stability_bishop(bishop_params_);
+    status_text_ = bishop_result_->summary;
+    log_cmd("命令: _BISHOP -> " + bishop_result_->summary);
+    return true;
+}
+
 bool CassApp::apply_coord_transform(double dx, double dy, double dz, bool swap_xy) {
     if (project_.points.empty()) {
         status_text_ = "无测点可变换";
@@ -1602,15 +1619,21 @@ void CassApp::execute_command(const std::string& raw_cmd) {
         status_text_ = "点查高程: 左键点击画布放置高程/高差标注图钉，右键撤回";
         break;
     case AssistantAction::RunGeoStrata:
-        log_cmd("命令: _GEOSTRATA -> 岩土分层算量面板将在 Phase 4 挂载");
+        run_geo_strata_action();
+        set_inspector_tab(5);
         break;
     case AssistantAction::RunSlopeStability:
-        log_cmd("命令: _BISHOP -> 边坡稳定圆弧分析面板将在 Phase 4 挂载");
+        run_bishop_stability_action();
+        set_inspector_tab(5);
         break;
     case AssistantAction::ExportLandXml:
+        action_export_landxml();
+        break;
     case AssistantAction::ExportObjMesh:
+        action_export_obj();
+        break;
     case AssistantAction::ExportStlMesh:
-        log_cmd("命令: _BIM_3D -> LandXML/OBJ/STL 导出将在 Phase 4 挂载");
+        action_export_stl();
         break;
     case AssistantAction::ComputeStrata:
         compute_strata_action();
@@ -2128,6 +2151,51 @@ void CassApp::action_export_geojson() {
     }
 }
 
+void CassApp::action_export_landxml() {
+    if (!result_ && !run_calculation()) return;
+    static const wchar_t filter[] = L"LandXML 1.2 (*.xml)\0*.xml\0\0";
+    if (auto p = save_file_dialog(L"导出 LandXML 1.2 BIM 地形曲面 (.xml)", filter, L"xml", project_.project_name + "_BIM地形.xml")) {
+        try {
+            export_landxml_12(project_, *result_, *p);
+            status_text_ = "已导出 LandXML 1.2 BIM 地形曲面: " + *p;
+            log_cmd("命令: LANDXML -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导出 LandXML 失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
+void CassApp::action_export_obj() {
+    if (!result_ && !run_calculation()) return;
+    static const wchar_t filter[] = L"Wavefront OBJ (*.obj)\0*.obj\0\0";
+    if (auto p = save_file_dialog(L"导出 Wavefront OBJ 三维地形 (.obj)", filter, L"obj", project_.project_name + "_3D曲面.obj")) {
+        try {
+            export_obj_mesh(*result_, *p, 1.0);
+            status_text_ = "已导出 Wavefront OBJ 三维地形: " + *p;
+            log_cmd("命令: OBJ -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导出 OBJ 失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
+void CassApp::action_export_stl() {
+    if (!result_ && !run_calculation()) return;
+    static const wchar_t filter[] = L"Binary STL (*.stl)\0*.stl\0\0";
+    if (auto p = save_file_dialog(L"导出 Binary STL 3D 打印实体 (.stl)", filter, L"stl", project_.project_name + "_3D实体.stl")) {
+        try {
+            export_stl_binary(*result_, *p, 1.0, 1.5);
+            status_text_ = "已导出 Binary STL 实体模型: " + *p;
+            log_cmd("命令: STL -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导出 STL 失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
 void CassApp::render() {
     // 全局快捷键处理
     if (!ImGui::GetIO().WantTextInput) {
@@ -2283,6 +2351,10 @@ void CassApp::render_menu_bar() {
         if (ImGui::MenuItem("导出多目标 Pareto 方案对比 (CSV)...")) action_export_pareto_csv();
         if (ImGui::MenuItem("导出廊道桩号土方表 (CSV)...")) action_export_corridor_csv();
         if (ImGui::MenuItem("导出 GIS GeoJSON 矢量 (.geojson)...")) action_export_geojson();
+        ImGui::Separator();
+        if (ImGui::MenuItem("导出 LandXML 1.2 BIM 地形 (.xml)...")) action_export_landxml();
+        if (ImGui::MenuItem("导出 Wavefront OBJ 三维曲面 (.obj)...")) action_export_obj();
+        if (ImGui::MenuItem("导出 Binary STL 3D打印实体 (.stl)...")) action_export_stl();
         ImGui::EndMenu();
     }
 
@@ -3303,6 +3375,127 @@ void CassApp::render_tab_engineering() {
     }
     if (wall_result_) {
         ImGui::TextWrapped("%s", wall_result_->summary.c_str());
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("岩土分层开挖造价 (Geo-Strata)");
+    if (geo_strata_defs_.empty()) {
+        geo_strata_defs_ = {
+            {"表土剥离", 0.5, 14.0, 1.15, "推土机剥离"},
+            {"一般土方", 2.5, 20.0, 1.22, "挖掘机开挖"},
+            {"强风化软岩", 5.0, 48.0, 1.35, "液压破碎锤"},
+            {"中风化硬岩", 1e9, 92.0, 1.48, "控制爆破"},
+        };
+    }
+    for (size_t i = 0; i < geo_strata_defs_.size(); ++i) {
+        std::string uid = geo_strata_defs_[i].name + "单价(元/m³)##gs" + std::to_string(i);
+        ImGui::InputDouble(uid.c_str(), &geo_strata_defs_[i].unit_cost_per_m3, 2.0, 10.0, "%.0f");
+    }
+    if (colored_button("计算岩土分层方量与造价", rgba(0x2D, 0x5D, 0x8C), rgba(0x3B, 0x74, 0xAB), rgba(0x23, 0x4A, 0x70), ImVec2(-1, 0))) {
+        run_geo_strata_action();
+    }
+    if (geo_strata_result_) {
+        ImGui::TextWrapped("%s", geo_strata_result_->summary.c_str());
+        if (geo_strata_result_->total_cut_m3 > 1e-6) {
+            float bw = std::max(140.0f, ImGui::GetContentRegionAvail().x);
+            float bh = 22.0f;
+            ImVec2 bp0 = ImGui::GetCursorScreenPos();
+            ImDrawList* bdl = ImGui::GetWindowDrawList();
+            const ImU32 layer_cols[4] = {
+                IM_COL32(0x5A, 0x8F, 0x70, 240),
+                IM_COL32(0x4E, 0x8E, 0xC2, 240),
+                IM_COL32(0xCC, 0x96, 0x3E, 240),
+                IM_COL32(0xC4, 0x57, 0x46, 240),
+            };
+            float x_cur = bp0.x;
+            for (size_t i = 0; i < geo_strata_result_->strata.size(); ++i) {
+                const auto& st = geo_strata_result_->strata[i];
+                float seg_w = static_cast<float>(st.volume_pct / 100.0) * bw;
+                if (seg_w < 1.0f) continue;
+                ImVec2 s0(x_cur, bp0.y);
+                ImVec2 s1(x_cur + seg_w, bp0.y + bh);
+                bdl->AddRectFilled(s0, s1, layer_cols[i % 4]);
+                ImGui::SetCursorScreenPos(s0);
+                ImGui::InvisibleButton(("##gs_bar_" + std::to_string(i)).c_str(), ImVec2(seg_w, bh));
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s (%s)\n自然方: %.1f m³ (%.1f%%)\n松散方: %.1f m³\n造价小计: ¥%.0f 元",
+                                      st.name.c_str(), st.method.c_str(),
+                                      st.natural_volume_m3, st.volume_pct,
+                                      st.loose_volume_m3, st.subtotal_cost);
+                }
+                x_cur += seg_w;
+            }
+            ImGui::SetCursorScreenPos(ImVec2(bp0.x, bp0.y + bh + 4.0f));
+        }
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("边坡圆弧稳定分析 (Bishop 简化法)");
+    ImGui::InputDouble("边坡高 H(m)##bs", &bishop_params_.height_m, 0.5, 1.0, "%.1f");
+    ImGui::InputDouble("坡率 1:m##bs", &bishop_params_.slope_ratio, 0.1, 0.25, "%.2f");
+    ImGui::InputDouble("粘聚力 c(kPa)##bs", &bishop_params_.cohesion_kpa, 1.0, 5.0, "%.1f");
+    ImGui::InputDouble("内摩擦角 φ(°)##bs", &bishop_params_.friction_deg, 1.0, 2.0, "%.1f");
+    ImGui::InputDouble("孔隙水压力 ru##bs", &bishop_params_.pore_pressure_ru, 0.05, 0.1, "%.2f");
+    if (colored_button("搜索最危险滑面并计算 Fs", rgba(0x2D, 0x5D, 0x8C), rgba(0x3B, 0x74, 0xAB), rgba(0x23, 0x4A, 0x70), ImVec2(-1, 0))) {
+        run_bishop_stability_action();
+    }
+    if (bishop_result_) {
+        ImGui::TextWrapped("%s", bishop_result_->summary.c_str());
+        if (!bishop_result_->slices.empty()) {
+            float cw = std::max(160.0f, ImGui::GetContentRegionAvail().x);
+            float ch = 138.0f;
+            ImVec2 cp0 = ImGui::GetCursorScreenPos();
+            ImVec2 cp1(cp0.x + cw, cp0.y + ch);
+            ImGui::InvisibleButton("##bishop_canvas", ImVec2(cw, ch));
+            ImDrawList* sdl = ImGui::GetWindowDrawList();
+            sdl->AddRectFilled(cp0, cp1, IM_COL32(0x16, 0x18, 0x1C, 255), 1.0f);
+            sdl->AddRect(cp0, cp1, IM_COL32(0x38, 0x3C, 0x43, 255), 1.0f);
+
+            const double H = std::max(0.5, bishop_params_.height_m);
+            const double Ls = H * std::max(0.2, bishop_params_.slope_ratio);
+            double x_lo = std::min(-0.6 * H, bishop_result_->entry_x - 0.5 * H);
+            double x_hi = std::max(Ls + 0.8 * H, bishop_result_->exit_x + 0.5 * H);
+            double y_lo = -0.35 * H;
+            double y_hi = H * 1.45;
+            if (bishop_result_->crit_radius > 0.0) {
+                y_lo = std::min(y_lo, bishop_result_->crit_cy - bishop_result_->crit_radius - 0.15 * H);
+            }
+            float pad = 10.0f;
+            float sx = (cw - 2.0f * pad) / static_cast<float>(std::max(1.0, x_hi - x_lo));
+            float sy = (ch - 2.0f * pad - 16.0f) / static_cast<float>(std::max(1.0, y_hi - y_lo));
+            float sc = std::min(sx, sy);
+            auto to_sc = [&](double wx, double wy) -> ImVec2 {
+                return ImVec2(cp0.x + pad + static_cast<float>(wx - x_lo) * sc,
+                              cp1.y - pad - static_cast<float>(wy - y_lo) * sc);
+            };
+
+            sdl->AddLine(to_sc(x_lo, 0.0), to_sc(0.0, 0.0), IM_COL32(0x9C, 0xA6, 0xB4, 240), 2.0f);
+            sdl->AddLine(to_sc(0.0, 0.0), to_sc(Ls, H), IM_COL32(0x9C, 0xA6, 0xB4, 240), 2.0f);
+            sdl->AddLine(to_sc(Ls, H), to_sc(x_hi, H), IM_COL32(0x9C, 0xA6, 0xB4, 240), 2.0f);
+
+            ImU32 arc_col = bishop_result_->is_safe ? IM_COL32(0x49, 0x9C, 0x6F, 245)
+                          : (bishop_result_->fs_min >= 1.15 ? IM_COL32(0xCC, 0x96, 0x3E, 245)
+                                                            : IM_COL32(0xC4, 0x57, 0x46, 245));
+            for (size_t i = 0; i < bishop_result_->slices.size(); ++i) {
+                const auto& sl = bishop_result_->slices[i];
+                double xl = sl.x_mid - 0.5 * sl.width;
+                double xr = sl.x_mid + 0.5 * sl.width;
+                auto gy = [&](double x) { return (x <= 0.0) ? 0.0 : ((x >= Ls) ? H : x / bishop_params_.slope_ratio); };
+                auto ay = [&](double x) {
+                    double u = bishop_result_->crit_radius * bishop_result_->crit_radius -
+                               (x - bishop_result_->crit_cx) * (x - bishop_result_->crit_cx);
+                    return bishop_result_->crit_cy - std::sqrt(std::max(0.0, u));
+                };
+                ImVec2 pl = to_sc(xl, ay(xl));
+                ImVec2 pr = to_sc(xr, ay(xr));
+                sdl->AddLine(pl, pr, arc_col, 2.4f);
+                sdl->AddLine(to_sc(sl.x_mid, gy(sl.x_mid)), to_sc(sl.x_mid, ay(sl.x_mid)),
+                             IM_COL32(0x63, 0xA4, 0xD8, 120), 1.0f);
+            }
+            char fbuf[48];
+            std::snprintf(fbuf, sizeof(fbuf), "Bishop Fs_min = %.3f", bishop_result_->fs_min);
+            sdl->AddText(ImVec2(cp0.x + 8.0f, cp0.y + 4.0f), arc_col, fbuf);
+        }
     }
 
     ImGui::EndChild();

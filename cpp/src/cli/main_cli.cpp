@@ -26,7 +26,9 @@ void print_usage() {
               << "  --pareto              Compute 3D Pareto non-dominated plans\n"
               << "  --multi-bench <K>     Run principal-slope K-bench DP optimizer (2..4)\n"
               << "  --corridor            Run sample corridor earthwork & grade optimization\n"
-              << "  --out-dir <dir>       Export BOQ CSV, HTML report, GeoJSON, DXF, Pareto CSV\n"
+              << "  --strata              Compute multi-stratum geotechnical excavation cost\n"
+              << "  --bishop              Compute Bishop simplified circular slope stability\n"
+              << "  --out-dir <dir>       Export BOQ CSV, HTML, GeoJSON, LandXML, OBJ, STL, DXF\n"
               << "  --json                Emit machine-readable JSON summary to stdout\n";
 }
 
@@ -41,6 +43,8 @@ int main(int argc, char** argv) {
     bool run_pareto = false;
     int multi_k = 0;
     bool run_corridor = false;
+    bool run_strata = false;
+    bool run_bishop = false;
     bool json_mode = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -64,6 +68,10 @@ int main(int argc, char** argv) {
             multi_k = std::stoi(argv[++i]);
         } else if (a == "--corridor") {
             run_corridor = true;
+        } else if (a == "--strata") {
+            run_strata = true;
+        } else if (a == "--bishop") {
+            run_bishop = true;
         } else if (a == "--json") {
             json_mode = true;
         }
@@ -120,6 +128,12 @@ int main(int argc, char** argv) {
             cor = tin::compute_corridor_earthwork(calc, {{x0 + 2.0, ym}, {x1 - 2.0, ym}});
         }
 
+        std::optional<tin::GeoStrataResult> geo_strata;
+        if (run_strata) geo_strata = tin::compute_geological_strata_volumes(res);
+
+        std::optional<tin::BishopStabilityResult> bishop_stab;
+        if (run_bishop) bishop_stab = tin::compute_slope_stability_bishop();
+
         auto fleet = tin::estimate_earthwork_fleet(res, &haul);
         auto diag = tin::generate_site_diagnosis(
             proj, &res, &health,
@@ -144,6 +158,9 @@ int main(int argc, char** argv) {
                 cor ? &(*cor) : nullptr,
                 nullptr,
                 j(L"site.geojson"));
+            tin::export_landxml_12(proj, res, j(L"terrain.xml"));
+            tin::export_obj_mesh(res, j(L"terrain.obj"), 1.0);
+            tin::export_stl_binary(res, j(L"terrain.stl"), 1.0, 1.0);
             tin::export_ai_overlays_dxf(&res, &health, &uncert, &haul, nullptr, j(L"ai_overlays.dxf"));
             if (pareto) tin::export_pareto_csv(*pareto, j(L"pareto.csv"));
             if (cor) tin::export_corridor_csv(*cor, j(L"corridor.csv"));
@@ -166,6 +183,11 @@ int main(int argc, char** argv) {
             if (pareto) js["pareto_count"] = pareto->plans.size();
             if (mb) js["multi_bench_count"] = mb->bench_count;
             if (cor) js["corridor_cut"] = cor->total_cut;
+            if (geo_strata) {
+                js["geo_strata_cost"] = geo_strata->total_cost;
+                js["rock_ratio_pct"] = geo_strata->rock_ratio_pct;
+            }
+            if (bishop_stab) js["bishop_fs_min"] = bishop_stab->fs_min;
             std::cout << js.dump(2) << "\n";
         } else {
             std::cout << "[" << proj.project_name << "] pts=" << proj.points.size()

@@ -66,6 +66,8 @@ public:
     bool run_pit_action();
     bool run_runoff_action();
     bool run_wall_compare_action();
+    bool run_geo_strata_action();
+    bool run_bishop_stability_action();
     bool load_preset_scenario(int scenario_idx);
     bool apply_coord_transform(double dx, double dy, double dz, bool swap_xy);
     bool run_ai_full_workflow_action();
@@ -98,6 +100,8 @@ public:
     const DepthHistogramResult* depth_histogram() const { return depth_hist_ ? &(*depth_hist_) : nullptr; }
     const RunoffAnalysisResult* runoff_result() const { return runoff_result_ ? &(*runoff_result_) : nullptr; }
     const WallCompareResult* wall_compare_result() const { return wall_result_ ? &(*wall_result_) : nullptr; }
+    const GeoStrataResult* geo_strata_result() const { return geo_strata_result_ ? &(*geo_strata_result_) : nullptr; }
+    const BishopStabilityResult* bishop_result() const { return bishop_result_ ? &(*bishop_result_) : nullptr; }
     const DiagnosisSummary* diagnosis_summary() const { return diagnosis_summary_ ? &(*diagnosis_summary_) : nullptr; }
     const ProjectData& project() const { return project_; }
     double min_z() const { return min_nat_z_; }
@@ -160,6 +164,9 @@ private:
     void action_export_pareto_csv();
     void action_export_corridor_csv();
     void action_export_geojson();
+    void action_export_landxml();
+    void action_export_obj();
+    void action_export_stl();
 
     [[maybe_unused]] NativeWindowHandle hwnd_ = nullptr;
     ThemeFonts fonts_;
@@ -189,6 +196,8 @@ private:
     std::optional<DepthHistogramResult> depth_hist_;
     std::optional<RunoffAnalysisResult> runoff_result_;
     std::optional<WallCompareResult> wall_result_;
+    std::optional<GeoStrataResult> geo_strata_result_;
+    std::optional<BishopStabilityResult> bishop_result_;
     std::optional<DiagnosisSummary> diagnosis_summary_;
     std::optional<std::string> current_project_path_;
 
@@ -243,6 +252,8 @@ private:
     CorridorParams corridor_params_;
     PitParams pit_params_;
     WallCompareParams wall_params_;
+    std::vector<GeoStratumDef> geo_strata_defs_;
+    BishopSlopeParams bishop_params_;
     double tx_dx_ = 0.0;
     double tx_dy_ = 0.0;
     double tx_dz_ = 0.0;

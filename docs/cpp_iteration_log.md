@@ -475,3 +475,24 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - 实测 `TriangleSpatialIndex` 较线性扫描提速 **3,104.81 倍**，`50,176` 测点 TIN 全流程耗时仅 **5.71 ms**（远优于 `< 80 ms` 目标）；
   - **v6.0 北极星评分**：`67.00` → **88.00 / 100.00**（第 3 维 `O(1) Index & 50k-Pt Perf` 满分 **20.00 / 20.00**）。
 - **下一步持续迭代方向**：进入 `v6.4.0`（Tab 6 岩土分层造价栈图 + Bishop 圆弧滑裂面可视化剖面、LandXML/OBJ/STL 菜单与 CLI 扩展，冲击四榜全 **100.00 / 100.00**）。
+
+---
+
+## Iteration 27 — 工业制图级 Geo-Strata/Bishop 可视化工作站面板与 CLI BIM 互通 (v6.4.0)
+
+- **改进与新增内容**：
+  - **Tab 6 岩土分层造价与 Bishop 圆弧稳态面板（`cpp/src/ui/app.hpp`、`cpp/src/ui/app.cpp`）**：
+    - 接入 `run_geo_strata_action()` 与 `run_bishop_stability_action()`，支持一键重算与 AI 指令（`AssistantAction::RunGeoStrata` / `RunSlopeStability`）联动；
+    - 新增「岩土分层开挖造价」堆叠条形图与悬停详情提示，直观展示表土层/强风化岩/中风化微风化硬岩土石方量、占比及造价分解；
+    - 新增「边坡圆弧稳定分析 (Bishop 简化法)」DrawList 二维圆弧滑裂面剖面可视化，同步渲染边坡轮廓、临界滑裂圆弧与最小安全系数 `Fs_min` 标注；
+  - **成果输出菜单与 3D BIM 导出闭环（`cpp/src/ui/app.cpp`）**：
+    - `成果输出(O)` 菜单新增 LandXML 1.2 曲面、Wavefront OBJ 网格、Binary STL 三维模型导出入口，并打通 `AssistantAction::ExportLandXml` / `ExportObjMesh` / `ExportStlMesh`；
+  - **CLI 无头批处理与 JSON 指标扩展（`cpp/src/cli/main_cli.cpp`）**：
+    - 新增 `--strata`、`--bishop` 参数与 `--out-dir` 下的 `terrain.xml` / `terrain.obj` / `terrain.stl` 自动化导出，并在 `--json` 输出 `geo_strata_cost`、`rock_ratio_pct`、`bishop_fs_min`；
+  - **无头 UI 与基准验证（`cpp/tests/test_ui_headless.cpp`、`cpp/tests/test_ai_benchmark.cpp`）**：
+    - 端到端验证 `GEOSTRATA` + `BISHOP` UI 指令、Tab 6 渲染、3D 叠加层与 `ui_has_v6_features = true`。
+- **实测效果**：
+  - `python3 tools/eval_cpp_goal.py` 实测项目零编译警告、CTest 4/4 全绿；
+  - 空间索引实测加速比 **3,966.02x**，`50,176` 测点 TIN 全流程耗时 **5.83 ms**；
+  - **v3.0 / v4.0 / v5.0 / v6.0 四大北极星榜单全部达到 100.00 / 100.00**。
+- **下一步持续迭代方向**：进入 `v6.5.0`（ASan+UBSan 全量内存与未定义行为审计、`README.md` 与版本总表定稿，完成 v6.0 收官发布）。

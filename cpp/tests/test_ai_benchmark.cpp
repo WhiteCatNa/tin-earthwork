@@ -637,6 +637,24 @@ int main(int argc, char** argv) {
         (app.pit_result() != nullptr && app.pit_result()->excavation_volume > 0.0) &&
         (vtx5 > 200);
 
+    app.execute_command("GEOSTRATA");
+    app.execute_command("BISHOP");
+    app.set_inspector_tab(5);
+    io.DisplaySize = ImVec2(1440.0f, 900.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    app.render();
+    ImGui::Render();
+    ImDrawData* dd6 = ImGui::GetDrawData();
+    int vtx6 = 0;
+    if (dd6) {
+        for (int i = 0; i < dd6->CmdListsCount; ++i) vtx6 += dd6->CmdLists[i]->VtxBuffer.Size;
+    }
+    bool ui_has_v6_features =
+        (app.geo_strata_result() != nullptr && app.geo_strata_result()->strata.size() == 4) &&
+        (app.bishop_result() != nullptr && app.bishop_result()->fs_min > 0.5 && !app.bishop_result()->slices.empty()) &&
+        (vtx6 > 200);
+
     // 3D 视口悬停拾取检视验证
     bool has_3d_hover = false;
     {
@@ -723,7 +741,7 @@ int main(int argc, char** argv) {
                   << "  \"has_spatial_index\": " << (hit_idx_cnt == 1000 ? "true" : "false") << ",\n"
                   << "  \"spatial_speedup\": " << spatial_speedup << ",\n"
                   << "  \"tin_50k_ms\": " << tin_50k_ms << ",\n"
-                  << "  \"ui_has_v6_features\": false\n"
+                  << "  \"ui_has_v6_features\": " << (ui_has_v6_features ? "true" : "false") << "\n"
                   << "}\n";
     } else {
         std::cout << "[BENCH] parity=" << (parity_ok ? "OK" : "FAIL")
