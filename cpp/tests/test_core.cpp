@@ -1441,6 +1441,61 @@ int main(int argc, char** argv) {
                    "50k-point TIN earthwork completes under performance budget");
     });
 
+    run_test("45_v7_watershed_stormwater_and_carbon_balance", [&]() {
+        auto pts = make_grid_points(12, 12, 10.0, [](double x, double y) {
+            return 28.0 + 0.06 * x + 0.04 * y + 0.6 * std::sin(x * 0.08) * std::cos(y * 0.07);
+        });
+        tin::TINEarthworkCalculator calc(32.5);
+        calc.add_points(pts);
+        auto res = calc.run_full_calculation();
+
+        tin::StormwaterParams sw_base;
+        sw_base.rainfall_intensity_mm_hr = 65.0;
+        sw_base.runoff_coeff = 0.55;
+        auto sw0 = tin::compute_watershed_stormwater(res, sw_base);
+
+        auto sw_heavy = sw_base;
+        sw_heavy.rainfall_intensity_mm_hr = 140.0;
+        auto sw1 = tin::compute_watershed_stormwater(res, sw_heavy);
+
+        auto sw_imperv = sw_base;
+        sw_imperv.runoff_coeff = 0.85;
+        auto sw2 = tin::compute_watershed_stormwater(res, sw_imperv);
+
+        check_true(sw0.peak_discharge_m3s > 0.0 && sw0.culvert_dn_mm >= 400,
+                   "Stormwater Rational + Manning sizing produces positive Qp and valid DN");
+        check_true(sw0.ditch_bottom_width_m > 0.3 && sw0.ditch_depth_m > 0.3 && !sw0.outlets.empty(),
+                   "Watershed tracing locates outlets and valid trapezoidal ditch geometry");
+        check_true(sw0.elapsed_ms < 20.0, "Stormwater hydrology & hydraulics completes < 20 ms");
+        check_true(sw1.peak_discharge_m3s > sw0.peak_discharge_m3s && sw1.culvert_dn_mm >= sw0.culvert_dn_mm,
+                   "Higher rainfall intensity increases Qp monotonically");
+        check_true(sw2.peak_discharge_m3s > sw0.peak_discharge_m3s,
+                   "Higher runoff coefficient increases Qp monotonically");
+
+        auto haul = tin::compute_haul_plan(res, 4, 4);
+        tin::CarbonAccountingParams cb_p0;
+        cb_p0.borrow_dist_km = 4.0;
+        cb_p0.spoil_dist_km = 4.0;
+        auto cb0 = tin::compute_carbon_and_borrow_balance(res, &haul, cb_p0);
+
+        auto cb_p1 = cb_p0;
+        cb_p1.borrow_dist_km = 12.0;
+        cb_p1.spoil_dist_km = 12.0;
+        auto cb1 = tin::compute_carbon_and_borrow_balance(res, &haul, cb_p1);
+
+        check_near(cb0.internal_reuse_m3 + cb0.external_borrow_m3, res.total_fill, 1e-4,
+                   "Carbon balance conserves internal reuse + external borrow == total_fill");
+        check_near(cb0.total_co2e_ton, cb0.total_diesel_l * cb_p0.kg_co2_per_liter / 1000.0, 1e-6,
+                   "CO2e equals diesel liters * factor / 1000");
+        check_true(cb1.total_co2e_ton > cb0.total_co2e_ton || (cb0.external_borrow_m3 + cb0.external_spoil_m3) < 1e-3,
+                   "Longer external haul distance increases CO2e emissions monotonically");
+
+        auto sw_int = tin::parse_engineering_intent("计算场地流域排洪和涵洞尺寸");
+        auto cb_int = tin::parse_engineering_intent("核算借弃土与碳排放");
+        check_true(sw_int.action == tin::AssistantAction::RunStormwater, "Chinese stormwater intent");
+        check_true(cb_int.action == tin::AssistantAction::RunCarbonBalance, "Chinese carbon intent");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

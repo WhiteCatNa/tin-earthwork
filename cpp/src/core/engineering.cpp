@@ -1789,4 +1789,323 @@ BishopStabilityResult compute_slope_stability_bishop(const BishopSlopeParams& pa
     return best;
 }
 
+StormwaterDesignResult compute_watershed_stormwater(
+    const CalculationResult& result,
+    const StormwaterParams& params) {
+
+    auto t0 = std::chrono::steady_clock::now();
+    StormwaterDesignResult out;
+
+    const int nt = static_cast<int>(result.triangles.size());
+    std::vector<int> valid_tris;
+    valid_tris.reserve(static_cast<size_t>(nt));
+
+    std::vector<double> cx(static_cast<size_t>(nt), 0.0);
+    std::vector<double> cy(static_cast<size_t>(nt), 0.0);
+    std::vector<double> cz(static_cast<size_t>(nt), 0.0);
+
+    double total_area = 0.0;
+    double slope_area_sum = 0.0;
+
+    for (int i = 0; i < nt; ++i) {
+        const auto& t = result.triangles[static_cast<size_t>(i)];
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        valid_tris.push_back(i);
+
+        cx[static_cast<size_t>(i)] = (t.p0.x + t.p1.x + t.p2.x) / 3.0;
+        cy[static_cast<size_t>(i)] = (t.p0.y + t.p1.y + t.p2.y) / 3.0;
+        cz[static_cast<size_t>(i)] = (t.p0.z + t.p1.z + t.p2.z) / 3.0;
+        total_area += t.area;
+
+        double x1 = t.p1.x - t.p0.x, y1 = t.p1.y - t.p0.y, z1 = t.p1.z - t.p0.z;
+        double x2 = t.p2.x - t.p0.x, y2 = t.p2.y - t.p0.y, z2 = t.p2.z - t.p0.z;
+        double det = x1 * y2 - x2 * y1;
+        if (std::abs(det) > 1e-12) {
+            double gx = (z1 * y2 - z2 * y1) / det;
+            double gy = (z2 * x1 - z1 * x2) / det;
+            slope_area_sum += std::hypot(gx, gy) * t.area;
+        }
+    }
+
+    if (valid_tris.empty() || total_area <= 1e-9) {
+        out.summary = "无有效构网三角面，无法计算流域排洪水力设计";
+        return out;
+    }
+
+    const int nv = static_cast<int>(valid_tris.size());
+    struct EdgeRef {
+        unsigned long long key;
+        int vid;
+    };
+    std::vector<EdgeRef> edges;
+    edges.reserve(static_cast<size_t>(nv) * 3);
+
+    auto quant_pt = [](const SurveyPoint& p) -> unsigned long long {
+        long long kx = static_cast<long long>(std::llround(p.x * 100.0));
+        long long ky = static_cast<long long>(std::llround(p.y * 100.0));
+        return (static_cast<unsigned long long>(kx & 0xFFFFFFFFLL) << 32) ^
+               static_cast<unsigned long long>(ky & 0xFFFFFFFFLL);
+    };
+    auto make_edge = [](unsigned long long a, unsigned long long b) -> unsigned long long {
+        if (a > b) std::swap(a, b);
+        return (a * 0x9E3779B97F4A7C15ULL) ^ (b + 0xBF58476D1CE4E5B9ULL + (a << 6) + (a >> 2));
+    };
+
+    for (int vid = 0; vid < nv; ++vid) {
+        const auto& t = result.triangles[static_cast<size_t>(valid_tris[static_cast<size_t>(vid)])];
+        unsigned long long k0 = quant_pt(t.p0);
+        unsigned long long k1 = quant_pt(t.p1);
+        unsigned long long k2 = quant_pt(t.p2);
+        edges.push_back({make_edge(k0, k1), vid});
+        edges.push_back({make_edge(k1, k2), vid});
+        edges.push_back({make_edge(k2, k0), vid});
+    }
+    std::sort(edges.begin(), edges.end(), [](const EdgeRef& a, const EdgeRef& b) {
+        return a.key < b.key;
+    });
+
+    std::vector<int> downhill(static_cast<size_t>(nv), -1);
+    std::vector<double> best_drop(static_cast<size_t>(nv), 0.0);
+    std::vector<double> step_dist(static_cast<size_t>(nv), 0.0);
+
+    auto consider_pair = [&](int va, int vb) {
+        int ta = valid_tris[static_cast<size_t>(va)];
+        int tb = valid_tris[static_cast<size_t>(vb)];
+        double dxy = std::hypot(cx[static_cast<size_t>(ta)] - cx[static_cast<size_t>(tb)],
+                                cy[static_cast<size_t>(ta)] - cy[static_cast<size_t>(tb)]);
+        double dist = std::max(dxy, 1e-3);
+        double dz_ab = cz[static_cast<size_t>(ta)] - cz[static_cast<size_t>(tb)];
+        if (dz_ab > 1e-6) {
+            double grad = dz_ab / dist;
+            if (grad > best_drop[static_cast<size_t>(va)]) {
+                best_drop[static_cast<size_t>(va)] = grad;
+                downhill[static_cast<size_t>(va)] = vb;
+                step_dist[static_cast<size_t>(va)] = dist;
+            }
+        } else if (dz_ab < -1e-6) {
+            double grad = (-dz_ab) / dist;
+            if (grad > best_drop[static_cast<size_t>(vb)]) {
+                best_drop[static_cast<size_t>(vb)] = grad;
+                downhill[static_cast<size_t>(vb)] = va;
+                step_dist[static_cast<size_t>(vb)] = dist;
+            }
+        }
+    };
+
+    for (size_t i = 0; i + 1 < edges.size(); ++i) {
+        if (edges[i].key == edges[i + 1].key && edges[i].vid != edges[i + 1].vid) {
+            consider_pair(edges[i].vid, edges[i + 1].vid);
+        }
+    }
+
+    // 路径压缩追踪汇水出水口与最长汇流路径
+    std::vector<int> sink(static_cast<size_t>(nv), -1);
+    std::vector<double> flow_len(static_cast<size_t>(nv), 0.0);
+    std::vector<int> stamp(static_cast<size_t>(nv), 0);
+    int cur_stamp = 0;
+
+    for (int vid = 0; vid < nv; ++vid) {
+        if (sink[static_cast<size_t>(vid)] >= 0) continue;
+        ++cur_stamp;
+        std::vector<int> chain;
+        int cur = vid;
+        int resolved_sink = -1;
+        double base_len = 0.0;
+        while (cur >= 0) {
+            if (sink[static_cast<size_t>(cur)] >= 0) {
+                resolved_sink = sink[static_cast<size_t>(cur)];
+                base_len = flow_len[static_cast<size_t>(cur)];
+                break;
+            }
+            if (stamp[static_cast<size_t>(cur)] == cur_stamp) {
+                resolved_sink = cur;
+                break;
+            }
+            stamp[static_cast<size_t>(cur)] = cur_stamp;
+            chain.push_back(cur);
+            int nxt = downhill[static_cast<size_t>(cur)];
+            if (nxt < 0) {
+                resolved_sink = cur;
+                break;
+            }
+            cur = nxt;
+        }
+        if (resolved_sink < 0 && !chain.empty()) resolved_sink = chain.back();
+        double acc = base_len;
+        for (int k = static_cast<int>(chain.size()) - 1; k >= 0; --k) {
+            int u = chain[static_cast<size_t>(k)];
+            sink[static_cast<size_t>(u)] = resolved_sink;
+            if (u != resolved_sink && downhill[static_cast<size_t>(u)] >= 0) {
+                acc += step_dist[static_cast<size_t>(u)];
+            }
+            flow_len[static_cast<size_t>(u)] = acc;
+        }
+    }
+
+    std::vector<double> basin_area(static_cast<size_t>(nv), 0.0);
+    std::vector<int> basin_tris(static_cast<size_t>(nv), 0);
+    double max_flow_len = 0.0;
+    for (int vid = 0; vid < nv; ++vid) {
+        int sk = sink[static_cast<size_t>(vid)];
+        int tid = valid_tris[static_cast<size_t>(vid)];
+        basin_area[static_cast<size_t>(sk)] += result.triangles[static_cast<size_t>(tid)].area;
+        basin_tris[static_cast<size_t>(sk)] += 1;
+        max_flow_len = std::max(max_flow_len, flow_len[static_cast<size_t>(vid)]);
+    }
+
+    std::vector<WatershedOutlet> all_outlets;
+    for (int vid = 0; vid < nv; ++vid) {
+        if (basin_tris[static_cast<size_t>(vid)] > 0 && basin_area[static_cast<size_t>(vid)] > 1e-6) {
+            int tid = valid_tris[static_cast<size_t>(vid)];
+            all_outlets.push_back(WatershedOutlet{
+                XY{cx[static_cast<size_t>(tid)], cy[static_cast<size_t>(tid)]},
+                cz[static_cast<size_t>(tid)],
+                basin_area[static_cast<size_t>(vid)],
+                basin_tris[static_cast<size_t>(vid)]
+            });
+        }
+    }
+    std::sort(all_outlets.begin(), all_outlets.end(), [](const WatershedOutlet& a, const WatershedOutlet& b) {
+        return a.catchment_area_m2 > b.catchment_area_m2;
+    });
+    out.basin_count = static_cast<int>(all_outlets.size());
+    if (all_outlets.size() > 5) all_outlets.resize(5);
+    out.outlets = std::move(all_outlets);
+
+    out.total_catchment_ha = total_area / 10000.0;
+    double mean_slope = slope_area_sum / std::max(total_area, 1e-9);
+    out.avg_slope = std::max(params.min_ditch_slope, mean_slope);
+    out.longest_flow_path_m = std::max(max_flow_len, std::sqrt(total_area) * 0.5);
+    out.tc_min = std::clamp(
+        0.0195 * std::pow(out.longest_flow_path_m, 0.77) * std::pow(out.avg_slope, -0.385),
+        5.0, 180.0);
+
+    double psi = std::clamp(params.runoff_coeff, 0.05, 1.0);
+    double rain_q = std::max(1.0, params.rainfall_intensity_mm_hr);
+    out.peak_discharge_m3s = (psi * rain_q * out.total_catchment_ha) / 360.0;
+
+    // Manning 梯形明沟断面求解: Q = (1/n) * A * R^(2/3) * S^(1/2)
+    double n_man = std::max(0.008, params.manning_n);
+    double m_side = std::max(0.0, params.ditch_side_slope);
+    double ditch_slope = std::max(params.min_ditch_slope, out.avg_slope * 0.5);
+    double sqrt_s = std::sqrt(ditch_slope);
+
+    auto ditch_flow = [&](double h, double& out_b, double& out_v) -> double {
+        out_b = std::max(0.40, 0.80 * h);
+        double area = (out_b + m_side * h) * h;
+        double wet_p = out_b + 2.0 * h * std::sqrt(1.0 + m_side * m_side);
+        double rad = area / std::max(wet_p, 1e-9);
+        out_v = (1.0 / n_man) * std::pow(rad, 2.0 / 3.0) * sqrt_s;
+        return area * out_v;
+    };
+
+    double lo = 0.15, hi = 4.5, best_h = 0.40, best_b = 0.40, best_v = 1.0;
+    for (int it = 0; it < 36; ++it) {
+        double mid = 0.5 * (lo + hi);
+        double b_cur = 0.4, v_cur = 0.0;
+        double q_cur = ditch_flow(mid, b_cur, v_cur);
+        best_h = mid;
+        best_b = b_cur;
+        best_v = v_cur;
+        if (q_cur >= out.peak_discharge_m3s) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    out.ditch_bottom_width_m = best_b;
+    out.ditch_depth_m = best_h + 0.20; // 加 0.20 m 超高安全裕度
+    out.ditch_velocity_ms = best_v;
+
+    // 圆管涵洞标准管径 DN (mm) 选型（85% 充满度近似最佳水力断面）
+    static constexpr int kStandardDn[] = {400, 500, 600, 800, 1000, 1200, 1500, 1800, 2000};
+    out.culvert_dn_mm = 2000;
+    for (int dn : kStandardDn) {
+        double d_m = static_cast<double>(dn) * 0.001;
+        double aw = 0.905 * 0.25 * 3.14159265358979323846 * d_m * d_m;
+        double r_hyd = 0.304 * d_m;
+        double q_cap = (1.0 / n_man) * aw * std::pow(r_hyd, 2.0 / 3.0) * sqrt_s;
+        out.culvert_capacity_m3s = q_cap;
+        if (q_cap >= out.peak_discharge_m3s) {
+            out.culvert_dn_mm = dn;
+            break;
+        }
+    }
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(3)
+        << "流域汇水排洪设计（F=" << std::setprecision(2) << out.total_catchment_ha
+        << " ha, q=" << std::setprecision(1) << rain_q << " mm/h, Ψ=" << std::setprecision(2) << psi
+        << ", " << params.return_period_yr << "年一遇）：洪峰流量 Qp=" << std::setprecision(3)
+        << out.peak_discharge_m3s << " m³/s，梯形边沟 b×H=" << std::setprecision(2)
+        << out.ditch_bottom_width_m << "×" << out.ditch_depth_m << "m（v=" << out.ditch_velocity_ms
+        << " m/s），推荐圆管涵 DN" << out.culvert_dn_mm << "（过流能力 "
+        << std::setprecision(2) << out.culvert_capacity_m3s << " m³/s，汇水盆地 "
+        << out.basin_count << " 处）";
+    out.summary = oss.str();
+    return out;
+}
+
+CarbonBalanceResult compute_carbon_and_borrow_balance(
+    const CalculationResult& result,
+    const HaulPlanResult* haul,
+    const CarbonAccountingParams& params) {
+
+    auto t0 = std::chrono::steady_clock::now();
+    CarbonBalanceResult out;
+
+    double k_compact = std::max(0.1, result.soil_balance.factors.compact);
+    double avail_fill = result.total_cut * k_compact;
+    out.internal_reuse_m3 = std::min(avail_fill, result.total_fill);
+    out.external_borrow_m3 = std::max(0.0, result.total_fill - avail_fill);
+    out.external_spoil_m3 = std::max(0.0, result.total_cut - out.internal_reuse_m3 / k_compact);
+    out.reuse_ratio_pct = (result.total_cut > 1e-9)
+                              ? ((out.internal_reuse_m3 / k_compact) / result.total_cut * 100.0)
+                              : 100.0;
+
+    if (haul && haul->avg_haul_distance > 1e-6) {
+        out.internal_haul_dist_m = haul->avg_haul_distance;
+    } else {
+        double diag = std::sqrt(std::max(result.computed_area, 1.0) * 2.0);
+        out.internal_haul_dist_m = (diag > 1.0) ? (diag * 0.35) : 65.0;
+    }
+
+    double grade_mult = 1.0 + 0.06 * std::abs(params.avg_haul_grade_pct);
+    out.diesel_excavation_l = result.total_cut * params.exc_diesel_l_per_m3;
+    out.diesel_internal_haul_l = (out.internal_reuse_m3 / k_compact) *
+                                 (out.internal_haul_dist_m / 1000.0) *
+                                 params.truck_diesel_l_per_m3_km * grade_mult;
+    out.diesel_external_l = (out.external_borrow_m3 * params.borrow_dist_km +
+                             out.external_spoil_m3 * params.spoil_dist_km) *
+                            params.truck_diesel_l_per_m3_km * grade_mult;
+    out.diesel_compaction_l = result.total_fill * params.compact_diesel_l_per_m3;
+
+    out.total_diesel_l = out.diesel_excavation_l + out.diesel_internal_haul_l +
+                         out.diesel_external_l + out.diesel_compaction_l;
+
+    const double l_to_t = params.kg_co2_per_liter / 1000.0;
+    out.co2e_excavation_t = out.diesel_excavation_l * l_to_t;
+    out.co2e_internal_haul_t = out.diesel_internal_haul_l * l_to_t;
+    out.co2e_external_t = out.diesel_external_l * l_to_t;
+    out.co2e_compaction_t = out.diesel_compaction_l * l_to_t;
+    out.total_co2e_ton = out.total_diesel_l * l_to_t;
+    out.carbon_cost = out.total_co2e_ton * params.carbon_price_per_ton;
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "借弃土平衡与绿色碳核算：场内压实回用 " << out.internal_reuse_m3
+        << " m³（回用率 " << out.reuse_ratio_pct << "%），借方 " << out.external_borrow_m3
+        << " m³，弃方 " << out.external_spoil_m3 << " m³；总油耗 "
+        << out.total_diesel_l << " L，碳排放 " << std::setprecision(2) << out.total_co2e_ton
+        << " tCO2e（碳成本 ¥" << std::setprecision(0) << out.carbon_cost << "）";
+    out.summary = oss.str();
+    return out;
+}
+
 } // namespace tin

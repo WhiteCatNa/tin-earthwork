@@ -523,3 +523,22 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
 | `v6.5.0` | `TinSurface` 扁平 CSR + 构网提速 + 全栈 ASan+UBSan 审计 + 文档定稿 | 100.00 | 100.00 | 100.00 | 100.00 | `1k = 1.14 ms`，`10k = 8.98 ms`，ASan 4/4 PASS |
 
 - **收官结论**：`TIN-CASS-ENG v6.0` 全周期圆满收官，`v3.0 / v4.0 / v5.0 / v6.0` 四榜均稳居 **100.00 / 100.00** 满分。
+
+---
+
+## Iteration 29 — TIN-CASS-BIM v7.0 北极星创立、流域排洪水力设计与碳排放平衡核算 (v7.1.0)
+
+- **改进与新增内容**：
+  - **创立 v7.0 北极星目标与第五榜自动评测体系（`cpp/ITERATION_GOAL_V7.md`、`tools/eval_cpp_goal.py`）**：
+    - 设立 `TIN-CASS-BIM v7.0 — Digital Twin & Green Engineering Scorecard`（目标 `>= 96.00 / 100.00`，同步守护 `v3.0/v4.0/v5.0/v6.0`）；
+    - 新增 `compute_scores_v7`，量化校验 LandXML/DEM 双向互通、Binary glTF 2.0 导出、TIN 流域排洪与碳排核算、`O(1)` CSR `PointSpatialIndex`、100,489 点全流程性能及 v7.0 工作站 UX。
+  - **TIN 流域汇水排洪与涵洞水力设计引擎（`cpp/src/core/engineering.hpp`、`cpp/src/core/engineering.cpp`）**：
+    - 新增 `compute_watershed_stormwater`：构建共享边无冲突哈希流向拓扑，追踪汇水盆地与前 5 大出水口，计算 Kirpich 汇流历时 `tc`、Rational 公式设计暴雨洪峰 `Qp`，并以二分法与 Manning 公式联解梯形衬砌边沟（底宽/水深含 0.20 m 超高/流速）及 `DN400~2000` 标准圆管涵管径。
+  - **多阶段借弃土质量平衡与绿色施工碳排核算（`cpp/src/core/engineering.hpp`、`cpp/src/core/engineering.cpp`）**：
+    - 新增 `compute_carbon_and_borrow_balance`：关联可松性压实系数拆分场内回用、场外借方、场外弃方，按挖装/场内调配/外运/碾压四阶段统计柴油消耗 `L`、当量碳排放 `tCO2e` 与碳成本。
+  - **AI 双语指令与单测基准（`ai_assistant.hpp/.cpp`、`app.cpp`、`test_core.cpp`、`test_ai_benchmark.cpp`）**：
+    - 新增 `STORMWATER`、`CARBON` 等 6 个指令意图与补全候选；新增 Test 45 校验物理单调性与质量守恒。
+- **实测效果**：
+  - `Warnings (project src/tests): 0 | CTest: PASS`（45/45 核心单测 + UI + 基准 + CLI 冒烟全过）；
+  - `stormwater_ms = 0.37 ms`（远优于 `<= 20 ms` 目标），`v7.0` 第 2 维直接取得 **25.00 / 25.00**，五榜评分：`v3.0 = 100.00`、`v4.0 = 96.50`、`v5.0 = 100.00`、`v6.0 = 100.00`、`v7.0 = 40.00`。
+- **下一步持续迭代方向**：进入 `v7.2.0`（LandXML 1.2 导入、Esri ASCII DEM `.asc` 双向栅格读写、Binary glTF 2.0 `.glb` 三维彩色网格导出）。

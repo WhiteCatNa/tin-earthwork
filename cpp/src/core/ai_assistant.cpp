@@ -172,6 +172,14 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::RunSlopeStability;
         return out;
     }
+    if (up == "STORMWATER" || up == "CULVERT" || up == "WATERSHED") {
+        out.action = AssistantAction::RunStormwater;
+        return out;
+    }
+    if (up == "CARBON" || up == "CO2" || up == "ESG") {
+        out.action = AssistantAction::RunCarbonBalance;
+        return out;
+    }
     if (up == "DIAG" || up == "ANOMALY" || up == "CHECK" || up == "AI") {
         out.action = AssistantAction::RunDiagnostics;
         return out;
@@ -302,6 +310,22 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
     }
     if (up == "STL" || up == "EXP_STL") {
         out.action = AssistantAction::ExportStlMesh;
+        return out;
+    }
+    if (up == "GLB" || up == "EXPORT_GLB" || up == "EXP_GLB" || up == "GLTF") {
+        out.action = AssistantAction::ExportGlbMesh;
+        return out;
+    }
+    if (up == "EXP_DEM" || up == "EXPORT_DEM" || up == "DEM_ASC") {
+        out.action = AssistantAction::ExportDemAsc;
+        return out;
+    }
+    if (up == "IMPORT_LANDXML" || up == "IMP_XML") {
+        out.action = AssistantAction::ImportLandXml;
+        return out;
+    }
+    if (up == "IMPORT_DEM" || up == "IMP_DEM") {
+        out.action = AssistantAction::ImportDemAsc;
         return out;
     }
     if (up == "UNDO" || up == "_UNDO" || up == "U") {
@@ -589,6 +613,32 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::ExportLandXml;
         return out;
     }
+    if (contains_any(lo, {"汇水", "排洪", "洪峰", "暴雨", "涵洞", "明沟", "stormwater", "culvert", "watershed"})) {
+        out.action = AssistantAction::RunStormwater;
+        out.reply = "AI助手: 执行流域汇水排洪与涵洞水力设计 (Rational + Manning)";
+        return out;
+    }
+    if (contains_any(lo, {"碳排", "借弃土", "绿色施工", "油耗", "co2", "carbon", "borrow spoil"})) {
+        out.action = AssistantAction::RunCarbonBalance;
+        out.reply = "AI助手: 执行借弃土平衡与绿色施工碳排放核算";
+        return out;
+    }
+    if (contains_any(lo, {"导出glb", "glb", "gltf"})) {
+        out.action = AssistantAction::ExportGlbMesh;
+        return out;
+    }
+    if (contains_any(lo, {"导出dem", "高程栅格", "export dem", "export asc"})) {
+        out.action = AssistantAction::ExportDemAsc;
+        return out;
+    }
+    if (contains_any(lo, {"导入landxml", "import landxml"})) {
+        out.action = AssistantAction::ImportLandXml;
+        return out;
+    }
+    if (contains_any(lo, {"导入dem", "import dem", "import asc"})) {
+        out.action = AssistantAction::ImportDemAsc;
+        return out;
+    }
     if (contains_any(lo, {"等高线", "contour"})) {
         out.action = AssistantAction::ToggleContours;
         return out;
@@ -631,10 +681,10 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
 std::vector<std::string> suggest_command_completions(const std::string& prefix) {
     static const char* kCommands[] = {
         "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH", "BISHOP", "BOXQUERY",
-        "CALC", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "CORRIDOR", "DARK", "DAT",
-        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_GEOJSON", "EXP_REC", "FITPLANE", "FLEET", "GEOJSON", "GEOSTRATA", "GRID", "H0", "HAUL",
-        "HELP", "HTMLRPT", "LANDXML", "LIGHT", "MEASURE", "MULTIBENCH", "OBJ", "OPT", "OUTLINE", "PARETO", "PIT", "PROFILE",
-        "QUERYPT", "REDO", "RUNOFF", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "STABILITY", "STL", "STRATA", "SWAP", "THIN", "UNCERT",
+        "CALC", "CARBON", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "CORRIDOR", "DARK", "DAT",
+        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_DEM", "EXP_GEOJSON", "EXP_GLB", "EXP_REC", "FITPLANE", "FLEET", "GEOJSON", "GEOSTRATA", "GLB", "GRID", "H0", "HAUL",
+        "HELP", "HTMLRPT", "IMPORT_DEM", "IMPORT_LANDXML", "LANDXML", "LIGHT", "MEASURE", "MULTIBENCH", "OBJ", "OPT", "OUTLINE", "PARETO", "PIT", "PROFILE",
+        "QUERYPT", "REDO", "RUNOFF", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "STABILITY", "STL", "STORMWATER", "STRATA", "SWAP", "THIN", "UNCERT",
         "UNDO", "WALL", "ZE", "2D", "3D"
     };
     std::string up = upper_str(trim_str(prefix));

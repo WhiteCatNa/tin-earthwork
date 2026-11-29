@@ -362,4 +362,79 @@ struct BishopStabilityResult {
 BishopStabilityResult compute_slope_stability_bishop(
     const BishopSlopeParams& params = BishopSlopeParams{});
 
+// v7.0: 流域汇水排洪水力设计 (Rational + Manning) 与绿色碳排/借弃土核算
+struct StormwaterParams {
+    double rainfall_intensity_mm_hr = 85.0; // 设计暴雨强度 q (mm/h)
+    double runoff_coeff = 0.65;             // 综合径流系数 Ψ
+    double manning_n = 0.015;               // 衬砌边沟/混凝土管曼宁糙率 n
+    double ditch_side_slope = 1.5;          // 梯形边沟边坡坡率 1:m
+    double min_ditch_slope = 0.005;         // 最小纵坡 i_min
+    int return_period_yr = 10;              // 设计重现期 (年)
+};
+
+struct WatershedOutlet {
+    XY pos;
+    double elevation = 0.0;
+    double catchment_area_m2 = 0.0;
+    int tri_count = 0;
+};
+
+struct StormwaterDesignResult {
+    double total_catchment_ha = 0.0;
+    double avg_slope = 0.0;
+    double longest_flow_path_m = 0.0;
+    double tc_min = 0.0;
+    double peak_discharge_m3s = 0.0;
+    double ditch_bottom_width_m = 0.0;
+    double ditch_depth_m = 0.0;
+    double ditch_velocity_ms = 0.0;
+    int culvert_dn_mm = 400;
+    double culvert_capacity_m3s = 0.0;
+    int basin_count = 0;
+    std::vector<WatershedOutlet> outlets;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+StormwaterDesignResult compute_watershed_stormwater(
+    const CalculationResult& result,
+    const StormwaterParams& params = StormwaterParams{});
+
+struct CarbonAccountingParams {
+    double borrow_dist_km = 5.0;
+    double spoil_dist_km = 4.5;
+    double avg_haul_grade_pct = 3.0;
+    double exc_diesel_l_per_m3 = 0.42;
+    double compact_diesel_l_per_m3 = 0.18;
+    double truck_diesel_l_per_m3_km = 0.16;
+    double kg_co2_per_liter = 2.68;
+    double carbon_price_per_ton = 90.0;
+};
+
+struct CarbonBalanceResult {
+    double internal_reuse_m3 = 0.0;
+    double external_borrow_m3 = 0.0;
+    double external_spoil_m3 = 0.0;
+    double internal_haul_dist_m = 0.0;
+    double diesel_excavation_l = 0.0;
+    double diesel_internal_haul_l = 0.0;
+    double diesel_external_l = 0.0;
+    double diesel_compaction_l = 0.0;
+    double total_diesel_l = 0.0;
+    double co2e_excavation_t = 0.0;
+    double co2e_internal_haul_t = 0.0;
+    double co2e_external_t = 0.0;
+    double co2e_compaction_t = 0.0;
+    double total_co2e_ton = 0.0;
+    double carbon_cost = 0.0;
+    double reuse_ratio_pct = 0.0;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+CarbonBalanceResult compute_carbon_and_borrow_balance(
+    const CalculationResult& result,
+    const HaulPlanResult* haul = nullptr,
+    const CarbonAccountingParams& params = CarbonAccountingParams{});
+
 } // namespace tin

@@ -409,6 +409,30 @@ int main(int argc, char** argv) {
                                  ? (lin_us_1000 / idx_us)
                                  : 0.0;
 
+    // v7.1 流域排洪水力设计与借弃土绿色碳核算基准
+    auto sw_b0 = tin::compute_watershed_stormwater(res);
+    tin::StormwaterParams sw_hp;
+    sw_hp.rainfall_intensity_mm_hr = 145.0;
+    auto sw_b1 = tin::compute_watershed_stormwater(res, sw_hp);
+    bool stormwater_ok = (sw_b0.peak_discharge_m3s > 0.0) &&
+                         (sw_b1.peak_discharge_m3s > sw_b0.peak_discharge_m3s) &&
+                         (sw_b0.culvert_dn_mm >= 400) &&
+                         !sw_b0.outlets.empty();
+    double stormwater_ms = sw_b0.elapsed_ms;
+
+    tin::CarbonAccountingParams cb_bp0;
+    cb_bp0.borrow_dist_km = 5.0;
+    cb_bp0.spoil_dist_km = 5.0;
+    auto cb_b0 = tin::compute_carbon_and_borrow_balance(res, &haul_real, cb_bp0);
+    auto cb_bp1 = cb_bp0;
+    cb_bp1.borrow_dist_km = 14.0;
+    cb_bp1.spoil_dist_km = 14.0;
+    auto cb_b1 = tin::compute_carbon_and_borrow_balance(res, &haul_real, cb_bp1);
+    bool carbon_ok = (std::abs((cb_b0.internal_reuse_m3 + cb_b0.external_borrow_m3) - res.total_fill) < 1e-3) &&
+                     (cb_b0.total_co2e_ton > 0.0) &&
+                     (cb_b1.total_co2e_ton > cb_b0.total_co2e_ton ||
+                      (cb_b0.external_borrow_m3 + cb_b0.external_spoil_m3) < 1e-3);
+
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
     auto uncert_real = tin::analyze_uncertainty_and_recommend(calc, 0.03, 8, 8);
@@ -741,7 +765,19 @@ int main(int argc, char** argv) {
                   << "  \"has_spatial_index\": " << (hit_idx_cnt == 1000 ? "true" : "false") << ",\n"
                   << "  \"spatial_speedup\": " << spatial_speedup << ",\n"
                   << "  \"tin_50k_ms\": " << tin_50k_ms << ",\n"
-                  << "  \"ui_has_v6_features\": " << (ui_has_v6_features ? "true" : "false") << "\n"
+                  << "  \"ui_has_v6_features\": " << (ui_has_v6_features ? "true" : "false") << ",\n"
+                  << "  \"has_landxml_roundtrip\": false,\n"
+                  << "  \"has_dem_asc_roundtrip\": false,\n"
+                  << "  \"has_glb_export\": false,\n"
+                  << "  \"has_stormwater\": true,\n"
+                  << "  \"stormwater_ok\": " << (stormwater_ok ? "true" : "false") << ",\n"
+                  << "  \"stormwater_ms\": " << stormwater_ms << ",\n"
+                  << "  \"has_carbon_balance\": true,\n"
+                  << "  \"carbon_ok\": " << (carbon_ok ? "true" : "false") << ",\n"
+                  << "  \"has_point_spatial_index\": false,\n"
+                  << "  \"point_index_speedup\": 0.0,\n"
+                  << "  \"tin_100k_total_ms\": 9999.0,\n"
+                  << "  \"ui_has_v7_features\": false\n"
                   << "}\n";
     } else {
         std::cout << "[BENCH] parity=" << (parity_ok ? "OK" : "FAIL")

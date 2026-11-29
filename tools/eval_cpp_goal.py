@@ -314,6 +314,70 @@ def compute_scores_v6(m: dict, ctest_ok: bool, warnings: int) -> dict:
     }
 
 
+def compute_scores_v7(m: dict, ctest_ok: bool, warnings: int) -> dict:
+    # 1. BIM & GIS Bidirectional Interchange + glTF 2.0 Export (25 pts)
+    s_xml = 9.0 if m.get("has_landxml_roundtrip") else 0.0
+    s_asc = 8.0 if m.get("has_dem_asc_roundtrip") else 0.0
+    s_glb = 8.0 if m.get("has_glb_export") else 0.0
+    dim1 = round(s_xml + s_asc + s_glb, 2)
+
+    # 2. TIN Watershed Stormwater Hydraulics & Carbon/Borrow Accounting (25 pts)
+    s_sw = 0.0
+    if m.get("has_stormwater"):
+        s_sw += 5.0
+        if m.get("stormwater_ok"):
+            s_sw += 5.0
+        sw_ms = float(m.get("stormwater_ms", 999.0))
+        if sw_ms <= 20.0:
+            s_sw += 3.0
+        elif sw_ms <= 50.0:
+            s_sw += round(3.0 * (50.0 - sw_ms) / 30.0, 2)
+    s_cb = 0.0
+    if m.get("has_carbon_balance"):
+        s_cb += 5.0
+        if m.get("carbon_ok"):
+            s_cb += 7.0
+    dim2 = round(s_sw + s_cb, 2)
+
+    # 3. O(1) PointSpatialIndex OSNAP & 100k-Point True End-to-End Throughput (20 pts)
+    s_pidx = 0.0
+    if m.get("has_point_spatial_index"):
+        s_pidx += 4.0
+        spd = float(m.get("point_index_speedup", 0.0))
+        s_pidx += 6.0 if spd >= 20.0 else round(6.0 * max(0.0, spd) / 20.0, 2)
+    s_100k = 0.0
+    t100 = float(m.get("tin_100k_total_ms", 9999.0))
+    if t100 <= 200.0:
+        s_100k = 10.0
+    elif t100 <= 400.0:
+        s_100k = round(10.0 * (400.0 - t100) / 200.0, 2)
+    dim3 = round(s_pidx + s_100k, 2)
+
+    # 4. Workstation v7 Digital Twin UI/UX & CLI (20 pts)
+    s_ui6 = 8.0 if (m.get("ui_ok") and m.get("ui_has_v6_features") and ctest_ok) else 0.0
+    s_ui7 = 12.0 if m.get("ui_has_v7_features") else 0.0
+    dim4 = round(s_ui6 + s_ui7, 2)
+
+    # 5. Engineering Audit & v7 Recursive Iteration Proof (10 pts)
+    s_warn = 4.0 if warnings == 0 else max(0.0, 4.0 - 0.5 * warnings)
+    s_cross = 3.0 if ((CPP_DIR / "ITERATION_GOAL_V7.md").exists() and (CPP_DIR / "CMakeLists.txt").exists()) else 0.0
+    iter_rounds = 0
+    if ITER_LOG.exists():
+        txt = ITER_LOG.read_text(encoding="utf-8", errors="ignore")
+        iter_rounds = min(3, len(re.findall(r"v7\.[1-9]\d*\.\d+", txt)))
+    dim5 = round(s_warn + s_cross + float(iter_rounds), 2)
+
+    total = round(dim1 + dim2 + dim3 + dim4 + dim5, 2)
+    return {
+        "bim_gis_bidirectional": dim1,
+        "hydrology_carbon_eng": dim2,
+        "mega_scale_perf": dim3,
+        "workstation_v7_ux": dim4,
+        "engineering_audit_v7": dim5,
+        "total": total,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-build", action="store_true")
@@ -347,6 +411,7 @@ def main():
     scores_v4 = compute_scores_v4(metrics, ctest_ok, warnings)
     scores_v5 = compute_scores_v5(metrics, ctest_ok, warnings)
     scores_v6 = compute_scores_v6(metrics, ctest_ok, warnings)
+    scores_v7 = compute_scores_v7(metrics, ctest_ok, warnings)
 
     print("=" * 68)
     print("TIN-CASS-AI-UI v3.0 — Regression Guard Scorecard")
@@ -388,12 +453,22 @@ def main():
     print(f"5. Engineering & Iteration  : {scores_v6['engineering_audit_v6']:5.2f} / 10.00  (target >=  9.0)")
     print("-" * 68)
     print(f"TOTAL SCORE (v6.0)          : {scores_v6['total']:5.2f} / 100.00 (TARGET >= 96.00)")
+    print("=" * 68)
+    print("TIN-CASS-BIM v7.0 — Digital Twin & Green Engineering Scorecard")
+    print("=" * 68)
+    print(f"1. BIM/GIS & glTF 2.0 I/O   : {scores_v7['bim_gis_bidirectional']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"2. Stormwater & Carbon ESG  : {scores_v7['hydrology_carbon_eng']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"3. PointIndex & 100k Perf   : {scores_v7['mega_scale_perf']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"4. Digital Twin CASS v7 UX  : {scores_v7['workstation_v7_ux']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"5. Engineering & Iteration  : {scores_v7['engineering_audit_v7']:5.2f} / 10.00  (target >=  9.0)")
+    print("-" * 68)
+    print(f"TOTAL SCORE (v7.0)          : {scores_v7['total']:5.2f} / 100.00 (TARGET >= 96.00)")
     print(f"Warnings (project src/tests): {warnings} | CTest: {'PASS' if ctest_ok else 'FAIL'}")
     print("Raw metrics:", json.dumps(metrics, ensure_ascii=False))
     print("=" * 68)
 
     if args.json_out:
-        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5, "scores_v6": scores_v6}, indent=2), encoding="utf-8")
+        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5, "scores_v6": scores_v6, "scores_v7": scores_v7}, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

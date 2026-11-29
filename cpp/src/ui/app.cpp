@@ -1767,6 +1767,30 @@ void CassApp::execute_command(const std::string& raw_cmd) {
     case AssistantAction::ExportGeoJson:
         action_export_geojson();
         break;
+    case AssistantAction::RunStormwater:
+        if (result_) {
+            auto sw = compute_watershed_stormwater(*result_);
+            status_text_ = sw.summary;
+            log_cmd(sw.summary);
+        } else {
+            log_cmd("提示: 请先计算 TIN 土方成果再执行排洪水力设计");
+        }
+        break;
+    case AssistantAction::RunCarbonBalance:
+        if (result_) {
+            auto cb = compute_carbon_and_borrow_balance(*result_, haul_result_.has_value() ? &(*haul_result_) : nullptr);
+            status_text_ = cb.summary;
+            log_cmd(cb.summary);
+        } else {
+            log_cmd("提示: 请先计算 TIN 土方成果再执行绿色碳排核算");
+        }
+        break;
+    case AssistantAction::ExportGlbMesh:
+    case AssistantAction::ExportDemAsc:
+    case AssistantAction::ImportLandXml:
+    case AssistantAction::ImportDemAsc:
+        log_cmd("提示: 该 BIM/GIS v7.2 双向格式将于下一阶段界面接线后启用");
+        break;
     case AssistantAction::Undo:
         undo();
         break;
