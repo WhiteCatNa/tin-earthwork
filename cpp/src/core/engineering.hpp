@@ -112,4 +112,53 @@ SlopeGradingResult compute_slope_grading(
     double fill_ratio = 1.5,
     double sample_step = 4.0);
 
+// ---------- 4. 线性廊道（道路/管线）横断面土方、Bruckner 质量曲线与纵坡 AI 优化 (v5.1) ----------
+struct CorridorParams {
+    double road_width = 8.0;           // 路基/廊道设计净宽 (m)
+    double station_step = 10.0;        // 桩号采样间距 (m)
+    double cut_slope = 1.0;            // 路堑边坡坡率 1:m_cut
+    double fill_slope = 1.5;           // 路堤边坡坡率 1:m_fill
+    double max_grade_pct = 6.0;        // 最大允许纵坡 (%)
+    double start_elevation = 0.0;      // 手动模式下起点设计标高 (m)
+    double grade_pct = 0.0;            // 手动模式下恒定纵坡 (%)
+    bool auto_optimize_grade = true;   // 是否自动 AI 优化纵断面线形 (start_elevation, grade_pct)
+};
+
+struct CorridorStation {
+    std::string name;
+    double chainage = 0.0;
+    XY center;
+    XY left_daylight;
+    XY right_daylight;
+    double ground_z = 0.0;
+    double design_z = 0.0;
+    double cut_area = 0.0;
+    double fill_area = 0.0;
+    double seg_cut_vol = 0.0;
+    double seg_fill_vol = 0.0;
+    double cum_mass = 0.0; // Bruckner 累积质量方量 = sum(cut - fill/compact) (m³)
+};
+
+struct CorridorResult {
+    double total_length = 0.0;
+    double start_elevation = 0.0;
+    double grade_pct = 0.0;
+    double total_cut = 0.0;
+    double total_fill = 0.0;
+    double net_volume = 0.0;
+    double max_mass_haul = 0.0;
+    double min_mass_haul = 0.0;
+    double baseline_flat_volume = 0.0; // 恒定平坡基准总挖填方量 (m³)
+    double savings_pct_vs_flat = 0.0;
+    double elapsed_ms = 0.0;
+    std::vector<CorridorStation> stations;
+    std::vector<double> balance_chainages;
+    std::string summary;
+};
+
+CorridorResult compute_corridor_earthwork(
+    const TINEarthworkCalculator& calculator,
+    const std::vector<XY>& alignment,
+    const CorridorParams& params = CorridorParams{});
+
 } // namespace tin

@@ -2,7 +2,10 @@
 #include "core/geometry.hpp"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -568,6 +571,254 @@ SlopeGradingResult compute_slope_grading(
         }
     }
 
+    return out;
+}
+
+CorridorResult compute_corridor_earthwork(
+    const TINEarthworkCalculator& calculator,
+    const std::vector<XY>& alignment,
+    const CorridorParams& params) {
+    auto t0 = std::chrono::steady_clock::now();
+    if (!calculator.has_tin()) {
+        throw std::runtime_error("请先构建 TIN 三角网再执行线性廊道算量");
+    }
+    if (alignment.size() < 2) {
+        throw std::runtime_error("线性廊道中线至少需要 2 个折点");
+    }
+
+    double step = std::max(1.0, params.station_step);
+    double W = std::max(1.0, params.road_width);
+    double mc = std::max(0.05, params.cut_slope);
+    double mf = std::max(0.05, params.fill_slope);
+    double max_g = std::max(0.0, std::abs(params.max_grade_pct));
+    double compact = std::max(0.5, calculator.soil_factors().compact);
+
+    struct BaseSample {
+        double s = 0.0;
+        XY center;
+        XY normal;
+        double ground_z = 0.0;
+    };
+    std::vector<BaseSample> base_samples;
+
+    // 沿多段线中线等桩号采样原地面高程（兼顾横坡左右路肩平均高程）
+    double total_len = 0.0;
+    std::vector<double> cum_s(alignment.size(), 0.0);
+    for (size_t i = 1; i < alignment.size(); ++i) {
+        total_len += std::hypot(alignment[i].x - alignment[i - 1].x,
+                                alignment[i].y - alignment[i - 1].y);
+        cum_s[i] = total_len;
+    }
+    if (total_len <= 1e-6) {
+        throw std::runtime_error("廊道中线总长度过短，无法生成断面");
+    }
+
+    auto sample_along = [&](double s_target, XY& out_c, XY& out_n) {
+        s_target = std::clamp(s_target, 0.0, total_len);
+        for (size_t i = 1; i < alignment.size(); ++i) {
+            if (s_target <= cum_s[i] + 1e-9 || i + 1 == alignment.size()) {
+                double seg_len = std::max(1e-9, cum_s[i] - cum_s[i - 1]);
+                double u = std::clamp((s_target - cum_s[i - 1]) / seg_len, 0.0, 1.0);
+                double dx = (alignment[i].x - alignment[i - 1].x) / seg_len;
+                double dy = (alignment[i].y - alignment[i - 1].y) / seg_len;
+                out_c = {alignment[i - 1].x + u * (alignment[i].x - alignment[i - 1].x),
+                         alignment[i - 1].y + u * (alignment[i].y - alignment[i - 1].y)};
+                out_n = {-dy, dx};
+                return;
+            }
+        }
+        out_c = alignment.back();
+        out_n = {0.0, 1.0};
+    };
+
+    for (double s = 0.0; s < total_len - 1e-6; s += step) {
+        XY c{}, n{};
+        sample_along(s, c, n);
+        auto [zc, _dc, _okc] = calculator.sample_surface(c.x, c.y, true);
+        (void)_dc; (void)_okc;
+        if (!std::isfinite(zc)) continue;
+        double hw = 0.5 * W;
+        auto [zl, _dl, _okl] = calculator.sample_surface(c.x + n.x * hw, c.y + n.y * hw, true);
+        auto [zr, _dr, _okr] = calculator.sample_surface(c.x - n.x * hw, c.y - n.y * hw, true);
+        (void)_dl; (void)_okl; (void)_dr; (void)_okr;
+        double gz = zc;
+        if (std::isfinite(zl) && std::isfinite(zr)) {
+            gz = 0.5 * zc + 0.25 * zl + 0.25 * zr;
+        }
+        base_samples.push_back({s, c, n, gz});
+    }
+    {
+        XY c{}, n{};
+        sample_along(total_len, c, n);
+        auto [zc, _dc, _okc] = calculator.sample_surface(c.x, c.y, true);
+        (void)_dc; (void)_okc;
+        if (std::isfinite(zc)) {
+            double hw = 0.5 * W;
+            auto [zl, _dl, _okl] = calculator.sample_surface(c.x + n.x * hw, c.y + n.y * hw, true);
+            auto [zr, _dr, _okr] = calculator.sample_surface(c.x - n.x * hw, c.y - n.y * hw, true);
+            (void)_dl; (void)_okl; (void)_dr; (void)_okr;
+            double gz = (std::isfinite(zl) && std::isfinite(zr)) ? (0.5 * zc + 0.25 * zl + 0.25 * zr) : zc;
+            base_samples.push_back({total_len, c, n, gz});
+        }
+    }
+    if (base_samples.size() < 2) {
+        throw std::runtime_error("有效廊道采样断面不足 2 个");
+    }
+
+    auto eval_line = [&](double h0, double g_pct, CorridorResult* fill_out) -> double {
+        double g_slope = g_pct / 100.0;
+        double tot_cut = 0.0, tot_fill = 0.0, cum = 0.0;
+        double max_m = 0.0, min_m = 0.0;
+        double prev_ca = 0.0, prev_fa = 0.0, prev_s = base_samples[0].s, prev_cum = 0.0;
+
+        if (fill_out) {
+            fill_out->stations.clear();
+            fill_out->stations.reserve(base_samples.size());
+            fill_out->balance_chainages.clear();
+        }
+
+        for (size_t i = 0; i < base_samples.size(); ++i) {
+            const auto& bs = base_samples[i];
+            double dz = h0 + g_slope * bs.s;
+            double h = bs.ground_z - dz;
+            double ca = 0.0, fa = 0.0, hw = 0.5 * W;
+            if (h >= 0.0) {
+                ca = h * (W + mc * h);
+                hw = 0.5 * W + mc * h;
+            } else {
+                double hf = -h;
+                fa = hf * (W + mf * hf);
+                hw = 0.5 * W + mf * hf;
+            }
+            double sc = 0.0, sf = 0.0;
+            if (i > 0) {
+                double ds = bs.s - prev_s;
+                sc = 0.5 * (prev_ca + ca) * ds;
+                sf = 0.5 * (prev_fa + fa) * ds;
+                tot_cut += sc;
+                tot_fill += sf;
+                cum += sc - sf / compact;
+                max_m = std::max(max_m, cum);
+                min_m = std::min(min_m, cum);
+                if (fill_out && ((prev_cum < -1e-6 && cum >= 0.0) || (prev_cum > 1e-6 && cum <= 0.0))) {
+                    double den = cum - prev_cum;
+                    double frac = (std::abs(den) > 1e-12) ? (-prev_cum / den) : 0.5;
+                    fill_out->balance_chainages.push_back(prev_s + std::clamp(frac, 0.0, 1.0) * ds);
+                }
+            }
+            if (fill_out) {
+                int km = static_cast<int>(std::floor(bs.s / 1000.0));
+                double rem = bs.s - km * 1000.0;
+                char sname[32];
+                std::snprintf(sname, sizeof(sname), "K%d+%05.1f", km, rem);
+                CorridorStation st;
+                st.name = sname;
+                st.chainage = bs.s;
+                st.center = bs.center;
+                st.left_daylight = {bs.center.x + bs.normal.x * hw, bs.center.y + bs.normal.y * hw};
+                st.right_daylight = {bs.center.x - bs.normal.x * hw, bs.center.y - bs.normal.y * hw};
+                st.ground_z = bs.ground_z;
+                st.design_z = dz;
+                st.cut_area = ca;
+                st.fill_area = fa;
+                st.seg_cut_vol = sc;
+                st.seg_fill_vol = sf;
+                st.cum_mass = cum;
+                fill_out->stations.push_back(std::move(st));
+            }
+            prev_ca = ca;
+            prev_fa = fa;
+            prev_s = bs.s;
+            prev_cum = cum;
+        }
+        if (fill_out) {
+            fill_out->total_length = total_len;
+            fill_out->start_elevation = h0;
+            fill_out->grade_pct = g_pct;
+            fill_out->total_cut = tot_cut;
+            fill_out->total_fill = tot_fill;
+            fill_out->net_volume = tot_cut - tot_fill / compact;
+            fill_out->max_mass_haul = max_m;
+            fill_out->min_mass_haul = min_m;
+        }
+        double bal_pen = 0.35 * std::abs(tot_cut - tot_fill / compact);
+        return (tot_cut + tot_fill) + bal_pen;
+    };
+
+    // 计算原地面均值及线性回归纵坡
+    double sum_s = 0.0, sum_z = 0.0, sum_ss = 0.0, sum_sz = 0.0;
+    for (const auto& bs : base_samples) {
+        sum_s += bs.s;
+        sum_z += bs.ground_z;
+        sum_ss += bs.s * bs.s;
+        sum_sz += bs.s * bs.ground_z;
+    }
+    double nb = static_cast<double>(base_samples.size());
+    double s_mean = sum_s / nb;
+    double z_mean = sum_z / nb;
+    double denom_s = std::max(1e-9, sum_ss - nb * s_mean * s_mean);
+    double g_ls_pct = std::clamp(((sum_sz - nb * s_mean * z_mean) / denom_s) * 100.0, -max_g, max_g);
+    double h_ls = z_mean - (g_ls_pct / 100.0) * s_mean;
+
+    CorridorResult flat_res;
+    eval_line(z_mean, 0.0, &flat_res);
+    double base_flat_vol = flat_res.total_cut + flat_res.total_fill;
+
+    double opt_h0 = params.start_elevation;
+    double opt_g = std::clamp(params.grade_pct, -max_g, max_g);
+    if (params.auto_optimize_grade) {
+        opt_h0 = h_ls;
+        opt_g = g_ls_pct;
+        double best_obj = eval_line(opt_h0, opt_g, nullptr);
+        double flat_obj = eval_line(z_mean, 0.0, nullptr);
+        if (flat_obj < best_obj) {
+            best_obj = flat_obj;
+            opt_h0 = z_mean;
+            opt_g = 0.0;
+        }
+        double step_h = std::max(0.25, 0.08 * std::max(1.0, flat_res.total_length * 0.02));
+        double step_g = std::max(0.2, 0.25 * max_g);
+        for (int round = 0; round < 6; ++round) {
+            bool imp = false;
+            const std::array<std::pair<double, double>, 4> dirs = {{
+                {step_h, 0.0}, {-step_h, 0.0}, {0.0, step_g}, {0.0, -step_g}
+            }};
+            for (const auto& [dh, dg] : dirs) {
+                double nh = opt_h0 + dh;
+                double ng = std::clamp(opt_g + dg, -max_g, max_g);
+                double o = eval_line(nh, ng, nullptr);
+                if (o + 1e-6 < best_obj) {
+                    best_obj = o;
+                    opt_h0 = nh;
+                    opt_g = ng;
+                    imp = true;
+                }
+            }
+            if (!imp) {
+                step_h *= 0.45;
+                step_g *= 0.45;
+            }
+        }
+    }
+
+    CorridorResult out;
+    eval_line(opt_h0, opt_g, &out);
+    out.baseline_flat_volume = base_flat_vol;
+    double cur_vol = out.total_cut + out.total_fill;
+    out.savings_pct_vs_flat = (base_flat_vol > 1e-6)
+                                  ? ((base_flat_vol - cur_vol) / base_flat_vol * 100.0)
+                                  : 0.0;
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "廊道全长 " << out.total_length << "m（纵坡 " << std::setprecision(2) << out.grade_pct
+        << "%，起高 " << out.start_elevation << "m）：挖方 "
+        << std::setprecision(1) << out.total_cut << " m³ / 填方 " << out.total_fill
+        << " m³（较平坡降方 " << out.savings_pct_vs_flat << "%，耗时 "
+        << std::setprecision(2) << out.elapsed_ms << " ms）";
+    out.summary = oss.str();
     return out;
 }
 

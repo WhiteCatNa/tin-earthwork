@@ -128,6 +128,10 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::RunSections;
         return out;
     }
+    if (up == "CORRIDOR" || up == "ROAD" || up == "ALIGN") {
+        out.action = AssistantAction::RunCorridor;
+        return out;
+    }
     if (up == "STRATA" || up == "_STRATA") {
         out.action = AssistantAction::ComputeStrata;
         return out;
@@ -412,6 +416,11 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.reply = "AI助手: 求解挖填零平衡设计标高 H0";
         return out;
     }
+    if (contains_any(lo, {"廊道", "道路", "管线", "路基", "纵坡", "质量曲线", "corridor", "alignment", "mass haul"})) {
+        out.action = AssistantAction::RunCorridor;
+        out.reply = "AI助手: 执行线性廊道土方计算与纵断面坡度优化";
+        return out;
+    }
     if (contains_any(lo, {"平行断面", "横断面", "断面法", "桩号", "cross section", "sections"})) {
         out.action = AssistantAction::RunSections;
         if (!nums.empty()) {
@@ -540,7 +549,7 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
 std::vector<std::string> suggest_command_completions(const std::string& prefix) {
     static const char* kCommands[] = {
         "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH",
-        "CALC", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "DARK", "DAT",
+        "CALC", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "CORRIDOR", "DARK", "DAT",
         "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_REC", "FITPLANE", "FLEET", "GRID", "H0", "HAUL",
         "HELP", "HTMLRPT", "LIGHT", "MEASURE", "MULTIBENCH", "OPT", "OUTLINE", "PARETO", "PROFILE",
         "REDO", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "STRATA", "SWAP", "THIN", "UNCERT",

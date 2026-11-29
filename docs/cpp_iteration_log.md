@@ -308,3 +308,21 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
 - **v5.0 初始基线分**：**15.00 / 100.00**（`tin_ms = 1.27 ms`, `tin_10k_ms = 9.10 ms`；v5 新特性尚未实装）
 
 - **下一步持续迭代方向**：进入 `v5.1.0`（线性廊道横断面土方算量、Bruckner 累积土方质量曲线与纵断面坡度 AI 联合优化）。
+
+---
+
+## Iteration 18 — 线性廊道算量、Bruckner 质量曲线与纵坡 AI 联合优化 (v5.1.0)
+
+### 改动清单
+1. **线性廊道横断面土方与 Bruckner 累积质量曲线** (`cpp/src/core/engineering.hpp/.cpp`, `cpp/src/io/io.hpp/.cpp`)
+   - 新增 `CorridorParams`、`CorridorStation`、`CorridorResult` 与 `compute_corridor_earthwork(...)`：支持多折线中线等桩号采样、含左右路肩平均的原地面感知、梯形路堑/路堤精确断面计算与开口线 `left_daylight` / `right_daylight` 输出、Bruckner 累积质量曲线及零平衡桩号识别；提供 `export_corridor_csv(...)`。
+2. **纵断面坡度 AI 联合优化 & 语义路由** (`cpp/src/core/engineering.cpp`, `cpp/src/core/ai_assistant.hpp/.cpp`)
+   - 最小二乘纵坡线性回归初值 + 坐标下降纵断面联合优化，在满足 `|grade_pct| <= max_grade_pct` 约束下最小化总挖填体积与净平衡差；新增 `CORRIDOR` / 道路/管线/纵坡双语指令识别。
+3. **单元与基准测试** (`cpp/tests/test_core.cpp`, `cpp/tests/test_ai_benchmark.cpp`)
+   - 新增 Test 38 (`38_corridor_earthwork_mass_haul_and_grade_opt`) 校验平地梯形解析解与坡地降方收益。
+
+### 门禁验证结果
+- **v3.0 / v4.0 回归保护**：**100.00 / 100.00** & **100.00 / 100.00**（0 告警，CTest 3/3 PASS，38/38 核心测试全过）
+- **v5.0 北极星评分**：`15.00` → **43.00 / 100.00**（第 1 维 `Corridor & Grade AI` 满分 **25.00 / 25.00**；坡地纵坡 AI 较平坡降方 **89.18%**，耗时 **0.0082 ms**）
+
+- **下一步持续迭代方向**：进入 `v5.2.0`（A* 避障 + 上坡惩罚 SPFA 调配引擎 & 多级台阶放坡基坑算量引擎）。

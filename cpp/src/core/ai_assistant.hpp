@@ -20,6 +20,7 @@ enum class AssistantAction {
     BalancePlane,
     OptimizeGradeCost,
     RunSections,
+    RunCorridor,
     ComputeStrata,
     ComputeHaul,
     ComputeSlope,

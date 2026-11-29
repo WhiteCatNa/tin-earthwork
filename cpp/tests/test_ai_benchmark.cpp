@@ -266,6 +266,22 @@ int main(int argc, char** argv) {
                               : 0.0;
     double mb_ms = dp3_hill.elapsed_ms;
 
+    // v5.0 线性廊道土方与纵坡 AI 优化基准
+    auto cor_pts = make_grid_points(11, 6, 15.0, [](double x, double y) {
+        return 10.0 + 0.042 * x + 0.5 * std::sin(0.03 * x) + 0.004 * y;
+    });
+    tin::TINEarthworkCalculator cor_calc(12.0);
+    cor_calc.add_points(cor_pts);
+    cor_calc.build_tin();
+    tin::CorridorParams cp;
+    cp.road_width = 8.0;
+    cp.station_step = 10.0;
+    cp.max_grade_pct = 6.0;
+    cp.auto_optimize_grade = true;
+    auto cor_res = tin::compute_corridor_earthwork(cor_calc, {{5.0, 35.0}, {145.0, 35.0}}, cp);
+    double corridor_savings_pct = cor_res.savings_pct_vs_flat;
+    double corridor_ms = cor_res.elapsed_ms;
+
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
     auto uncert_real = tin::analyze_uncertainty_and_recommend(calc, 0.03, 8, 8);
@@ -517,9 +533,9 @@ int main(int argc, char** argv) {
                   << "  \"multi_bench_vs_2axis_pct\": " << mb_vs_2ax_pct << ",\n"
                   << "  \"multi_bench_ms\": " << mb_ms << ",\n"
                   << "  \"ui_has_v4_features\": " << (ui_has_v4_features ? "true" : "false") << ",\n"
-                  << "  \"has_corridor_ai\": false,\n"
-                  << "  \"corridor_savings_pct\": 0.0,\n"
-                  << "  \"corridor_ms\": 999.0,\n"
+                  << "  \"has_corridor_ai\": true,\n"
+                  << "  \"corridor_savings_pct\": " << corridor_savings_pct << ",\n"
+                  << "  \"corridor_ms\": " << corridor_ms << ",\n"
                   << "  \"has_obstacle_haul\": false,\n"
                   << "  \"obstacle_haul_ok\": false,\n"
                   << "  \"has_pit_calc\": false,\n"

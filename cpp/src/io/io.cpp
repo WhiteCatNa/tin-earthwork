@@ -1266,6 +1266,19 @@ void export_sections_csv(const SectionMethodResult& sections, const std::string&
     write_utf8_text(utf8_path, os.str(), true);
 }
 
+void export_corridor_csv(const CorridorResult& corridor, const std::string& utf8_path) {
+    if (corridor.stations.empty()) throw std::runtime_error("没有可导出的廊道断面数据");
+    std::ostringstream os;
+    os << std::fixed << std::setprecision(3);
+    os << "桩号,里程(m),原地面高程(m),设计标高(m),挖方面积(m²),填方面积(m²),段间挖方(m³),段间填方(m³),Bruckner累积土方(m³)\n";
+    for (const auto& st : corridor.stations) {
+        os << st.name << "," << st.chainage << "," << st.ground_z << "," << st.design_z << ","
+           << st.cut_area << "," << st.fill_area << "," << st.seg_cut_vol << ","
+           << st.seg_fill_vol << "," << st.cum_mass << "\n";
+    }
+    write_utf8_text(utf8_path, os.str(), true);
+}
+
 void export_survey_recommendations_csv(const UncertaintyReport& uncertainty, const std::string& utf8_path) {
     if (uncertainty.recommendations.empty()) {
         throw std::runtime_error("没有可导出的补测点推荐数据");

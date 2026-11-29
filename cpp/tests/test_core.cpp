@@ -1111,6 +1111,51 @@ int main(int argc, char** argv) {
                    "APPLY_BENCH Chinese intent recognized");
     });
 
+    // 38. 线性廊道（道路/管线）横断面算量、Bruckner 累积质量曲线与纵坡 AI 优化校验
+    run_test("38_corridor_earthwork_mass_haul_and_grade_opt", [&]() {
+        // 1) 解析验证：平坦地面 Z=10.0m，固定设计高程 Z_d=8.0m（净挖深 h=2m），W=8m，cut_slope=1:1，总长100m
+        //    单断面梯形面积 A = 2.0 * (8.0 + 1.0 * 2.0) = 20.0 m²，总挖方 = 20.0 * 100 = 2000.0 m³
+        auto flat_pts = make_grid_points(6, 5, 25.0, [](double, double) { return 10.0; });
+        tin::TINEarthworkCalculator fcalc(8.0);
+        fcalc.add_points(flat_pts);
+        fcalc.build_tin();
+        tin::CorridorParams fp;
+        fp.road_width = 8.0;
+        fp.station_step = 10.0;
+        fp.cut_slope = 1.0;
+        fp.fill_slope = 1.5;
+        fp.start_elevation = 8.0;
+        fp.grade_pct = 0.0;
+        fp.auto_optimize_grade = false;
+        auto fres = tin::compute_corridor_earthwork(fcalc, {{0.0, 50.0}, {100.0, 50.0}}, fp);
+        check_near(fres.total_length, 100.0, 1e-6, "corridor length exact");
+        check_near(fres.total_cut, 2000.0, 1e-3, "corridor trapezoidal analytical cut exact");
+        check_near(fres.total_fill, 0.0, 1e-6, "corridor zero fill");
+
+        // 2) 坡地+起伏廊道纵坡 AI 自动优化（满足 |grade| <= 6% 下比恒定平坡降方 >= 40%）
+        auto slope_pts = make_grid_points(11, 6, 15.0, [](double x, double y) {
+            return 10.0 + 0.042 * x + 0.5 * std::sin(0.03 * x) + 0.004 * y;
+        });
+        tin::TINEarthworkCalculator scalc(12.0);
+        scalc.add_points(slope_pts);
+        scalc.build_tin();
+        tin::CorridorParams sp;
+        sp.road_width = 8.0;
+        sp.station_step = 10.0;
+        sp.max_grade_pct = 6.0;
+        sp.auto_optimize_grade = true;
+        auto sres = tin::compute_corridor_earthwork(scalc, {{5.0, 35.0}, {145.0, 35.0}}, sp);
+        check_true(std::abs(sres.grade_pct) <= sp.max_grade_pct + 1e-6, "corridor grade within <=6%");
+        check_true(sres.savings_pct_vs_flat >= 40.0, "corridor grade AI saves >=40% vs flat baseline");
+        check_true(sres.elapsed_ms < 30.0, "corridor optimizer < 30 ms");
+
+        auto tmp = std::filesystem::temp_directory_path() / L"tin_earthwork_cpp_tests";
+        std::filesystem::create_directories(tmp);
+        std::string cor_csv = tin::wide_to_utf8((tmp / L"corridor.csv").wstring());
+        tin::export_corridor_csv(sres, cor_csv);
+        check_true(std::filesystem::file_size(tin::utf8_to_wide(cor_csv)) > 200, "corridor CSV non-empty");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

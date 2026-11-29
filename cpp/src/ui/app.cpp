@@ -1291,6 +1291,9 @@ void CassApp::execute_command(const std::string& raw_cmd) {
         run_sections_action(section_spacing_, section_azimuth_);
         set_inspector_tab(3);
         break;
+    case AssistantAction::RunCorridor:
+        log_cmd("命令: _CORRIDOR -> 线性廊道算量将在 Phase 4 UI 面板挂载");
+        break;
     case AssistantAction::ComputeStrata:
         compute_strata_action();
         set_inspector_tab(5);
