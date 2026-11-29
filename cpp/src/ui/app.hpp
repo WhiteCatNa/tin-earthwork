@@ -62,6 +62,8 @@ public:
     bool run_multi_bench_action(int max_benches = -1);
     bool apply_multi_bench_action();
     bool run_fleet_estimate_action(double target_days = -1.0);
+    bool run_corridor_action();
+    bool run_pit_action();
     bool run_ai_full_workflow_action();
     void set_3d_view(bool enabled);
     void set_3d_color_mode(ColorMode3D mode);
@@ -86,6 +88,9 @@ public:
     const SteppedPlatformResult* stepped_result() const { return stepped_result_ ? &(*stepped_result_) : nullptr; }
     const MultiBenchResult* multi_bench_result() const { return multi_bench_result_ ? &(*multi_bench_result_) : nullptr; }
     const FleetEstimateResult* fleet_result() const { return fleet_result_ ? &(*fleet_result_) : nullptr; }
+    const CorridorResult* corridor_result() const { return corridor_result_ ? &(*corridor_result_) : nullptr; }
+    const PitResult* pit_result() const { return pit_result_ ? &(*pit_result_) : nullptr; }
+    const HaulPlanResult* haul_result() const { return haul_result_ ? &(*haul_result_) : nullptr; }
     const DiagnosisSummary* diagnosis_summary() const { return diagnosis_summary_ ? &(*diagnosis_summary_) : nullptr; }
     const ProjectData& project() const { return project_; }
     double min_z() const { return min_nat_z_; }
@@ -146,6 +151,8 @@ private:
     void action_export_ai_dxf();
     void action_export_boq_csv();
     void action_export_pareto_csv();
+    void action_export_corridor_csv();
+    void action_export_geojson();
 
     [[maybe_unused]] NativeWindowHandle hwnd_ = nullptr;
     ThemeFonts fonts_;
@@ -170,6 +177,8 @@ private:
     std::optional<SteppedPlatformResult> stepped_result_;
     std::optional<MultiBenchResult> multi_bench_result_;
     std::optional<FleetEstimateResult> fleet_result_;
+    std::optional<CorridorResult> corridor_result_;
+    std::optional<PitResult> pit_result_;
     std::optional<DiagnosisSummary> diagnosis_summary_;
     std::optional<std::string> current_project_path_;
 
@@ -221,6 +230,8 @@ private:
     double wall_cost_per_m2_ = 220.0;
     int multi_bench_max_k_ = 3;
     FleetParams fleet_params_;
+    CorridorParams corridor_params_;
+    PitParams pit_params_;
 
     struct EditSnapshot {
         std::vector<XY> boundary;

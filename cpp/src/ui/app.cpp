@@ -700,7 +700,9 @@ bool CassApp::compute_haul_action() {
         if (!run_calculation()) return false;
     }
     try {
-        haul_result_ = compute_haul_plan(*result_, haul_cols_, haul_rows_);
+        haul_result_ = !project_.holes.empty()
+                           ? compute_haul_plan_routed(*result_, haul_cols_, haul_rows_, cost_params_)
+                           : compute_haul_plan(*result_, haul_cols_, haul_rows_, cost_params_);
         canvas_.layers.haul = true;
         std::ostringstream oss;
         oss << "土方调配优化完成（" << haul_result_->zones.size() << " 区，"
@@ -1077,6 +1079,79 @@ bool CassApp::run_fleet_estimate_action(double target_days) {
     return true;
 }
 
+bool CassApp::run_corridor_action() {
+    if (project_.points.size() < 3) {
+        status_text_ = "测点不足，无法进行线性廊道算量";
+        return false;
+    }
+    try {
+        TINEarthworkCalculator calc(project_.settings.design_elevation);
+        configure_calculator(calc);
+        calc.build_tin();
+        std::vector<XY> alignment;
+        if (profile_line_.has_value()) {
+            alignment = {profile_line_->first, profile_line_->second};
+        } else {
+            double dx = std::max(max_x_ - min_x_, 10.0);
+            double cy = 0.5 * (min_y_ + max_y_);
+            alignment = {
+                XY{min_x_ + 0.08 * dx, cy},
+                XY{max_x_ - 0.08 * dx, cy},
+            };
+        }
+        corridor_result_ = compute_corridor_earthwork(calc, alignment, corridor_params_);
+        status_text_ = corridor_result_->summary;
+        log_cmd("命令: _CORRIDOR -> " + corridor_result_->summary);
+        return true;
+    } catch (const std::exception& e) {
+        status_text_ = std::string("线性廊道算量失败: ") + e.what();
+        log_cmd("错误: " + status_text_);
+        return false;
+    }
+}
+
+bool CassApp::run_pit_action() {
+    if (project_.points.size() < 3) {
+        status_text_ = "测点不足，无法进行多级基坑算量";
+        return false;
+    }
+    try {
+        TINEarthworkCalculator calc(project_.settings.design_elevation);
+        configure_calculator(calc);
+        calc.build_tin();
+        std::vector<XY> ring;
+        if (!project_.holes.empty() && project_.holes[0].size() >= 3) {
+            ring = project_.holes[0];
+        } else {
+            double span_x = std::max(max_x_ - min_x_, 20.0);
+            double span_y = std::max(max_y_ - min_y_, 20.0);
+            double cx = 0.5 * (min_x_ + max_x_);
+            double cy = 0.5 * (min_y_ + max_y_);
+            double hx = 0.15 * span_x;
+            double hy = 0.15 * span_y;
+            ring = {
+                XY{cx - hx, cy - hy},
+                XY{cx + hx, cy - hy},
+                XY{cx + hx, cy + hy},
+                XY{cx - hx, cy + hy},
+            };
+        }
+        if (pit_params_.bottom_elevation == 0.0 ||
+            pit_params_.bottom_elevation < min_nat_z_ - 50.0 ||
+            pit_params_.bottom_elevation > max_nat_z_) {
+            pit_params_.bottom_elevation = avg_nat_z_ - 4.0;
+        }
+        pit_result_ = compute_excavation_pit(calc, ring, pit_params_);
+        status_text_ = pit_result_->summary;
+        log_cmd("命令: _PIT -> " + pit_result_->summary);
+        return true;
+    } catch (const std::exception& e) {
+        status_text_ = std::string("基坑算量失败: ") + e.what();
+        log_cmd("错误: " + status_text_);
+        return false;
+    }
+}
+
 bool CassApp::run_ai_full_workflow_action() {
     if (project_.points.size() < 4) {
         status_text_ = "请先导入不少于 4 个测点再运行一键 AI 全流程诊断";
@@ -1292,10 +1367,22 @@ void CassApp::execute_command(const std::string& raw_cmd) {
         set_inspector_tab(3);
         break;
     case AssistantAction::RunCorridor:
-        log_cmd("命令: _CORRIDOR -> 线性廊道算量将在 Phase 4 UI 面板挂载");
+        if (intent.has_param1) {
+            corridor_params_.road_width = std::clamp(intent.param1, 2.0, 60.0);
+        }
+        run_corridor_action();
+        set_inspector_tab(6);
         break;
     case AssistantAction::RunPit:
-        log_cmd("命令: _PIT -> 基坑算量将在 Phase 4 UI 面板挂载");
+        if (intent.has_param1) {
+            if (intent.param1 > min_nat_z_ - 30.0 && intent.param1 < max_nat_z_) {
+                pit_params_.bottom_elevation = intent.param1;
+            } else {
+                pit_params_.bottom_elevation = avg_nat_z_ - std::clamp(intent.param1, 0.5, 40.0);
+            }
+        }
+        run_pit_action();
+        set_inspector_tab(6);
         break;
     case AssistantAction::ComputeStrata:
         compute_strata_action();
@@ -1427,7 +1514,7 @@ void CassApp::execute_command(const std::string& raw_cmd) {
         action_export_boq_csv();
         break;
     case AssistantAction::ExportGeoJson:
-        log_cmd("命令: _GEOJSON -> GeoJSON 导出将在 Phase 4 菜单接入");
+        action_export_geojson();
         break;
     case AssistantAction::Undo:
         undo();
@@ -1765,6 +1852,43 @@ void CassApp::action_export_pareto_csv() {
     }
 }
 
+void CassApp::action_export_corridor_csv() {
+    if (!corridor_result_ && !run_corridor_action()) return;
+    static const wchar_t filter[] = L"CSV 文件 (*.csv)\0*.csv\0\0";
+    if (auto p = save_file_dialog(L"导出线性廊道桩号土方表 (CSV)", filter, L"csv", project_.project_name + "_廊道土方.csv")) {
+        try {
+            export_corridor_csv(*corridor_result_, *p);
+            status_text_ = "已导出线性廊道桩号土方表: " + *p;
+            log_cmd("命令: EXP_CORRIDOR -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导出廊道 CSV 失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
+void CassApp::action_export_geojson() {
+    static const wchar_t filter[] = L"GeoJSON 矢量文件 (*.geojson)\0*.geojson\0JSON (*.json)\0*.json\0\0";
+    if (auto p = save_file_dialog(L"导出 GIS GeoJSON 矢量 (.geojson)", filter, L"geojson", project_.project_name + "_GIS成果.geojson")) {
+        try {
+            export_geojson(
+                project_,
+                result_ ? &(*result_) : nullptr,
+                health_report_ ? &(*health_report_) : nullptr,
+                uncertainty_report_ ? &(*uncertainty_report_) : nullptr,
+                multi_bench_result_ ? &(*multi_bench_result_) : nullptr,
+                corridor_result_ ? &(*corridor_result_) : nullptr,
+                pit_result_ ? &(*pit_result_) : nullptr,
+                *p);
+            status_text_ = "已导出 RFC-7946 GeoJSON GIS 矢量: " + *p;
+            log_cmd("命令: GEOJSON -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导出 GeoJSON 失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
 void CassApp::render() {
     // 全局快捷键处理
     if (!ImGui::GetIO().WantTextInput) {
@@ -1918,6 +2042,8 @@ void CassApp::render_menu_bar() {
         if (ImGui::MenuItem("导出 AI 专题图层 (DXF)...")) action_export_ai_dxf();
         if (ImGui::MenuItem("导出工程量清单报价表 (BOQ CSV)...")) action_export_boq_csv();
         if (ImGui::MenuItem("导出多目标 Pareto 方案对比 (CSV)...")) action_export_pareto_csv();
+        if (ImGui::MenuItem("导出廊道桩号土方表 (CSV)...")) action_export_corridor_csv();
+        if (ImGui::MenuItem("导出 GIS GeoJSON 矢量 (.geojson)...")) action_export_geojson();
         ImGui::EndMenu();
     }
 
@@ -2267,8 +2393,11 @@ void CassApp::render_center_viewport(float width, float height) {
         const HaulPlanResult* haul_ptr = haul_result_ ? &(*haul_result_) : nullptr;
         const SlopeGradingResult* slope_ptr = slope_result_ ? &(*slope_result_) : nullptr;
         const SteppedPlatformResult* stepped_ptr = stepped_result_ ? &(*stepped_result_) : nullptr;
+        const CorridorResult* corridor_ptr = corridor_result_ ? &(*corridor_result_) : nullptr;
+        const PitResult* pit_ptr = pit_result_ ? &(*pit_result_) : nullptr;
         canvas_.render(project_, res_ptr, profile_line_, selected_tri_id_, callbacks,
-                       haul_ptr, slope_ptr, health_ptr, uncert_ptr, stepped_ptr, mb_ptr);
+                       haul_ptr, slope_ptr, health_ptr, uncert_ptr, stepped_ptr, mb_ptr,
+                       corridor_ptr, pit_ptr);
     }
 
     ImGui::EndChild();
@@ -3063,6 +3192,74 @@ void CassApp::render_tab_ai() {
     }
     if (fleet_result_) {
         ImGui::TextWrapped("%s", fleet_result_->summary.c_str());
+    }
+
+    ImGui::SeparatorText("9. 线性廊道 / Bruckner曲线与多级基坑 (v5)");
+    ImGui::InputDouble("路基宽(m)", &corridor_params_.road_width, 1.0, 2.0, "%.1f");
+    ImGui::InputDouble("最大纵坡(%)", &corridor_params_.max_grade_pct, 0.5, 1.0, "%.1f");
+    if (colored_button("廊道算量与纵坡AI", rgba(0x1E, 0x62, 0x7A), rgba(0x27, 0x80, 0x9F), rgba(0x16, 0x4D, 0x61), ImVec2(-1, 0))) {
+        run_corridor_action();
+    }
+    if (ImGui::Button("导出廊道 CSV", ImVec2(-1, 0))) {
+        action_export_corridor_csv();
+    }
+    if (corridor_result_) {
+        ImGui::TextWrapped("%s", corridor_result_->summary.c_str());
+        if (corridor_result_->stations.size() >= 2) {
+            float cw = std::max(120.0f, ImGui::GetContentRegionAvail().x);
+            float ch = 115.0f;
+            ImVec2 cp0 = ImGui::GetCursorScreenPos();
+            ImVec2 cp1(cp0.x + cw, cp0.y + ch);
+            ImGui::InvisibleButton("##bruckner_chart", ImVec2(cw, ch));
+            ImDrawList* cdl = ImGui::GetWindowDrawList();
+            cdl->AddRectFilled(cp0, cp1, IM_COL32(0x12, 0x16, 0x1D, 255), 4.0f);
+            cdl->AddRect(cp0, cp1, IM_COL32(0x30, 0x39, 0x47, 255), 4.0f);
+
+            double min_m = 0.0, max_m = 0.0;
+            for (const auto& st : corridor_result_->stations) {
+                min_m = std::min(min_m, st.cum_mass);
+                max_m = std::max(max_m, st.cum_mass);
+            }
+            double span_m = std::max(max_m - min_m, 1.0);
+            double total_len = std::max(corridor_result_->total_length, 1.0);
+            float pad_x = 8.0f, pad_y = 20.0f;
+            float plot_w = std::max(20.0f, cw - 2.0f * pad_x);
+            float plot_h = std::max(20.0f, ch - pad_y - 8.0f);
+            auto to_pt = [&](double chain, double mass) -> ImVec2 {
+                float tx = static_cast<float>(chain / total_len);
+                float ty = static_cast<float>((mass - min_m) / span_m);
+                return ImVec2(cp0.x + pad_x + tx * plot_w,
+                              cp1.y - 8.0f - ty * plot_h);
+            };
+            float zy = to_pt(0.0, 0.0).y;
+            cdl->AddLine(ImVec2(cp0.x + pad_x, zy), ImVec2(cp1.x - pad_x, zy),
+                         IM_COL32(0x64, 0x74, 0x8B, 170), 1.0f);
+            for (size_t i = 0; i + 1 < corridor_result_->stations.size(); ++i) {
+                const auto& a = corridor_result_->stations[i];
+                const auto& b = corridor_result_->stations[i + 1];
+                ImVec2 pa = to_pt(a.chainage, a.cum_mass);
+                ImVec2 pb = to_pt(b.chainage, b.cum_mass);
+                ImU32 seg_col = (0.5 * (a.cum_mass + b.cum_mass) >= 0.0)
+                                    ? IM_COL32(0x34, 0xD3, 0x99, 240)
+                                    : IM_COL32(0x60, 0xA5, 0xFA, 240);
+                cdl->AddLine(pa, pb, seg_col, 2.2f);
+            }
+            cdl->AddText(ImVec2(cp0.x + 8.0f, cp0.y + 4.0f),
+                         IM_COL32(0xE2, 0xE8, 0xF0, 235), "Bruckner 累积质量曲线 (m³)");
+        }
+    }
+
+    ImGui::InputDouble("坑底标高(m)", &pit_params_.bottom_elevation, 0.5, 1.0, "%.2f");
+    ImGui::InputDouble("放坡系数 1:m", &pit_params_.slope_ratio, 0.1, 0.2, "%.2f");
+    ImGui::InputDouble("分级高(m)", &pit_params_.bench_height_m, 0.5, 1.0, "%.1f");
+    if (colored_button("基坑多级放坡算量", rgba(0x88, 0x2F, 0x45), rgba(0xAE, 0x3D, 0x59), rgba(0x6D, 0x23, 0x36), ImVec2(-1, 0))) {
+        run_pit_action();
+    }
+    if (ImGui::Button("导出 GIS GeoJSON", ImVec2(-1, 0))) {
+        action_export_geojson();
+    }
+    if (pit_result_) {
+        ImGui::TextWrapped("%s", pit_result_->summary.c_str());
     }
 
     ImGui::EndChild();

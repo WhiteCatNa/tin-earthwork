@@ -71,7 +71,9 @@ public:
                 const SiteHealthReport* health = nullptr,
                 const UncertaintyReport* uncertainty = nullptr,
                 const SteppedPlatformResult* stepped = nullptr,
-                const MultiBenchResult* multi_bench = nullptr);
+                const MultiBenchResult* multi_bench = nullptr,
+                const CorridorResult* corridor = nullptr,
+                const PitResult* pit = nullptr);
 
     // 交互绘制草稿控制
     void clear_draft();

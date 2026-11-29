@@ -145,6 +145,20 @@ int main(int argc, char** argv) {
     app.set_3d_color_mode(tin::ui::ColorMode3D::SlopeDrainage);
     check_true(render_one_frame(app) > 200, "3D SlopeDrainage risk color mode renders");
     app.set_3d_view(false);
+
+    // v5.0 廊道/Bruckner曲线/多级基坑与避障调配路径 UI 回归验证
+    app.execute_command("CORRIDOR");
+    app.execute_command("PIT");
+    app.execute_command("HAUL");
+    check_true(app.corridor_result() != nullptr && app.corridor_result()->stations.size() >= 3,
+               "CORRIDOR UI command populates stations");
+    check_true(app.pit_result() != nullptr && app.pit_result()->excavation_volume > 0.0,
+               "PIT UI command populates excavation volume");
+    check_true(app.haul_result() != nullptr && !app.haul_result()->flows.empty(),
+               "HAUL UI command populates haul flows");
+    app.set_inspector_tab(6);
+    check_true(render_one_frame(app) > 200, "Tab 7 with Bruckner chart and v5 2D CAD overlays renders");
+
     auto comps = tin::suggest_command_completions("AI");
     check_true(comps.size() >= 2, "Tab completion returns AI commands");
 

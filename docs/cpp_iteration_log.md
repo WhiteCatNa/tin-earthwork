@@ -360,3 +360,23 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - `v3.0 = 100.00 / 100.00`，`v4.0 = 100.00 / 100.00`（零回归）；
   - **v5.0 北极星评分**：`68.00` → **88.00 / 100.00**（第 3 维 `Batch CLI, LAS & GeoJSON` 满分 **20.00 / 20.00**，`has_las_io = true`、`has_geojson_io = true`、`has_cli_bin = true`）。
 - **下一步持续迭代方向**：进入 `v5.4.0`（Southern CASS v5 2D CAD 画布避障调配折线/廊道/基坑叠加渲染、Tab 7 Bruckner 质量曲线图表及交互面板集成）。
+
+---
+
+## Iteration 21 — 南方CASS v5 画布叠加与 Bruckner 质量曲线 UI 集成 (v5.4.0)
+
+- **目标维度**：`TIN-CASS-AI-UI v5.0` 第 4 维（`Southern CASS v5 CAD/UI`：避障调配折线渲染、廊道与多级基坑 CAD 叠加图元、Tab 7 Bruckner 质量曲线交互面板及无头 UI 回归验证）
+- **核心改动**：
+  1. **2D CAD 画布 v5 工程图元叠加**（`cpp/src/ui/cad_canvas.hpp` / `cpp/src/ui/cad_canvas.cpp`）：
+     - 升级土方调配流向渲染（10c），支持 `HaulFlow::path` 多段折线与航点圆点绘制，箭头沿末段切向精准朝向并在中点处标注方量/运距；
+     - 新增 `10g` 线性廊道中心线与左右坡脚放坡线（含横断面短线与起终点桩号徽标 `K0+xxx`）及 `10h` 多级放坡基坑底环/顶环、边坡示坡线与方量汇总徽标，并同步纳入右上角动态图例。
+  2. **工作站交互状态、菜单与 Tab 7 Bruckner 图表**（`cpp/src/ui/app.hpp` / `cpp/src/ui/app.cpp`）：
+     - 当工程含禁用孔洞时，`compute_haul_action` 自动切换为 `compute_haul_plan_routed`；
+     - 实现 `run_corridor_action`、`run_pit_action`、`action_export_corridor_csv`、`action_export_geojson`，打通 `CORRIDOR`/`PIT`/`GEOJSON` 双语命令、`成果输出(O)` 菜单导出项与 2D 视口联动；
+     - 在右侧属性栏 Tab 7（`AI智能`）新增 **第 9 节「线性廊道 / Bruckner曲线与多级基坑 (v5)」**，内置 ImGui DrawList 实时 **Bruckner 累积土方质量曲线图**（零平衡轴 + 挖余/填缺双色折线）。
+  3. **无头 UI 与三榜基准闭环验证**（`cpp/tests/test_ui_headless.cpp` / `cpp/tests/test_ai_benchmark.cpp`）：在 1440×900 离屏渲染帧中验证 `CORRIDOR`、`PIT`、`HAUL` 命令与 Tab 7 Bruckner 曲线图元绘制，实测启用 `ui_has_v5_features = true`。
+- **验证结果**：
+  - `python3 tools/eval_cpp_goal.py`：0 个项目源码与测试编译警告，CTest **4/4** 全部通过；
+  - `v3.0 = 100.00 / 100.00`，`v4.0 = 100.00 / 100.00`（零回归）；
+  - **v5.0 北极星评分**：`88.00` → **100.00 / 100.00**（第 4 维 `Southern CASS v5 CAD/UI` 满分 **20.00 / 20.00**）。
+- **下一步持续迭代方向**：进入 `v5.5.0`（全量 ASan + UBSan 消毒器审计与 `README.md` / `v5.0` 收官总结）。

@@ -230,7 +230,9 @@ void CadCanvas::render(const ProjectData& project,
                        const SiteHealthReport* health,
                        const UncertaintyReport* uncertainty,
                        const SteppedPlatformResult* stepped,
-                       const MultiBenchResult* multi_bench) {
+                       const MultiBenchResult* multi_bench,
+                       const CorridorResult* corridor,
+                       const PitResult* pit) {
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::BeginChild("CadViewportHost", ImVec2(-1, -1), true,
@@ -675,15 +677,41 @@ void CadCanvas::render(const ProjectData& project,
         size_t draw_cnt = std::min<size_t>(haul->flows.size(), 16);
         for (size_t i = 0; i < draw_cnt; ++i) {
             const auto& fl = haul->flows[i];
-            ImVec2 p0 = world_to_screen(fl.from_xy.x, fl.from_xy.y, view_origin, view_size);
-            ImVec2 p1 = world_to_screen(fl.to_xy.x, fl.to_xy.y, view_origin, view_size);
-            float dx = p1.x - p0.x, dy = p1.y - p0.y;
-            float len = std::hypot(dx, dy);
-            if (len < 12.0f) continue;
+            std::vector<ImVec2> pts;
+            if (fl.path.size() >= 2) {
+                pts.reserve(fl.path.size());
+                for (const auto& wp : fl.path) {
+                    pts.push_back(world_to_screen(wp.x, wp.y, view_origin, view_size));
+                }
+            } else {
+                pts.push_back(world_to_screen(fl.from_xy.x, fl.from_xy.y, view_origin, view_size));
+                pts.push_back(world_to_screen(fl.to_xy.x, fl.to_xy.y, view_origin, view_size));
+            }
+            const ImVec2 p0 = pts.front();
+            const ImVec2 prev = pts[pts.size() - 2];
+            const ImVec2 p1 = pts.back();
+            float seg_len = 0.0f;
+            for (size_t k = 0; k + 1 < pts.size(); ++k) {
+                seg_len += std::hypot(pts[k + 1].x - pts[k].x, pts[k + 1].y - pts[k].y);
+            }
+            if (seg_len < 12.0f) continue;
+            float dx = p1.x - prev.x, dy = p1.y - prev.y;
+            float last_len = std::hypot(dx, dy);
+            if (last_len < 1e-3f) {
+                dx = p1.x - p0.x;
+                dy = p1.y - p0.y;
+                last_len = std::hypot(dx, dy);
+                if (last_len < 1e-3f) continue;
+            }
             float thick = 1.8f + 2.6f * static_cast<float>(fl.volume / std::max(max_vol, 1.0));
-            dl->AddLine(p0, p1, arr_col, thick);
+            for (size_t k = 0; k + 1 < pts.size(); ++k) {
+                dl->AddLine(pts[k], pts[k + 1], arr_col, thick);
+                if (k > 0) {
+                    dl->AddCircleFilled(pts[k], 2.5f, arr_col);
+                }
+            }
             dl->AddCircleFilled(p0, 4.0f, col32(0xF8, 0x71, 0x71, 240));
-            float ux = dx / len, uy = dy / len;
+            float ux = dx / last_len, uy = dy / last_len;
             ImVec2 tip = p1;
             ImVec2 left{tip.x - ux * 11.0f - uy * 5.0f, tip.y - uy * 11.0f + ux * 5.0f};
             ImVec2 right{tip.x - ux * 11.0f + uy * 5.0f, tip.y - uy * 11.0f - ux * 5.0f};
@@ -692,7 +720,10 @@ void CadCanvas::render(const ProjectData& project,
                 char buf[48];
                 std::snprintf(buf, sizeof(buf), "%.0fm³/%.0fm", fl.volume, fl.distance);
                 ImVec2 ts = ImGui::CalcTextSize(buf);
-                ImVec2 mid{0.5f * (p0.x + p1.x) - ts.x * 0.5f, 0.5f * (p0.y + p1.y) - ts.y * 0.5f};
+                ImVec2 mid_pt = (pts.size() >= 3)
+                                    ? pts[pts.size() / 2]
+                                    : ImVec2(0.5f * (p0.x + p1.x), 0.5f * (p0.y + p1.y));
+                ImVec2 mid{mid_pt.x - ts.x * 0.5f, mid_pt.y - ts.y * 0.5f};
                 dl->AddRectFilled(ImVec2(mid.x - 3, mid.y - 1), ImVec2(mid.x + ts.x + 3, mid.y + ts.y + 1), tag_bg, 2.0f);
                 dl->AddRect(ImVec2(mid.x - 3, mid.y - 1), ImVec2(mid.x + ts.x + 3, mid.y + ts.y + 1), arr_col, 2.0f);
                 dl->AddText(mid, arr_col, buf);
@@ -827,6 +858,94 @@ void CadCanvas::render(const ProjectData& project,
         dl->AddRectFilled(ImVec2(mid_ab.x - tsm.x * 0.5f - 4, mid_ab.y - 10), ImVec2(mid_ab.x + tsm.x * 0.5f + 4, mid_ab.y + 8), badge_bg, 3.0f);
         dl->AddRect(ImVec2(mid_ab.x - tsm.x * 0.5f - 4, mid_ab.y - 10), ImVec2(mid_ab.x + tsm.x * 0.5f + 4, mid_ab.y + 8), step_col, 3.0f);
         dl->AddText(ImVec2(mid_ab.x - tsm.x * 0.5f, mid_ab.y - 8), step_col, tbuf);
+    }
+
+    // 10g. 线性廊道中心线与左右坡脚放坡线 (Corridor)
+    if (corridor != nullptr && corridor->stations.size() >= 2) {
+        ImU32 cor_center_col = dark_mode ? col32(0xF4, 0x72, 0xB6, 245) : col32(0xDB, 0x27, 0x77, 245);
+        ImU32 cor_day_col = dark_mode ? col32(0x22, 0xD3, 0xEE, 225) : col32(0x08, 0x91, 0xB2, 225);
+        ImU32 cor_tick_col = dark_mode ? col32(0x22, 0xD3, 0xEE, 95) : col32(0x08, 0x91, 0xB2, 95);
+        ImU32 badge_bg = dark_mode ? col32(0x14, 0x18, 0x1F, 225) : col32(0xFF, 0xFF, 0xFF, 235);
+
+        const size_t nst = corridor->stations.size();
+        const size_t tick_stride = std::max<size_t>(1, nst / 12);
+        for (size_t i = 0; i + 1 < nst; ++i) {
+            const auto& s0 = corridor->stations[i];
+            const auto& s1 = corridor->stations[i + 1];
+            ImVec2 c0 = world_to_screen(s0.center.x, s0.center.y, view_origin, view_size);
+            ImVec2 c1 = world_to_screen(s1.center.x, s1.center.y, view_origin, view_size);
+            ImVec2 l0 = world_to_screen(s0.left_daylight.x, s0.left_daylight.y, view_origin, view_size);
+            ImVec2 l1 = world_to_screen(s1.left_daylight.x, s1.left_daylight.y, view_origin, view_size);
+            ImVec2 r0 = world_to_screen(s0.right_daylight.x, s0.right_daylight.y, view_origin, view_size);
+            ImVec2 r1 = world_to_screen(s1.right_daylight.x, s1.right_daylight.y, view_origin, view_size);
+            dl->AddLine(l0, l1, cor_day_col, 1.7f);
+            dl->AddLine(r0, r1, cor_day_col, 1.7f);
+            dl->AddLine(c0, c1, cor_center_col, 2.5f);
+            if (i % tick_stride == 0) {
+                dl->AddLine(l0, r0, cor_tick_col, 1.1f);
+            }
+        }
+        const auto& st_a = corridor->stations.front();
+        const auto& st_b = corridor->stations.back();
+        for (size_t k = 0; k < 2; ++k) {
+            const auto& st_end = (k == 0) ? st_a : st_b;
+            ImVec2 sp = world_to_screen(st_end.center.x, st_end.center.y, view_origin, view_size);
+            char cbuf[32];
+            std::snprintf(cbuf, sizeof(cbuf), "K0+%03d", static_cast<int>(std::round(st_end.chainage)));
+            ImVec2 ts = ImGui::CalcTextSize(cbuf);
+            dl->AddRectFilled(ImVec2(sp.x - ts.x * 0.5f - 3, sp.y - 22),
+                              ImVec2(sp.x + ts.x * 0.5f + 3, sp.y - 6), badge_bg, 2.0f);
+            dl->AddRect(ImVec2(sp.x - ts.x * 0.5f - 3, sp.y - 22),
+                        ImVec2(sp.x + ts.x * 0.5f + 3, sp.y - 6), cor_center_col, 2.0f);
+            dl->AddText(ImVec2(sp.x - ts.x * 0.5f, sp.y - 20), cor_center_col, cbuf);
+        }
+    }
+
+    // 10h. 多级放坡基坑底环/顶环叠层 (Pit)
+    if (pit != nullptr && pit->bottom_ring.size() >= 3) {
+        ImU32 pit_bot_col = dark_mode ? col32(0xFB, 0x71, 0x85, 245) : col32(0xE1, 0x1D, 0x48, 245);
+        ImU32 pit_top_col = dark_mode ? col32(0xFB, 0x92, 0x3C, 225) : col32(0xEA, 0x58, 0x0C, 225);
+        ImU32 badge_bg = dark_mode ? col32(0x14, 0x18, 0x1F, 225) : col32(0xFF, 0xFF, 0xFF, 235);
+
+        double cx = 0.0, cy = 0.0;
+        const size_t nb = pit->bottom_ring.size();
+        for (size_t i = 0; i < nb; ++i) {
+            const auto& a = pit->bottom_ring[i];
+            const auto& b = pit->bottom_ring[(i + 1) % nb];
+            cx += a.x;
+            cy += a.y;
+            dl->AddLine(world_to_screen(a.x, a.y, view_origin, view_size),
+                        world_to_screen(b.x, b.y, view_origin, view_size),
+                        pit_bot_col, 2.4f);
+        }
+        cx /= static_cast<double>(nb);
+        cy /= static_cast<double>(nb);
+
+        if (pit->top_ring.size() >= 3) {
+            const size_t nt = pit->top_ring.size();
+            for (size_t i = 0; i < nt; ++i) {
+                const auto& a = pit->top_ring[i];
+                const auto& b = pit->top_ring[(i + 1) % nt];
+                draw_dashed_line(dl,
+                                 world_to_screen(a.x, a.y, view_origin, view_size),
+                                 world_to_screen(b.x, b.y, view_origin, view_size),
+                                 pit_top_col, 1.8f, 8.0f, 5.0f);
+                if (nt == nb) {
+                    dl->AddLine(world_to_screen(pit->bottom_ring[i].x, pit->bottom_ring[i].y, view_origin, view_size),
+                                world_to_screen(a.x, a.y, view_origin, view_size),
+                                col32(0xFB, 0x92, 0x3C, 130), 1.1f);
+                }
+            }
+        }
+        ImVec2 pc = world_to_screen(cx, cy, view_origin, view_size);
+        char pbuf[64];
+        std::snprintf(pbuf, sizeof(pbuf), "基坑 V=%.0fm³ (%d级)", pit->excavation_volume, pit->stage_count);
+        ImVec2 tsp = ImGui::CalcTextSize(pbuf);
+        dl->AddRectFilled(ImVec2(pc.x - tsp.x * 0.5f - 4, pc.y - 10),
+                          ImVec2(pc.x + tsp.x * 0.5f + 4, pc.y + 8), badge_bg, 3.0f);
+        dl->AddRect(ImVec2(pc.x - tsp.x * 0.5f - 4, pc.y - 10),
+                    ImVec2(pc.x + tsp.x * 0.5f + 4, pc.y + 8), pit_bot_col, 3.0f);
+        dl->AddText(ImVec2(pc.x - tsp.x * 0.5f, pc.y - 8), pit_bot_col, pbuf);
     }
 
     // 11b. 交互式 CAD 测距 / 测面积叠层
@@ -1003,6 +1122,8 @@ void CadCanvas::render(const ProjectData& project,
             {"台阶分界", col32(0xFA, 0xCC, 0x15),
              layers.stepped && ((multi_bench != nullptr && multi_bench->bench_count >= 2) ||
                                 (stepped != nullptr && stepped->step_height > 1e-3))},
+            {"廊道放坡", col32(0xF4, 0x72, 0xB6), corridor != nullptr && corridor->stations.size() >= 2},
+            {"多级基坑", col32(0xFB, 0x71, 0x85), pit != nullptr && pit->bottom_ring.size() >= 3},
         };
         int active_cnt = 0;
         for (const auto& it : items) if (it.show) ++active_cnt;

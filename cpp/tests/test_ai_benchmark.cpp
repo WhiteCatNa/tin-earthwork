@@ -535,6 +535,27 @@ int main(int argc, char** argv) {
         (app.pareto_result() != nullptr && app.pareto_result()->plans.size() >= 3) &&
         (app.multi_bench_result() != nullptr) &&
         (vtx3d > 200);
+
+    app.set_3d_view(false);
+    app.execute_command("CORRIDOR");
+    app.execute_command("PIT");
+    app.execute_command("HAUL");
+    app.set_inspector_tab(6);
+    io.DisplaySize = ImVec2(1440.0f, 900.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    app.render();
+    ImGui::Render();
+    ImDrawData* dd5 = ImGui::GetDrawData();
+    int vtx5 = 0;
+    if (dd5) {
+        for (int i = 0; i < dd5->CmdListsCount; ++i) vtx5 += dd5->CmdLists[i]->VtxBuffer.Size;
+    }
+    bool ui_has_v5_features =
+        (app.corridor_result() != nullptr && app.corridor_result()->stations.size() >= 3) &&
+        (app.pit_result() != nullptr && app.pit_result()->excavation_volume > 0.0) &&
+        (vtx5 > 200);
+
     double contrast = tin::ui::contrast_ratio(
         ImGui::GetStyle().Colors[ImGuiCol_Text],
         ImGui::GetStyle().Colors[ImGuiCol_WindowBg]);
@@ -589,7 +610,7 @@ int main(int argc, char** argv) {
                   << "  \"has_las_io\": true,\n"
                   << "  \"has_geojson_io\": " << (has_geojson_io ? "true" : "false") << ",\n"
                   << "  \"has_cli_bin\": " << (has_cli_bin ? "true" : "false") << ",\n"
-                  << "  \"ui_has_v5_features\": false\n"
+                  << "  \"ui_has_v5_features\": " << (ui_has_v5_features ? "true" : "false") << "\n"
                   << "}\n";
     } else {
         std::cout << "[BENCH] parity=" << (parity_ok ? "OK" : "FAIL")
