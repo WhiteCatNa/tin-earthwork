@@ -133,20 +133,37 @@ void apply_cass_style(bool dark_mode, float dpi_scale) {
 ThemeFonts setup_imgui_fonts_and_style(float dpi_scale, float raster_density) {
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr; // 每次启动保持整洁的南方CASS布局
+    io.Fonts->TexDesiredWidth = 8192;
 
-    // 构建汉字全集 + 工程上标/符号字形表
+    // 构建汉字全集（主 UI）、常用简体集（命令行等宽）及工程上标/符号表
     static ImVector<ImWchar> ranges;
+    static ImVector<ImWchar> common_ranges;
+    static ImVector<ImWchar> kpi_ranges;
     if (ranges.empty()) {
-        ImFontGlyphRangesBuilder builder;
-        builder.AddRanges(io.Fonts->GetGlyphRangesChineseFull());
         static const ImWchar extra_ranges[] = {
             0x00A0, 0x00FF, // ° ± ² ³ × ÷ 等
             0x0391, 0x03C9, // Δ Σ α β 等希腊字母
             0x2000, 0x26FF, // — • ✓ ✕ ▲ ▼ ● ○ □ ■ ★ 等几何符号
             0,
         };
-        builder.AddRanges(extra_ranges);
-        builder.BuildRanges(&ranges);
+        {
+            ImFontGlyphRangesBuilder b;
+            b.AddRanges(io.Fonts->GetGlyphRangesChineseFull());
+            b.AddRanges(extra_ranges);
+            b.BuildRanges(&ranges);
+        }
+        {
+            ImFontGlyphRangesBuilder b;
+            b.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+            b.AddRanges(extra_ranges);
+            b.BuildRanges(&common_ranges);
+        }
+        {
+            ImFontGlyphRangesBuilder b;
+            b.AddRanges(io.Fonts->GetGlyphRangesDefault());
+            b.AddRanges(extra_ranges);
+            b.BuildRanges(&kpi_ranges);
+        }
     }
 
     float density = std::clamp(raster_density, 1.0f, 3.0f);
@@ -211,29 +228,29 @@ ThemeFonts setup_imgui_fonts_and_style(float dpi_scale, float raster_density) {
         }
     }
 
-    auto make_cfg = [&](bool merge) {
+    auto make_cfg = [&](bool merge, int oversample) {
         ImFontConfig cfg{};
         cfg.MergeMode = merge;
-        cfg.OversampleH = 2;
-        cfg.OversampleV = 2;
+        cfg.OversampleH = oversample;
+        cfg.OversampleV = 1;
         cfg.PixelSnapH = true;
         cfg.RasterizerDensity = density;
         return cfg;
     };
 
-    auto build_merged_font = [&](float px) -> ImFont* {
+    auto build_merged_font = [&](float px, const ImWchar* cjk_glyphs, int oversample) -> ImFont* {
         ImFont* f = nullptr;
         if (chosen_latin && chosen_cjk && std::string(chosen_latin) != std::string(chosen_cjk)) {
-            ImFontConfig base_cfg = make_cfg(false);
+            ImFontConfig base_cfg = make_cfg(false, 2);
             f = io.Fonts->AddFontFromFileTTF(chosen_latin, px, &base_cfg, io.Fonts->GetGlyphRangesDefault());
             if (f) {
-                ImFontConfig merge_cfg = make_cfg(true);
-                io.Fonts->AddFontFromFileTTF(chosen_cjk, px + 0.5f, &merge_cfg, ranges.Data);
+                ImFontConfig merge_cfg = make_cfg(true, oversample);
+                io.Fonts->AddFontFromFileTTF(chosen_cjk, px + 0.5f, &merge_cfg, cjk_glyphs);
             }
         }
         if (!f && chosen_cjk) {
-            ImFontConfig cjk_cfg = make_cfg(false);
-            f = io.Fonts->AddFontFromFileTTF(chosen_cjk, px, &cjk_cfg, ranges.Data);
+            ImFontConfig cjk_cfg = make_cfg(false, oversample);
+            f = io.Fonts->AddFontFromFileTTF(chosen_cjk, px, &cjk_cfg, cjk_glyphs);
         }
         return f;
     };
@@ -243,20 +260,22 @@ ThemeFonts setup_imgui_fonts_and_style(float dpi_scale, float raster_density) {
     float kpi_px = 19.5f * dpi_scale;
     float mono_px = 13.5f * dpi_scale;
 
-    fonts.regular = build_merged_font(base_px);
-    fonts.kpi = build_merged_font(kpi_px);
+    fonts.regular = build_merged_font(base_px, ranges.Data, 1);
+    fonts.kpi = build_merged_font(kpi_px, kpi_ranges.Data, 1);
     if (!fonts.regular) {
         fonts.regular = io.Fonts->AddFontDefault();
+    }
+    if (!fonts.kpi) {
         fonts.kpi = fonts.regular;
     }
 
     if (chosen_mono) {
-        ImFontConfig mcfg = make_cfg(false);
+        ImFontConfig mcfg = make_cfg(false, 2);
         fonts.mono = io.Fonts->AddFontFromFileTTF(
             chosen_mono, mono_px, &mcfg, io.Fonts->GetGlyphRangesDefault());
         if (chosen_cjk && fonts.mono) {
-            ImFontConfig merge_cfg = make_cfg(true);
-            io.Fonts->AddFontFromFileTTF(chosen_cjk, mono_px + 0.5f, &merge_cfg, ranges.Data);
+            ImFontConfig merge_cfg = make_cfg(true, 1);
+            io.Fonts->AddFontFromFileTTF(chosen_cjk, mono_px + 0.5f, &merge_cfg, common_ranges.Data);
         }
     }
     if (!fonts.mono) {

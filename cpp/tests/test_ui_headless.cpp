@@ -60,11 +60,12 @@ int main(int argc, char** argv) {
     io.DisplaySize = ImVec2(1440.0f, 900.0f);
     io.DeltaTime = 1.0f / 60.0f;
 
-    tin::ui::ThemeFonts fonts = tin::ui::setup_imgui_fonts_and_style(1.0f);
+    tin::ui::ThemeFonts fonts = tin::ui::setup_imgui_fonts_and_style(1.0f, 2.0f);
     unsigned char* tex_pixels = nullptr;
     int tex_w = 0, tex_h = 0;
     io.Fonts->GetTexDataAsRGBA32(&tex_pixels, &tex_w, &tex_h);
-    check_true(tex_pixels != nullptr && tex_w > 0 && tex_h > 0, "ImGui font atlas built");
+    check_true(tex_pixels != nullptr && tex_w > 0 && tex_h > 0 && tex_w <= 16384 && tex_h <= 16384,
+               "ImGui Retina font atlas built within GPU texture limit");
 
     tin::ui::CassApp app(nullptr, fonts);
 
