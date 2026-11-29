@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ai_optimizer.hpp"
+#include "core/engineering.hpp"
 #include "core/types.hpp"
 #include "imgui.h"
 
@@ -34,10 +35,16 @@ public:
                 const CalculationResult* result,
                 const SiteHealthReport* health = nullptr,
                 const UncertaintyReport* uncertainty = nullptr,
-                const MultiBenchResult* multi_bench = nullptr);
+                const MultiBenchResult* multi_bench = nullptr,
+                const HaulPlanResult* haul = nullptr,
+                const CorridorResult* corridor = nullptr,
+                const PitResult* pit = nullptr);
+
+    int hovered_tri_id() const { return hovered_tri_id_; }
 
 private:
     ImVec2 pan_px_{0.0f, 0.0f};
+    int hovered_tri_id_ = -1;
 };
 
 } // namespace tin::ui

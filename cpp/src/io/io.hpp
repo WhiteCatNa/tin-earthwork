@@ -88,4 +88,10 @@ void export_boq_csv(
 // 高清 PNG 保存（用于成果图导出与实机截图）
 void save_rgba_png(const std::uint8_t* rgba, int width, int height, const std::string& utf8_path);
 
+// BIM / 3D 工业模型互通导出 (v6.2)
+void export_landxml_12(const ProjectData& project, const CalculationResult& result, const std::string& utf8_path);
+void export_obj_mesh(const CalculationResult& result, const std::string& utf8_path, double z_scale = 1.0);
+void export_stl_binary(const CalculationResult& result, const std::string& utf8_path,
+                       double z_scale = 1.0, double base_thickness_m = 1.0);
+
 } // namespace tin

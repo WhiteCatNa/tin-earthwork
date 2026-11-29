@@ -348,6 +348,20 @@ int main(int argc, char** argv) {
                      !b_r0.slices.empty();
     double bishop_ms = b_r0.elapsed_ms;
 
+    // v6.2 LandXML 1.2 / OBJ / Binary STL 导出检查
+    std::string xml_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v6.xml").wstring());
+    std::string obj_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v6.obj").wstring());
+    std::string stl_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v6.stl").wstring());
+    tin::export_landxml_12(gj_proj, res, xml_tmp);
+    tin::export_obj_mesh(res, obj_tmp, 1.0);
+    tin::export_stl_binary(res, stl_tmp, 1.0, 1.0);
+    bool has_landxml_io = std::filesystem::exists(tin::utf8_to_wide(xml_tmp)) &&
+                          std::filesystem::file_size(tin::utf8_to_wide(xml_tmp)) > 200;
+    bool has_3d_mesh_io = std::filesystem::exists(tin::utf8_to_wide(obj_tmp)) &&
+                          std::filesystem::file_size(tin::utf8_to_wide(obj_tmp)) > 200 &&
+                          std::filesystem::exists(tin::utf8_to_wide(stl_tmp)) &&
+                          std::filesystem::file_size(tin::utf8_to_wide(stl_tmp)) > 84;
+
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
     auto uncert_real = tin::analyze_uncertainty_and_recommend(calc, 0.03, 8, 8);
@@ -576,6 +590,26 @@ int main(int argc, char** argv) {
         (app.pit_result() != nullptr && app.pit_result()->excavation_volume > 0.0) &&
         (vtx5 > 200);
 
+    // 3D 视口悬停拾取检视验证
+    bool has_3d_hover = false;
+    {
+        tin::ui::Viewport3D vp3d;
+        for (int f = 0; f < 2; ++f) {
+            io.DisplaySize = ImVec2(900.0f, 650.0f);
+            io.DeltaTime = 1.0f / 60.0f;
+            io.MousePos = ImVec2(450.0f, 340.0f);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(900, 650));
+            ImGui::Begin("##vp3d_probe", nullptr, ImGuiWindowFlags_NoDecoration);
+            vp3d.render(app.project(), app.result(), app.health_report(), app.uncertainty_report(),
+                        app.multi_bench_result(), app.haul_result(), app.corridor_result(), app.pit_result());
+            ImGui::End();
+            ImGui::Render();
+            if (vp3d.hovered_tri_id() >= 0) has_3d_hover = true;
+        }
+    }
+
     double contrast = tin::ui::contrast_ratio(
         ImGui::GetStyle().Colors[ImGuiCol_Text],
         ImGui::GetStyle().Colors[ImGuiCol_WindowBg]);
@@ -636,9 +670,9 @@ int main(int argc, char** argv) {
                   << "  \"has_bishop_stability\": true,\n"
                   << "  \"bishop_ok\": " << (bishop_ok ? "true" : "false") << ",\n"
                   << "  \"bishop_ms\": " << bishop_ms << ",\n"
-                  << "  \"has_landxml_io\": false,\n"
-                  << "  \"has_3d_mesh_io\": false,\n"
-                  << "  \"has_3d_hover\": false,\n"
+                  << "  \"has_landxml_io\": " << (has_landxml_io ? "true" : "false") << ",\n"
+                  << "  \"has_3d_mesh_io\": " << (has_3d_mesh_io ? "true" : "false") << ",\n"
+                  << "  \"has_3d_hover\": " << (has_3d_hover ? "true" : "false") << ",\n"
                   << "  \"has_spatial_index\": false,\n"
                   << "  \"spatial_speedup\": 0.0,\n"
                   << "  \"tin_50k_ms\": 999.0,\n"

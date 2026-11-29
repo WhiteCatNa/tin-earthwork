@@ -1356,6 +1356,45 @@ int main(int argc, char** argv) {
         check_true(b_wet.fs_min < b_base.fs_min, "Higher pore pressure ru reduces Bishop Fs");
     });
 
+    run_test("43_v6_landxml_obj_stl_interchange", [&]() {
+        auto pts = make_grid_points(5, 5, 10.0, [](double x, double y) {
+            return 20.0 + 0.08 * x + 0.04 * y;
+        });
+        tin::TINEarthworkCalculator calc(21.0);
+        calc.add_points(pts);
+        calc.set_boundary({{0.0, 0.0}, {40.0, 0.0}, {40.0, 40.0}, {0.0, 40.0}});
+        auto res = calc.run_full_calculation();
+
+        tin::ProjectData proj;
+        proj.project_name = "BIM_Export_Test";
+        std::filesystem::path tmp = std::filesystem::temp_directory_path();
+        std::string xml_p = tin::wide_to_utf8((tmp / L"test_v6.xml").wstring());
+        std::string obj_p = tin::wide_to_utf8((tmp / L"test_v6.obj").wstring());
+        std::string stl_p = tin::wide_to_utf8((tmp / L"test_v6.stl").wstring());
+
+        tin::export_landxml_12(proj, res, xml_p);
+        tin::export_obj_mesh(res, obj_p, 1.0);
+        tin::export_stl_binary(res, stl_p, 1.0, 1.5);
+
+        std::ifstream xifs(std::filesystem::path(tin::utf8_to_wide(xml_p)), std::ios::binary);
+        std::string xstr((std::istreambuf_iterator<char>(xifs)), std::istreambuf_iterator<char>());
+        check_true(xstr.find("<LandXML") != std::string::npos &&
+                   xstr.find("<Pnts>") != std::string::npos &&
+                   xstr.find("<Faces>") != std::string::npos,
+                   "LandXML 1.2 contains LandXML, Pnts and Faces elements");
+
+        std::ifstream oifs(std::filesystem::path(tin::utf8_to_wide(obj_p)), std::ios::binary);
+        std::string ostr((std::istreambuf_iterator<char>(oifs)), std::istreambuf_iterator<char>());
+        check_true(ostr.find("\nv ") != std::string::npos && ostr.find("\nf ") != std::string::npos,
+                   "Wavefront OBJ contains vertices and faces");
+
+        std::uintmax_t stl_bytes = std::filesystem::file_size(std::filesystem::path(tin::utf8_to_wide(stl_p)));
+        size_t valid_tris = 0;
+        for (const auto& t : res.triangles) if (!t.is_boundary && t.area > 1e-12) ++valid_tris;
+        check_true(stl_bytes == 84 + valid_tris * 2 * 50,
+                   "Binary STL byte count equals 84 + 2 * valid_tris * 50");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

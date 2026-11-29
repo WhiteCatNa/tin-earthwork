@@ -2714,15 +2714,16 @@ void CassApp::render_center_viewport(float width, float height) {
     const SiteHealthReport* health_ptr = health_report_ ? &(*health_report_) : nullptr;
     const UncertaintyReport* uncert_ptr = uncertainty_report_ ? &(*uncertainty_report_) : nullptr;
     const MultiBenchResult* mb_ptr = multi_bench_result_ ? &(*multi_bench_result_) : nullptr;
+    const HaulPlanResult* haul_ptr = haul_result_ ? &(*haul_result_) : nullptr;
+    const CorridorResult* corridor_ptr = corridor_result_ ? &(*corridor_result_) : nullptr;
+    const PitResult* pit_ptr = pit_result_ ? &(*pit_result_) : nullptr;
     if (show_3d_view_) {
         viewport_3d_.dark_mode = canvas_.dark_mode;
-        viewport_3d_.render(project_, res_ptr, health_ptr, uncert_ptr, mb_ptr);
+        viewport_3d_.render(project_, res_ptr, health_ptr, uncert_ptr, mb_ptr,
+                            haul_ptr, corridor_ptr, pit_ptr);
     } else {
-        const HaulPlanResult* haul_ptr = haul_result_ ? &(*haul_result_) : nullptr;
         const SlopeGradingResult* slope_ptr = slope_result_ ? &(*slope_result_) : nullptr;
         const SteppedPlatformResult* stepped_ptr = stepped_result_ ? &(*stepped_result_) : nullptr;
-        const CorridorResult* corridor_ptr = corridor_result_ ? &(*corridor_result_) : nullptr;
-        const PitResult* pit_ptr = pit_result_ ? &(*pit_result_) : nullptr;
         const RunoffAnalysisResult* runoff_ptr = runoff_result_ ? &(*runoff_result_) : nullptr;
         canvas_.render(project_, res_ptr, profile_line_, selected_tri_id_, callbacks,
                        haul_ptr, slope_ptr, health_ptr, uncert_ptr, stepped_ptr, mb_ptr,

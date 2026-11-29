@@ -92,18 +92,22 @@ void Viewport3D::render(const ProjectData& project,
                         const CalculationResult* result,
                         const SiteHealthReport* health,
                         const UncertaintyReport* uncertainty,
-                        const MultiBenchResult* multi_bench) {
+                        const MultiBenchResult* multi_bench,
+                        const HaulPlanResult* haul,
+                        const CorridorResult* corridor,
+                        const PitResult* pit) {
+    hovered_tri_id_ = -1;
     ImVec2 avail = ImGui::GetContentRegionAvail();
     if (avail.x < 40.0f || avail.y < 40.0f) return;
 
-    // 顶部 3D 视口控制栏
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0x16, 0x1C, 0x24));
+    // 顶部 3D 视口控制栏（工业石墨制图风格）
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0x1B, 0x1D, 0x21));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 2.0f));
     ImGui::BeginChild("##vp3d_bar", ImVec2(0.0f, 28.0f), ImGuiChildFlags_Borders,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(rgba(0x7E, 0xB8, 0xF7), "3D地形:");
+    ImGui::TextColored(rgba(0x9C, 0xB6, 0xCE), "3D地形:");
     ImGui::SameLine();
     int cm = static_cast<int>(color_mode);
     if (ImGui::RadioButton("挖填着色", &cm, 0)) color_mode = ColorMode3D::CutFill;
@@ -239,6 +243,8 @@ void Viewport3D::render(const ProjectData& project,
         ImU32 fill_col = 0;
         ImU32 line_col = 0;
         bool is_design = false;
+        const Triangle* tri_ptr = nullptr;
+        double slope_pct = 0.0;
     };
     std::vector<DrawTri> draw_list;
     draw_list.reserve(result->triangles.size() + 128);
@@ -260,16 +266,27 @@ void Viewport3D::render(const ProjectData& project,
         dt.s1 = project_pt(v1, d1);
         dt.s2 = project_pt(v2, d2);
         dt.depth = (d0 + d1 + d2) / 3.0f;
+        dt.tri_ptr = &t;
+
+        double denom = (t.p1.y - t.p2.y) * (t.p0.x - t.p2.x) +
+                       (t.p2.x - t.p1.x) * (t.p0.y - t.p2.y);
+        if (std::abs(denom) > 1e-18) {
+            double dx1 = t.p1.x - t.p0.x, dy1 = t.p1.y - t.p0.y, dz1 = t.p1.z - t.p0.z;
+            double dx2 = t.p2.x - t.p0.x, dy2 = t.p2.y - t.p0.y, dz2 = t.p2.z - t.p0.z;
+            double gx = (dz1 * dy2 - dz2 * dy1) / denom;
+            double gy = (dx1 * dz2 - dx2 * dz1) / denom;
+            dt.slope_pct = std::hypot(gx, gy) * 100.0;
+        }
 
         if (color_mode == ColorMode3D::CutFill) {
             if (t.is_mixed) {
-                dt.fill_col = shade_rgb(0xD9, 0x9B, 0x32, lambert, 240);
+                dt.fill_col = shade_rgb(0xCC, 0x96, 0x3E, lambert, 240);
             } else if (t.cut_volume >= t.fill_volume) {
-                dt.fill_col = shade_rgb(0xDC, 0x5B, 0x4E, lambert, 242);
+                dt.fill_col = shade_rgb(0xC4, 0x57, 0x46, lambert, 242);
             } else {
-                dt.fill_col = shade_rgb(0x2D, 0x9D, 0xA8, lambert, 242);
+                dt.fill_col = shade_rgb(0x37, 0x8B, 0x89, lambert, 242);
             }
-            dt.line_col = dark_mode ? IM_COL32(0x14, 0x1A, 0x24, 110) : IM_COL32(0x30, 0x3A, 0x48, 95);
+            dt.line_col = dark_mode ? IM_COL32(0x14, 0x18, 0x20, 110) : IM_COL32(0x30, 0x3A, 0x48, 95);
         } else if (color_mode == ColorMode3D::Elevation) {
             float avg_z = static_cast<float>((t.p0.z + t.p1.z + t.p2.z) / 3.0);
             float frac = static_cast<float>((avg_z - zmin) / z_span);
@@ -278,29 +295,19 @@ void Viewport3D::render(const ProjectData& project,
             dt.fill_col = shade_rgb(r, g, b, lambert, 245);
             dt.line_col = IM_COL32(0x10, 0x15, 0x1D, 85);
         } else if (color_mode == ColorMode3D::SlopeDrainage) {
-            double denom = (t.p1.y - t.p2.y) * (t.p0.x - t.p2.x) +
-                           (t.p2.x - t.p1.x) * (t.p0.y - t.p2.y);
-            double slope_pct = 0.0;
-            if (std::abs(denom) > 1e-18) {
-                double dx1 = t.p1.x - t.p0.x, dy1 = t.p1.y - t.p0.y, dz1 = t.p1.z - t.p0.z;
-                double dx2 = t.p2.x - t.p0.x, dy2 = t.p2.y - t.p0.y, dz2 = t.p2.z - t.p0.z;
-                double gx = (dz1 * dy2 - dz2 * dy1) / denom;
-                double gy = (dx1 * dz2 - dx2 * dz1) / denom;
-                slope_pct = std::hypot(gx, gy) * 100.0;
-            }
-            if (slope_pct < 0.3) {
-                dt.fill_col = shade_rgb(0x38, 0xBD, 0xF8, lambert, 245); // 平缓易积水区
-            } else if (slope_pct < 5.0) {
-                dt.fill_col = shade_rgb(0x22, 0xC5, 0x5E, lambert, 242); // 良好排水缓坡
-            } else if (slope_pct < 15.0) {
-                dt.fill_col = shade_rgb(0xF5, 0x9E, 0x0B, lambert, 242); // 中陡坡
+            if (dt.slope_pct < 0.3) {
+                dt.fill_col = shade_rgb(0x4E, 0x8E, 0xC2, lambert, 245); // 平缓易积水区
+            } else if (dt.slope_pct < 5.0) {
+                dt.fill_col = shade_rgb(0x49, 0x9C, 0x6F, lambert, 242); // 良好排水缓坡
+            } else if (dt.slope_pct < 15.0) {
+                dt.fill_col = shade_rgb(0xCC, 0x96, 0x3E, lambert, 242); // 中陡坡
             } else {
-                dt.fill_col = shade_rgb(0xEF, 0x44, 0x44, lambert, 245); // 陡坎/冲刷风险区
+                dt.fill_col = shade_rgb(0xC4, 0x57, 0x46, lambert, 245); // 陡坎/冲刷风险区
             }
             dt.line_col = IM_COL32(0x10, 0x15, 0x1D, 90);
         } else {
             dt.fill_col = 0;
-            dt.line_col = dark_mode ? IM_COL32(0x38, 0xE5, 0x8F, 185) : IM_COL32(0x0E, 0x7A, 0x54, 195);
+            dt.line_col = dark_mode ? IM_COL32(0x49, 0x9C, 0x6F, 185) : IM_COL32(0x0E, 0x7A, 0x54, 195);
         }
         draw_list.push_back(dt);
     }
@@ -352,6 +359,95 @@ void Viewport3D::render(const ProjectData& project,
             dl->AddLine(dt.s1, dt.s2, dt.line_col, 1.0f);
         } else if (show_wireframe || color_mode == ColorMode3D::Wireframe) {
             dl->AddTriangle(dt.s0, dt.s1, dt.s2, dt.line_col, 1.0f);
+        }
+    }
+
+    // 2b. 三维视口悬停三角面拾取与工程浮窗
+    if (hovered) {
+        ImVec2 mp = ImGui::GetIO().MousePos;
+        auto in_tri_2d = [](ImVec2 p, ImVec2 a, ImVec2 b, ImVec2 c) {
+            float c1 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+            float c2 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x);
+            float c3 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x);
+            bool has_neg = (c1 < 0.0f) || (c2 < 0.0f) || (c3 < 0.0f);
+            bool has_pos = (c1 > 0.0f) || (c2 > 0.0f) || (c3 > 0.0f);
+            return !(has_neg && has_pos);
+        };
+        for (size_t idx = draw_list.size(); idx-- > 0;) {
+            const auto& dt = draw_list[idx];
+            if (dt.is_design || !dt.tri_ptr) continue;
+            if (in_tri_2d(mp, dt.s0, dt.s1, dt.s2)) {
+                const auto* t = dt.tri_ptr;
+                hovered_tri_id_ = t->id;
+                dl->AddTriangleFilled(dt.s0, dt.s1, dt.s2, IM_COL32(0xFF, 0xFF, 0xFF, 38));
+                dl->AddTriangle(dt.s0, dt.s1, dt.s2, IM_COL32(0xE6, 0xB8, 0x4C, 255), 2.5f);
+                double avg_nat = (t->p0.z + t->p1.z + t->p2.z) / 3.0;
+                double avg_des = (t->p0.design_z + t->p1.design_z + t->p2.design_z) / 3.0;
+                ImGui::BeginTooltip();
+                ImGui::TextColored(rgba(0xE6, 0xB8, 0x4C), "3D 三角面 Δ#%d%s",
+                                   t->id, t->is_mixed ? " [挖填混合]" : "");
+                ImGui::Text("面积: %.2f m²  |  局部坡度: %.1f%%", t->area, dt.slope_pct);
+                ImGui::Text("原地面均高: %.2f m  |  设计均高: %.2f m  (高差 %+.2f m)",
+                            avg_nat, avg_des, avg_nat - avg_des);
+                ImGui::Text("块挖方: %.2f m³  |  块填方: %.2f m³", t->cut_volume, t->fill_volume);
+                ImGui::EndTooltip();
+                break;
+            }
+        }
+    }
+
+    // 2c. 三维工程专题叠层：土方调配弧线 / 线性廊道中心线与坡脚线 / 多级放坡基坑立体开挖框
+    if (haul && !haul->flows.empty()) {
+        ImU32 hcol = IM_COL32(0xCC, 0xA0, 0x3E, 235);
+        size_t draw_cnt = std::min<size_t>(haul->flows.size(), 12);
+        for (size_t i = 0; i < draw_cnt; ++i) {
+            const auto& fl = haul->flows[i];
+            std::vector<XY> wpts = (fl.path.size() >= 2) ? fl.path : std::vector<XY>{fl.from_xy, fl.to_xy};
+            for (size_t k = 0; k + 1 < wpts.size(); ++k) {
+                float d0 = 0.0f, d1 = 0.0f;
+                double arch0 = (k > 0) ? 0.8 : 0.35;
+                double arch1 = (k + 1 < wpts.size() - 1) ? 0.8 : 0.35;
+                ImVec2 s0 = project_pt(to_norm(wpts[k].x, wpts[k].y, cz + arch0), d0);
+                ImVec2 s1 = project_pt(to_norm(wpts[k + 1].x, wpts[k + 1].y, cz + arch1), d1);
+                dl->AddLine(s0, s1, hcol, 2.0f);
+            }
+        }
+    }
+    if (corridor && corridor->stations.size() >= 2) {
+        ImU32 ccol = IM_COL32(0xD6, 0x9E, 0x36, 245);
+        ImU32 dcol = IM_COL32(0x5D, 0xA6, 0x9D, 210);
+        for (size_t i = 0; i + 1 < corridor->stations.size(); ++i) {
+            const auto& s0 = corridor->stations[i];
+            const auto& s1 = corridor->stations[i + 1];
+            float dtmp = 0.0f;
+            dl->AddLine(project_pt(to_norm(s0.center.x, s0.center.y, s0.design_z), dtmp),
+                        project_pt(to_norm(s1.center.x, s1.center.y, s1.design_z), dtmp), ccol, 2.6f);
+            dl->AddLine(project_pt(to_norm(s0.left_daylight.x, s0.left_daylight.y, s0.ground_z), dtmp),
+                        project_pt(to_norm(s1.left_daylight.x, s1.left_daylight.y, s1.ground_z), dtmp), dcol, 1.5f);
+            dl->AddLine(project_pt(to_norm(s0.right_daylight.x, s0.right_daylight.y, s0.ground_z), dtmp),
+                        project_pt(to_norm(s1.right_daylight.x, s1.right_daylight.y, s1.ground_z), dtmp), dcol, 1.5f);
+        }
+    }
+    if (pit && pit->bottom_ring.size() >= 3) {
+        ImU32 pb_col = IM_COL32(0xCF, 0x6E, 0x45, 245);
+        ImU32 pt_col = IM_COL32(0xD6, 0x9E, 0x36, 220);
+        const size_t nb = pit->bottom_ring.size();
+        const double pit_bot_z = zmax - pit->avg_depth;
+        float dtmp = 0.0f;
+        for (size_t i = 0; i < nb; ++i) {
+            const auto& a = pit->bottom_ring[i];
+            const auto& b = pit->bottom_ring[(i + 1) % nb];
+            dl->AddLine(project_pt(to_norm(a.x, a.y, pit_bot_z), dtmp),
+                        project_pt(to_norm(b.x, b.y, pit_bot_z), dtmp), pb_col, 2.4f);
+            if (pit->top_ring.size() == nb) {
+                const auto& ta = pit->top_ring[i];
+                const auto& tb = pit->top_ring[(i + 1) % nb];
+                ImVec2 sba = project_pt(to_norm(a.x, a.y, pit_bot_z), dtmp);
+                ImVec2 sta = project_pt(to_norm(ta.x, ta.y, zmax), dtmp);
+                ImVec2 stb = project_pt(to_norm(tb.x, tb.y, zmax), dtmp);
+                dl->AddLine(sta, stb, pt_col, 1.8f);
+                dl->AddLine(sba, sta, pt_col, 1.3f);
+            }
         }
     }
 

@@ -1903,4 +1903,149 @@ void save_rgba_png(const std::uint8_t* rgba, int width, int height, const std::s
     mz_free(png_buf);
 }
 
+void export_landxml_12(const ProjectData& project, const CalculationResult& result, const std::string& utf8_path) {
+    struct Vtx { double x, y, z; };
+    std::vector<Vtx> verts;
+    std::vector<std::array<int, 3>> faces;
+    std::unordered_map<long long, int> vmap;
+
+    auto get_idx = [&](const SurveyPoint& p) -> int {
+        long long kx = static_cast<long long>(std::llround(p.x * 1000.0));
+        long long ky = static_cast<long long>(std::llround(p.y * 1000.0));
+        long long key = (kx * 73856093LL) ^ (ky * 19349663LL);
+        auto it = vmap.find(key);
+        if (it != vmap.end()) return it->second;
+        int id = static_cast<int>(verts.size()) + 1;
+        verts.push_back(Vtx{p.x, p.y, p.z});
+        vmap[key] = id;
+        return id;
+    };
+
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        int i0 = get_idx(t.p0);
+        int i1 = get_idx(t.p1);
+        int i2 = get_idx(t.p2);
+        faces.push_back({i0, i1, i2});
+    }
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(4);
+    oss << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        << "<LandXML xmlns=\"http://www.landxml.org/schema/LandXML-1.2\" version=\"1.2\">\n"
+        << "  <Project name=\"" << (project.project_name.empty() ? "TIN_Earthwork" : project.project_name) << "\"/>\n"
+        << "  <Units>\n"
+        << "    <Metric areaUnit=\"squareMeter\" linearUnit=\"meter\" volumeUnit=\"cubicMeter\" temperatureUnit=\"celsius\" pressureUnit=\"milliBars\"/>\n"
+        << "  </Units>\n"
+        << "  <Surfaces>\n"
+        << "    <Surface name=\"NaturalGround\">\n"
+        << "      <Definition surfType=\"TIN\">\n"
+        << "        <Pnts>\n";
+    for (size_t i = 0; i < verts.size(); ++i) {
+        const auto& v = verts[i];
+        oss << "          <P id=\"" << (i + 1) << "\">" << v.y << " " << v.x << " " << v.z << "</P>\n";
+    }
+    oss << "        </Pnts>\n"
+        << "        <Faces>\n";
+    for (const auto& f : faces) {
+        oss << "          <F>" << f[0] << " " << f[1] << " " << f[2] << "</F>\n";
+    }
+    oss << "        </Faces>\n"
+        << "      </Definition>\n"
+        << "    </Surface>\n"
+        << "  </Surfaces>\n"
+        << "</LandXML>\n";
+
+    write_utf8_text(utf8_path, oss.str(), false);
+}
+
+void export_obj_mesh(const CalculationResult& result, const std::string& utf8_path, double z_scale) {
+    struct Vtx { double x, y, z; };
+    std::vector<Vtx> verts;
+    std::vector<std::array<int, 3>> faces;
+    std::unordered_map<long long, int> vmap;
+
+    auto get_idx = [&](const SurveyPoint& p) -> int {
+        long long kx = static_cast<long long>(std::llround(p.x * 1000.0));
+        long long ky = static_cast<long long>(std::llround(p.y * 1000.0));
+        long long key = (kx * 73856093LL) ^ (ky * 19349663LL);
+        auto it = vmap.find(key);
+        if (it != vmap.end()) return it->second;
+        int id = static_cast<int>(verts.size()) + 1;
+        verts.push_back(Vtx{p.x, p.y, p.z * z_scale});
+        vmap[key] = id;
+        return id;
+    };
+
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        faces.push_back({get_idx(t.p0), get_idx(t.p1), get_idx(t.p2)});
+    }
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(4);
+    oss << "# TIN-CASS-ENG v6.2 Wavefront OBJ Terrain Mesh\n"
+        << "o TerrainSurface\n";
+    for (const auto& v : verts) {
+        oss << "v " << v.x << " " << v.y << " " << v.z << "\n";
+    }
+    for (const auto& f : faces) {
+        oss << "f " << f[0] << " " << f[1] << " " << f[2] << "\n";
+    }
+    write_utf8_text(utf8_path, oss.str(), false);
+}
+
+void export_stl_binary(const CalculationResult& result, const std::string& utf8_path,
+                       double z_scale, double base_thickness_m) {
+    std::vector<const Triangle*> tris;
+    double zmin = 1e30;
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        tris.push_back(&t);
+        zmin = std::min({zmin, t.p0.z * z_scale, t.p1.z * z_scale, t.p2.z * z_scale});
+    }
+    if (tris.empty()) zmin = 0.0;
+    double z_base = zmin - std::max(0.1, base_thickness_m);
+    bool add_base = (base_thickness_m > 1e-6);
+    std::uint32_t facet_count = static_cast<std::uint32_t>(tris.size() * (add_base ? 2 : 1));
+
+    std::vector<std::uint8_t> buf(84 + static_cast<size_t>(facet_count) * 50, 0);
+    const std::string hdr = "TIN-CASS-ENG v6.2 Binary STL Solid Terrain";
+    std::memcpy(buf.data(), hdr.data(), std::min<size_t>(hdr.size(), 79));
+    std::memcpy(buf.data() + 80, &facet_count, sizeof(facet_count));
+
+    auto write_facet = [&](size_t idx, float ax, float ay, float az,
+                           float bx, float by, float bz,
+                           float cx, float cy, float cz) {
+        float ux = bx - ax, uy = by - ay, uz = bz - az;
+        float vx = cx - ax, vy = cy - ay, vz = cz - az;
+        float nx = uy * vz - uz * vy;
+        float ny = uz * vx - ux * vz;
+        float nz = ux * vy - uy * vx;
+        float nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (nlen > 1e-9f) {
+            nx /= nlen; ny /= nlen; nz /= nlen;
+        }
+        float vals[12] = {nx, ny, nz, ax, ay, az, bx, by, bz, cx, cy, cz};
+        std::memcpy(buf.data() + 84 + idx * 50, vals, sizeof(vals));
+    };
+
+    size_t fidx = 0;
+    for (const Triangle* t : tris) {
+        write_facet(fidx++,
+                    static_cast<float>(t->p0.x), static_cast<float>(t->p0.y), static_cast<float>(t->p0.z * z_scale),
+                    static_cast<float>(t->p1.x), static_cast<float>(t->p1.y), static_cast<float>(t->p1.z * z_scale),
+                    static_cast<float>(t->p2.x), static_cast<float>(t->p2.y), static_cast<float>(t->p2.z * z_scale));
+        if (add_base) {
+            float zb = static_cast<float>(z_base);
+            write_facet(fidx++,
+                        static_cast<float>(t->p0.x), static_cast<float>(t->p0.y), zb,
+                        static_cast<float>(t->p2.x), static_cast<float>(t->p2.y), zb,
+                        static_cast<float>(t->p1.x), static_cast<float>(t->p1.y), zb);
+        }
+    }
+
+    write_file_bytes(utf8_path, buf.data(), buf.size());
+}
+
 } // namespace tin

@@ -443,3 +443,20 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - `python3 tools/eval_cpp_goal.py`：0 个项目源码与测试编译警告，CTest **4/4** 全部通过，`v3.0 / v4.0 / v5.0` 均 **100.00 / 100.00**；
   - **v6.0 北极星评分**：**40.00 / 100.00**（第 1 维 `Geo-Strata & Bishop Stab` 满分 **25.00 / 25.00**，`bishop_ms = 2.2049 ms`）。
 - **下一步持续迭代方向**：进入 `v6.2.0`（原生 LandXML 1.2、Wavefront OBJ 与 Binary STL 三维互通导出 + 3D 地形视口悬停拾取与工程叠加）。
+
+---
+
+## Iteration 25 — BIM / LandXML 1.2 / OBJ / Binary STL 互通导出与 3D 视口悬停检视 (v6.2.0)
+
+- **目标维度**：`TIN-CASS-ENG v6.0` 第 2 维（`bim_cad_3d_interchange`：LandXML 1.2 + OBJ/Binary STL 导出 + 3D 视口三角面悬停拾取与工程叠绘）
+- **核心改动**：
+  1. **LandXML 1.2、Wavefront OBJ 与 Binary STL 工业导出**（`cpp/src/io/io.hpp` / `io.cpp`）：新增 `export_landxml_12`（输出标准 `<LandXML><Surfaces><Surface><Definition surfType="TIN"><Pnts>/<Faces>` 结构对接 Civil 3D / InfraWorks）、`export_obj_mesh` 与 `export_stl_binary`（生成带基底厚度的实体 3D 打印 STL 二进制网格，`84 + 50 × facets` 字节）。
+  2. **3D 实景视口悬停拾取与工程专题叠层**（`cpp/src/ui/viewport_3d.hpp` / `viewport_3d.cpp`、`app.cpp`）：
+     - 将 3D 控制栏与图例配色升级为哑光石墨工业制图风；
+     - 新增从前向后屏幕空间三角形相交拾取，悬停任意 3D 三角面高亮金框并弹出浮窗（面编号、面积、坡度、原地面/设计高差、挖填方量）；
+     - 同步在三维空间叠加土方调配弧线、线性廊道设计中心线与坡脚线及多级基坑开挖立体边界。
+  3. **第 43 项核心单测与基准扩展**（`tests/test_core.cpp`、`tests/test_ai_benchmark.cpp`）：新增 `43_v6_landxml_obj_stl_interchange` 与 3D 视口悬停实测探针。
+- **验证结果**：
+  - `python3 tools/eval_cpp_goal.py`：0 个项目源码与测试编译警告，CTest **4/4** 全部通过，`v3.0 / v4.0 / v5.0` 均 **100.00 / 100.00**；
+  - **v6.0 北极星评分**：`40.00` → **67.00 / 100.00**（第 2 维 `BIM/LandXML/OBJ/STL/3D` 满分 **25.00 / 25.00**）。
+- **下一步持续迭代方向**：进入 `v6.3.0`（`O(1)` `TriangleSpatialIndex` 空间索引加速全图元悬停与 50,176 点大规模 TIN 算量压测 `< 80 ms`）。
