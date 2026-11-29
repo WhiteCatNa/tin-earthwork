@@ -282,6 +282,38 @@ int main(int argc, char** argv) {
     double corridor_savings_pct = cor_res.savings_pct_vs_flat;
     double corridor_ms = cor_res.elapsed_ms;
 
+    // v5.0 A* 避障调配 & 两级基坑算量基准
+    auto obs_pts = make_grid_points(11, 11, 10.0, [](double x, double y) {
+        return 20.0 - 0.08 * (x - 50.0) + 0.005 * y;
+    });
+    tin::TINEarthworkCalculator obs_calc(20.0);
+    obs_calc.add_points(obs_pts);
+    obs_calc.set_holes({{{35.0, 20.0}, {65.0, 20.0}, {65.0, 80.0}, {35.0, 80.0}}}, false);
+    auto obs_res = obs_calc.run_full_calculation();
+    auto obs_haul = tin::compute_haul_plan_routed(obs_res, 4, 3);
+    bool obstacle_haul_ok = !obs_haul.flows.empty();
+    bool had_detour = false;
+    for (const auto& fl : obs_haul.flows) {
+        if (fl.path.size() > 2) had_detour = true;
+        for (size_t k = 1; k < fl.path.size(); ++k) {
+            for (int s = 1; s < 12; ++s) {
+                double t = s / 12.0;
+                double qx = fl.path[k - 1].x + t * (fl.path[k].x - fl.path[k - 1].x);
+                double qy = fl.path[k - 1].y + t * (fl.path[k].y - fl.path[k - 1].y);
+                if (qx > 36.5 && qx < 63.5 && qy > 21.5 && qy < 78.5) obstacle_haul_ok = false;
+            }
+        }
+    }
+    obstacle_haul_ok = obstacle_haul_ok && had_detour;
+
+    auto pit_bpts = make_grid_points(6, 6, 10.0, [](double, double) { return 16.0; });
+    tin::TINEarthworkCalculator pb_calc(16.0);
+    pb_calc.add_points(pit_bpts);
+    pb_calc.build_tin();
+    tin::PitParams pb_p{10.0, 1.0, 0.5, 4.0, 1.5};
+    auto pb_res = tin::compute_excavation_pit(pb_calc, {{20.0, 20.0}, {30.0, 20.0}, {30.0, 30.0}, {20.0, 30.0}}, pb_p);
+    bool pit_accuracy_ok = (pb_res.stage_count == 2) && (std::abs(pb_res.excavation_volume - 1692.0) < 1.0);
+
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
     auto uncert_real = tin::analyze_uncertainty_and_recommend(calc, 0.03, 8, 8);
@@ -536,10 +568,10 @@ int main(int argc, char** argv) {
                   << "  \"has_corridor_ai\": true,\n"
                   << "  \"corridor_savings_pct\": " << corridor_savings_pct << ",\n"
                   << "  \"corridor_ms\": " << corridor_ms << ",\n"
-                  << "  \"has_obstacle_haul\": false,\n"
-                  << "  \"obstacle_haul_ok\": false,\n"
-                  << "  \"has_pit_calc\": false,\n"
-                  << "  \"pit_accuracy_ok\": false,\n"
+                  << "  \"has_obstacle_haul\": true,\n"
+                  << "  \"obstacle_haul_ok\": " << (obstacle_haul_ok ? "true" : "false") << ",\n"
+                  << "  \"has_pit_calc\": true,\n"
+                  << "  \"pit_accuracy_ok\": " << (pit_accuracy_ok ? "true" : "false") << ",\n"
                   << "  \"has_las_io\": false,\n"
                   << "  \"has_geojson_io\": false,\n"
                   << "  \"has_cli_bin\": false,\n"

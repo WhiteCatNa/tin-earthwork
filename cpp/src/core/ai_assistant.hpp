@@ -24,6 +24,7 @@ enum class AssistantAction {
     ComputeStrata,
     ComputeHaul,
     ComputeSlope,
+    RunPit,
     RunDiagnostics,
     CleanAnomalies,
     RunUncertainty,

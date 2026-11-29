@@ -144,6 +144,10 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::ComputeSlope;
         return out;
     }
+    if (up == "PIT" || up == "EXCAVATE" || up == "TRENCH") {
+        out.action = AssistantAction::RunPit;
+        return out;
+    }
     if (up == "DIAG" || up == "ANOMALY" || up == "CHECK" || up == "AI") {
         out.action = AssistantAction::RunDiagnostics;
         return out;
@@ -416,6 +420,11 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.reply = "AI助手: 求解挖填零平衡设计标高 H0";
         return out;
     }
+    if (contains_any(lo, {"基坑", "沟槽", "开挖算量", "马道", "pit", "trench", "excavation pit"})) {
+        out.action = AssistantAction::RunPit;
+        out.reply = "AI助手: 执行多级放坡基坑/沟槽开挖土方估算";
+        return out;
+    }
     if (contains_any(lo, {"廊道", "道路", "管线", "路基", "纵坡", "质量曲线", "corridor", "alignment", "mass haul"})) {
         out.action = AssistantAction::RunCorridor;
         out.reply = "AI助手: 执行线性廊道土方计算与纵断面坡度优化";
@@ -551,7 +560,7 @@ std::vector<std::string> suggest_command_completions(const std::string& prefix) 
         "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH",
         "CALC", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "CORRIDOR", "DARK", "DAT",
         "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_REC", "FITPLANE", "FLEET", "GRID", "H0", "HAUL",
-        "HELP", "HTMLRPT", "LIGHT", "MEASURE", "MULTIBENCH", "OPT", "OUTLINE", "PARETO", "PROFILE",
+        "HELP", "HTMLRPT", "LIGHT", "MEASURE", "MULTIBENCH", "OPT", "OUTLINE", "PARETO", "PIT", "PROFILE",
         "REDO", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "STRATA", "SWAP", "THIN", "UNCERT",
         "UNDO", "ZE", "2D", "3D"
     };

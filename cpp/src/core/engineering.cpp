@@ -68,6 +68,39 @@ std::string fmt1(double v) {
     return oss.str();
 }
 
+// 将逆时针闭合多边形按法向外扩 offset_m（采用角平分线 miter 交点精确偏移）
+std::vector<XY> offset_ccw_ring(const std::vector<XY>& ccw_ring, double offset_m) {
+    if (ccw_ring.size() < 3 || std::abs(offset_m) <= 1e-12) return ccw_ring;
+    const size_t n = ccw_ring.size();
+    std::vector<XY> out;
+    out.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        const XY& prev = ccw_ring[(i + n - 1) % n];
+        const XY& cur = ccw_ring[i];
+        const XY& next = ccw_ring[(i + 1) % n];
+
+        double e1x = cur.x - prev.x, e1y = cur.y - prev.y;
+        double e2x = next.x - cur.x, e2y = next.y - cur.y;
+        double l1 = std::max(1e-9, std::hypot(e1x, e1y));
+        double l2 = std::max(1e-9, std::hypot(e2x, e2y));
+        // CCW 多边形外法向 = (dy, -dx)
+        XY n1{e1y / l1, -e1x / l1};
+        XY n2{e2y / l2, -e2x / l2};
+        double bx = n1.x + n2.x, by = n1.y + n2.y;
+        double bl = std::hypot(bx, by);
+        if (bl < 1e-6) {
+            out.push_back({cur.x + n1.x * offset_m, cur.y + n1.y * offset_m});
+        } else {
+            bx /= bl;
+            by /= bl;
+            double cos_half = std::max(0.35, bx * n1.x + by * n1.y);
+            double miter = offset_m / cos_half;
+            out.push_back({cur.x + bx * miter, cur.y + by * miter});
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 StrataResult compute_strata_volumes(
@@ -199,11 +232,14 @@ StrataResult compute_strata_volumes(
     return out;
 }
 
-HaulPlanResult compute_haul_plan(
+namespace {
+
+HaulPlanResult compute_haul_plan_impl(
     const CalculationResult& tin_result,
     int grid_cols,
     int grid_rows,
-    const HaulCostParams& cost_params) {
+    const HaulCostParams& cost_params,
+    const HaulRoutingOptions* routing) {
 
     grid_cols = std::clamp(grid_cols, 1, 12);
     grid_rows = std::clamp(grid_rows, 1, 12);
@@ -234,8 +270,8 @@ HaulPlanResult compute_haul_plan(
 
     struct ZoneAcc {
         double cut = 0.0, fill = 0.0;
-        double cx = 0.0, cy = 0.0;
-        double fx = 0.0, fy = 0.0;
+        double cx = 0.0, cy = 0.0, cz = 0.0;
+        double fx = 0.0, fy = 0.0, fz = 0.0;
     };
     std::vector<ZoneAcc> acc(static_cast<size_t>(grid_rows * grid_cols));
 
@@ -250,12 +286,14 @@ HaulPlanResult compute_haul_plan(
     for (const auto& t : tin_result.triangles) {
         if (t.is_boundary || t.area <= 0.0) continue;
         XY tri_c{(t.p0.x + t.p1.x + t.p2.x) / 3.0, (t.p0.y + t.p1.y + t.p2.y) / 3.0};
+        double tri_z = (t.p0.z + t.p1.z + t.p2.z) / 3.0;
         if (t.cut_volume > 1e-12) {
             XY c = !t.cut_polygon.empty() ? polygon_centroid(t.cut_polygon) : tri_c;
             int idx = locate_zone(c);
             acc[idx].cut += t.cut_volume;
             acc[idx].cx += t.cut_volume * c.x;
             acc[idx].cy += t.cut_volume * c.y;
+            acc[idx].cz += t.cut_volume * tri_z;
         }
         if (t.fill_volume > 1e-12) {
             XY c = !t.fill_polygon.empty() ? polygon_centroid(t.fill_polygon) : tri_c;
@@ -263,9 +301,11 @@ HaulPlanResult compute_haul_plan(
             acc[idx].fill += t.fill_volume;
             acc[idx].fx += t.fill_volume * c.x;
             acc[idx].fy += t.fill_volume * c.y;
+            acc[idx].fz += t.fill_volume * tri_z;
         }
     }
 
+    std::vector<double> zone_cut_z, zone_fill_z;
     for (int r = 0; r < grid_rows; ++r) {
         for (int c = 0; c < grid_cols; ++c) {
             int idx = r * grid_cols + c;
@@ -285,6 +325,8 @@ HaulPlanResult compute_haul_plan(
                                             : XY{xmin + (c + 0.5) * dx / grid_cols, ymin + (r + 0.5) * dy / grid_rows};
             z.fill_centroid = (a.fill > 1e-9) ? XY{a.fx / a.fill, a.fy / a.fill}
                                               : XY{xmin + (c + 0.5) * dx / grid_cols, ymin + (r + 0.5) * dy / grid_rows};
+            zone_cut_z.push_back((a.cut > 1e-9) ? (a.cz / a.cut) : 0.0);
+            zone_fill_z.push_back((a.fill > 1e-9) ? (a.fz / a.fill) : 0.0);
             out.internal_balanced += z.internal_balance;
             out.zones.push_back(std::move(z));
         }
@@ -306,14 +348,180 @@ HaulPlanResult compute_haul_plan(
     const size_t ns = sup_ids.size();
     const size_t nd = dem_ids.size();
     std::vector<std::vector<double>> dist(ns, std::vector<double>(nd, 0.0));
+    std::vector<std::vector<double>> edge_cost(ns, std::vector<double>(nd, 0.0));
     std::vector<std::vector<double>> alloc(ns, std::vector<double>(nd, 0.0));
+    std::vector<std::vector<std::vector<XY>>> routed_paths;
 
-    for (size_t s = 0; s < ns; ++s) {
-        const auto& zs = out.zones[sup_ids[s]];
-        for (size_t d = 0; d < nd; ++d) {
-            const auto& zd = out.zones[dem_ids[d]];
-            dist[s][d] = std::hypot(zs.cut_centroid.x - zd.fill_centroid.x,
-                                    zs.cut_centroid.y - zd.fill_centroid.y);
+    if (routing && routing->respect_holes && !tin_result.holes.empty() && ns > 0 && nd > 0) {
+        routed_paths.assign(ns, std::vector<std::vector<XY>>(nd));
+        std::vector<std::vector<XY>> holes_ccw;
+        for (const auto& h : tin_result.holes) {
+            auto r = normalize_ring(h);
+            if (r.size() >= 3) holes_ccw.push_back(std::move(r));
+        }
+
+        auto in_any_hole = [&](const XY& p) -> bool {
+            for (const auto& hr : holes_ccw) {
+                if (point_in_ring(p, hr)) return true;
+            }
+            return false;
+        };
+        auto seg_blocked = [&](const XY& a, const XY& b) -> bool {
+            constexpr int S = 32;
+            for (int k = 1; k < S; ++k) {
+                double t = static_cast<double>(k) / S;
+                if (in_any_hole({a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)})) return true;
+            }
+            return false;
+        };
+
+        const int R = std::clamp(routing->nav_grid_res, 16, 48);
+        const double pad = 0.06 * std::max(dx, dy);
+        const double rx0 = xmin - pad, ry0 = ymin - pad;
+        const double cw = (dx + 2.0 * pad) / R;
+        const double ch = (dy + 2.0 * pad) / R;
+        std::vector<uint8_t> blocked(static_cast<size_t>(R * R), 0);
+        for (int r = 0; r < R; ++r) {
+            for (int c = 0; c < R; ++c) {
+                double cx = rx0 + (c + 0.5) * cw;
+                double cy = ry0 + (r + 0.5) * ch;
+                if (in_any_hole({cx, cy}) ||
+                    in_any_hole({cx - 0.28 * cw, cy - 0.28 * ch}) ||
+                    in_any_hole({cx + 0.28 * cw, cy + 0.28 * ch})) {
+                    blocked[r * R + c] = 1;
+                }
+            }
+        }
+
+        auto cell_center = [&](int idx) -> XY {
+            int r = idx / R, c = idx % R;
+            return {rx0 + (c + 0.5) * cw, ry0 + (r + 0.5) * ch};
+        };
+        auto nearest_free = [&](const XY& p) -> int {
+            int c0 = std::clamp(static_cast<int>((p.x - rx0) / cw), 0, R - 1);
+            int r0 = std::clamp(static_cast<int>((p.y - ry0) / ch), 0, R - 1);
+            if (!blocked[r0 * R + c0]) return r0 * R + c0;
+            int best = r0 * R + c0;
+            double best_d = 1e30;
+            for (int r = 0; r < R; ++r) {
+                for (int c = 0; c < R; ++c) {
+                    if (blocked[r * R + c]) continue;
+                    double d2 = (r - r0) * (r - r0) + (c - c0) * (c - c0);
+                    if (d2 < best_d) { best_d = d2; best = r * R + c; }
+                }
+            }
+            return best;
+        };
+
+        auto run_astar = [&](const XY& a, const XY& b, std::vector<XY>& out_poly) -> double {
+            if (!seg_blocked(a, b)) {
+                out_poly = {a, b};
+                return std::hypot(b.x - a.x, b.y - a.y);
+            }
+            int s_idx = nearest_free(a), g_idx = nearest_free(b);
+            std::vector<double> gscore(static_cast<size_t>(R * R), 1e30);
+            std::vector<int> parent(static_cast<size_t>(R * R), -1);
+            struct QItem {
+                double f;
+                int u;
+                bool operator>(const QItem& o) const { return f > o.f; }
+            };
+            std::priority_queue<QItem, std::vector<QItem>, std::greater<QItem>> pq;
+            XY gc = cell_center(g_idx);
+            auto heur = [&](int idx) {
+                XY p = cell_center(idx);
+                return std::hypot(gc.x - p.x, gc.y - p.y);
+            };
+            gscore[s_idx] = 0.0;
+            pq.push({heur(s_idx), s_idx});
+
+            static const int dr[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
+            static const int dc[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
+            bool found = false;
+            while (!pq.empty()) {
+                auto top = pq.top();
+                pq.pop();
+                if (top.u == g_idx) { found = true; break; }
+                int r = top.u / R, c = top.u % R;
+                if (top.f - heur(top.u) > gscore[top.u] + 1e-6) continue;
+                for (int k = 0; k < 8; ++k) {
+                    int nr = r + dr[k], nc = c + dc[k];
+                    if (nr < 0 || nr >= R || nc < 0 || nc >= R) continue;
+                    int nv = nr * R + nc;
+                    if (blocked[nv]) continue;
+                    if (dr[k] != 0 && dc[k] != 0 &&
+                        (blocked[(r + dr[k]) * R + c] || blocked[r * R + (c + dc[k])])) {
+                        continue; // 避免对角切角穿过挖空障碍角点
+                    }
+                    double step_d = std::hypot(dr[k] * ch, dc[k] * cw);
+                    double ng = gscore[top.u] + step_d;
+                    if (ng + 1e-9 < gscore[nv]) {
+                        gscore[nv] = ng;
+                        parent[nv] = top.u;
+                        pq.push({ng + heur(nv), nv});
+                    }
+                }
+            }
+            if (!found) {
+                out_poly = {a, b};
+                return std::hypot(b.x - a.x, b.y - a.y) * 1.8;
+            }
+            std::vector<XY> raw = {b};
+            for (int cur = g_idx; cur >= 0; cur = parent[cur]) {
+                raw.push_back(cell_center(cur));
+            }
+            raw.push_back(a);
+            std::reverse(raw.begin(), raw.end());
+
+            // 贪心拉直路径（同时确保任意两节点间线段不触及障碍孔）
+            out_poly.clear();
+            out_poly.push_back(raw.front());
+            size_t i = 0;
+            while (i + 1 < raw.size()) {
+                size_t jump = i + 1;
+                for (size_t j = raw.size() - 1; j > i + 1; --j) {
+                    if (!seg_blocked(raw[i], raw[j])) {
+                        jump = j;
+                        break;
+                    }
+                }
+                out_poly.push_back(raw[jump]);
+                i = jump;
+            }
+            double len = 0.0;
+            for (size_t k = 1; k < out_poly.size(); ++k) {
+                len += std::hypot(out_poly[k].x - out_poly[k - 1].x, out_poly[k].y - out_poly[k - 1].y);
+            }
+            return len;
+        };
+
+        for (size_t s = 0; s < ns; ++s) {
+            const auto& zs = out.zones[sup_ids[s]];
+            for (size_t d = 0; d < nd; ++d) {
+                const auto& zd = out.zones[dem_ids[d]];
+                double plen = run_astar(zs.cut_centroid, zd.fill_centroid, routed_paths[s][d]);
+                dist[s][d] = plen;
+                double dz_up = std::max(0.0, zone_fill_z[dem_ids[d]] - zone_cut_z[sup_ids[s]]);
+                double g_pct = (plen > 1e-3) ? (dz_up / plen * 100.0) : 0.0;
+                edge_cost[s][d] = plen * (1.0 + std::max(0.0, routing->uphill_penalty_per_pct) * g_pct);
+            }
+        }
+    } else {
+        for (size_t s = 0; s < ns; ++s) {
+            const auto& zs = out.zones[sup_ids[s]];
+            for (size_t d = 0; d < nd; ++d) {
+                const auto& zd = out.zones[dem_ids[d]];
+                double d_eu = std::hypot(zs.cut_centroid.x - zd.fill_centroid.x,
+                                         zs.cut_centroid.y - zd.fill_centroid.y);
+                dist[s][d] = d_eu;
+                if (routing) {
+                    double dz_up = std::max(0.0, zone_fill_z[dem_ids[d]] - zone_cut_z[sup_ids[s]]);
+                    double g_pct = (d_eu > 1e-3) ? (dz_up / d_eu * 100.0) : 0.0;
+                    edge_cost[s][d] = d_eu * (1.0 + std::max(0.0, routing->uphill_penalty_per_pct) * g_pct);
+                } else {
+                    edge_cost[s][d] = d_eu;
+                }
+            }
         }
     }
 
@@ -347,7 +555,7 @@ HaulPlanResult compute_haul_plan(
         for (size_t s = 0; s < ns; ++s) {
             for (size_t d = 0; d < nd; ++d) {
                 pair_edge_idx[s][d] = static_cast<int>(graph[s].size());
-                add_edge(static_cast<int>(s), static_cast<int>(ns + d), INF_CAP, dist[s][d]);
+                add_edge(static_cast<int>(s), static_cast<int>(ns + d), INF_CAP, edge_cost[s][d]);
             }
         }
         for (size_t d = 0; d < nd; ++d) {
@@ -433,6 +641,11 @@ HaulPlanResult compute_haul_plan(
             fl.to_xy = zd.fill_centroid;
             fl.volume = alloc[s][d];
             fl.distance = dist[s][d];
+            if (!routed_paths.empty() && !routed_paths[s][d].empty()) {
+                fl.path = routed_paths[s][d];
+            } else {
+                fl.path = {fl.from_xy, fl.to_xy};
+            }
             out.cross_zone_hauled += fl.volume;
             out.total_work_m3_m += fl.volume * fl.distance;
             out.flows.push_back(std::move(fl));
@@ -459,6 +672,25 @@ HaulPlanResult compute_haul_plan(
         out.borrow_deficit * cost_params.borrow_unit_cost;
 
     return out;
+}
+
+} // namespace
+
+HaulPlanResult compute_haul_plan(
+    const CalculationResult& tin_result,
+    int grid_cols,
+    int grid_rows,
+    const HaulCostParams& cost_params) {
+    return compute_haul_plan_impl(tin_result, grid_cols, grid_rows, cost_params, nullptr);
+}
+
+HaulPlanResult compute_haul_plan_routed(
+    const CalculationResult& tin_result,
+    int grid_cols,
+    int grid_rows,
+    const HaulCostParams& cost_params,
+    const HaulRoutingOptions& routing) {
+    return compute_haul_plan_impl(tin_result, grid_cols, grid_rows, cost_params, &routing);
 }
 
 SlopeGradingResult compute_slope_grading(
@@ -818,6 +1050,94 @@ CorridorResult compute_corridor_earthwork(
         << std::setprecision(1) << out.total_cut << " m³ / 填方 " << out.total_fill
         << " m³（较平坡降方 " << out.savings_pct_vs_flat << "%，耗时 "
         << std::setprecision(2) << out.elapsed_ms << " ms）";
+    out.summary = oss.str();
+    return out;
+}
+
+PitResult compute_excavation_pit(
+    const TINEarthworkCalculator& calculator,
+    const std::vector<XY>& footprint_ring,
+    const PitParams& params) {
+    if (!calculator.has_tin()) {
+        throw std::runtime_error("请先构建 TIN 三角网再执行基坑算量");
+    }
+    auto ring = normalize_ring(footprint_ring);
+    if (ring.size() < 3 || std::abs(signed_area(ring)) <= 1e-9) {
+        throw std::runtime_error("基坑基底轮廓无效（至少需要 3 个不共线顶点）");
+    }
+    if (signed_area(ring) < 0.0) {
+        std::reverse(ring.begin(), ring.end());
+    }
+
+    double ws = std::max(0.0, params.work_space_m);
+    double slope = std::max(0.0, params.slope_ratio);
+    double bh = std::max(0.5, params.bench_height_m);
+    double bw = std::max(0.0, params.bench_width_m);
+
+    std::vector<XY> bot_ring = offset_ccw_ring(ring, ws);
+    XY cen = polygon_centroid(bot_ring);
+    double z_sum = 0.0, z_max = -1e30;
+    int z_cnt = 0;
+    auto sample_z = [&](const XY& p) {
+        auto [zn, _zd, _ok] = calculator.sample_surface(p.x, p.y, true);
+        (void)_zd; (void)_ok;
+        if (std::isfinite(zn)) {
+            z_sum += zn;
+            z_max = std::max(z_max, zn);
+            ++z_cnt;
+        }
+    };
+    sample_z(cen);
+    for (const auto& p : bot_ring) {
+        sample_z(p);
+        sample_z({0.5 * (p.x + cen.x), 0.5 * (p.y + cen.y)});
+    }
+    double avg_gz = (z_cnt > 0) ? (z_sum / z_cnt) : params.bottom_elevation;
+    double max_gz = (z_cnt > 0) ? z_max : params.bottom_elevation;
+
+    double H = std::max(0.0, avg_gz - params.bottom_elevation);
+    PitResult out;
+    out.bottom_ring = bot_ring;
+    out.top_ring = bot_ring;
+    out.bottom_area = std::abs(signed_area(bot_ring));
+    out.top_area = out.bottom_area;
+    out.avg_depth = H;
+    out.max_depth = std::max(0.0, max_gz - params.bottom_elevation);
+
+    if (H <= 1e-6) {
+        out.summary = "基坑基底标高高于原地面，无需开挖";
+        return out;
+    }
+
+    int stages = (params.bench_height_m > 1e-3)
+                     ? std::max(1, static_cast<int>(std::ceil(H / bh - 1e-9)))
+                     : 1;
+    out.stage_count = stages;
+    double h_stage = H / static_cast<double>(stages);
+    double cur_offset = ws;
+    std::vector<XY> cur_ring = bot_ring;
+
+    for (int st = 0; st < stages; ++st) {
+        double run = h_stage * slope;
+        double next_offset = cur_offset + run;
+        std::vector<XY> next_ring = offset_ccw_ring(ring, next_offset);
+        double a0 = std::abs(signed_area(cur_ring));
+        double a1 = std::abs(signed_area(next_ring));
+        out.excavation_volume += (h_stage / 3.0) * (a0 + a1 + std::sqrt(std::max(0.0, a0 * a1)));
+        out.top_ring = next_ring;
+        out.top_area = a1;
+        cur_offset = next_offset;
+        if (st + 1 < stages) {
+            cur_offset += bw;
+            cur_ring = offset_ccw_ring(ring, cur_offset);
+        }
+    }
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << stages << " 级放坡基坑（1:" << std::setprecision(2) << slope
+        << "，平均挖深 " << out.avg_depth << "m，基底 " << std::setprecision(1) << out.bottom_area
+        << " m² → 开口 " << out.top_area << " m²）：总开挖土方 " << out.excavation_volume << " m³";
     out.summary = oss.str();
     return out;
 }

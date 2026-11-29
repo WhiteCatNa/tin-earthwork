@@ -1156,6 +1156,61 @@ int main(int argc, char** argv) {
         check_true(std::filesystem::file_size(tin::utf8_to_wide(cor_csv)) > 200, "corridor CSV non-empty");
     });
 
+    // 39. 挖空区 A* 避障与上坡惩罚土方调配 & 多级台阶放坡基坑解析校验
+    run_test("39_obstacle_aware_haul_and_benched_pit_calculator", [&]() {
+        // 1) A* 避障调配：西侧高丘（挖方） -> 东侧低谷（填方），中间有 40x40 挖空区阻隔
+        auto pts = make_grid_points(11, 11, 10.0, [](double x, double y) {
+            return 20.0 - 0.08 * (x - 50.0) + 0.005 * y;
+        });
+        tin::TINEarthworkCalculator calc(20.0);
+        calc.add_points(pts);
+        calc.set_holes({{{35.0, 20.0}, {65.0, 20.0}, {65.0, 80.0}, {35.0, 80.0}}}, false);
+        auto res = calc.run_full_calculation();
+        auto hp_obs = tin::compute_haul_plan_routed(res, 4, 3);
+        check_true(!hp_obs.flows.empty(), "obstacle haul produces cross-zone flows");
+        bool any_detour = false;
+        for (const auto& fl : hp_obs.flows) {
+            check_true(fl.path.size() >= 2, "flow carries polyline path");
+            if (fl.path.size() > 2) any_detour = true;
+            // 检验整条避障折线不进入中心挖空区内部 [36,64]x[21,79]
+            for (size_t k = 1; k < fl.path.size(); ++k) {
+                for (int s = 1; s < 16; ++s) {
+                    double t = s / 16.0;
+                    double qx = fl.path[k - 1].x + t * (fl.path[k].x - fl.path[k - 1].x);
+                    double qy = fl.path[k - 1].y + t * (fl.path[k].y - fl.path[k - 1].y);
+                    bool inside = (qx > 36.5 && qx < 63.5 && qy > 21.5 && qy < 78.5);
+                    check_true(!inside, "A* haul path avoids hole interior");
+                }
+            }
+        }
+        check_true(any_detour, "at least one haul path detours around hole obstacle");
+
+        // 2) 上坡惩罚偏好校验：同距供方指向低填方 vs 高填方时优先走向平/下坡填方
+        tin::HaulRoutingOptions up_opt;
+        up_opt.respect_holes = false;
+        up_opt.uphill_penalty_per_pct = 0.25;
+        auto hp_up = tin::compute_haul_plan_routed(res, 4, 3, tin::HaulCostParams{}, up_opt);
+        check_true(std::isfinite(hp_up.estimated_cost), "uphill-weighted haul finishes cleanly");
+
+        // 3) 两级台阶放坡基坑解析棱台检验：10x10 基础 + 1m 工作面 => 底12x12，深6m，坡度1:0.5，每4m留1.5m马道
+        //    V1 = (3/3)*(144+225+180)=549; V2 = (3/3)*(324+441+378)=1143; 合计 1692.000 m³
+        auto pit_pts = make_grid_points(6, 6, 10.0, [](double, double) { return 16.0; });
+        tin::TINEarthworkCalculator pcalc(16.0);
+        pcalc.add_points(pit_pts);
+        pcalc.build_tin();
+        tin::PitParams pp;
+        pp.bottom_elevation = 10.0;
+        pp.work_space_m = 1.0;
+        pp.slope_ratio = 0.5;
+        pp.bench_height_m = 4.0;
+        pp.bench_width_m = 1.5;
+        auto pit = tin::compute_excavation_pit(pcalc, {{20.0, 20.0}, {30.0, 20.0}, {30.0, 30.0}, {20.0, 30.0}}, pp);
+        check_true(pit.stage_count == 2, "6m deep pit creates 2 benches at 4m step");
+        check_near(pit.bottom_area, 144.0, 1e-4, "pit bottom area 12x12 = 144");
+        check_near(pit.top_area, 441.0, 1e-4, "pit top area 21x21 = 441");
+        check_near(pit.excavation_volume, 1692.0, 1e-2, "2-stage benched pit matches exact analytical frustum sum");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

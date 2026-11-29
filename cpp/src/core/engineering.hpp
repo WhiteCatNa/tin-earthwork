@@ -59,7 +59,14 @@ struct HaulFlow {
     XY from_xy;
     XY to_xy;
     double volume = 0.0;   // 调配自然方 (m³)
-    double distance = 0.0; // 重心直线运距 (m)
+    double distance = 0.0; // 重心/避障路径实际运距 (m)
+    std::vector<XY> path;  // 若为空则按 from_xy -> to_xy 直线；存在挖空区避障时为折线路径
+};
+
+struct HaulRoutingOptions {
+    bool respect_holes = true;          // 绕开计算挖空区/建筑物等不可通行障碍
+    double uphill_penalty_per_pct = 0.08; // 每 1% 上坡坡度增加的等效运距加权系数
+    int nav_grid_res = 28;              // A* 避障导航栅格分辨率
 };
 
 struct HaulCostParams {
@@ -91,6 +98,39 @@ HaulPlanResult compute_haul_plan(
     int grid_cols = 4,
     int grid_rows = 4,
     const HaulCostParams& cost_params = HaulCostParams{});
+
+HaulPlanResult compute_haul_plan_routed(
+    const CalculationResult& tin_result,
+    int grid_cols = 4,
+    int grid_rows = 4,
+    const HaulCostParams& cost_params = HaulCostParams{},
+    const HaulRoutingOptions& routing = HaulRoutingOptions{});
+
+// ---------- 5. 多级台阶放坡基坑/管沟开挖计算 (v5.2) ----------
+struct PitParams {
+    double bottom_elevation = 0.0; // 坑底设计标高 (m)
+    double work_space_m = 0.8;     // 坑底四周肥槽工作面外扩宽度 (m)
+    double slope_ratio = 0.5;      // 放坡系数 m = 水平宽 / 垂直深 (如 1:0.5 则填 0.5)
+    double bench_height_m = 4.0;   // 单级最大放坡深度，超过则增设安全马道 (m)
+    double bench_width_m = 1.5;    // 分级马道（安全平台）水平宽度 (m)
+};
+
+struct PitResult {
+    double bottom_area = 0.0;
+    double top_area = 0.0;
+    double avg_depth = 0.0;
+    double max_depth = 0.0;
+    int stage_count = 1;
+    double excavation_volume = 0.0;
+    std::vector<XY> bottom_ring;
+    std::vector<XY> top_ring;
+    std::string summary;
+};
+
+PitResult compute_excavation_pit(
+    const TINEarthworkCalculator& calculator,
+    const std::vector<XY>& footprint_ring,
+    const PitParams& params = PitParams{});
 
 // ---------- 3. 场地周边放坡设计（自动搜寻自然地面坡顶/坡脚交线） ----------
 struct SlopeGradingResult {

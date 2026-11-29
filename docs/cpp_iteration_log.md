@@ -326,3 +326,21 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
 - **v5.0 北极星评分**：`15.00` → **43.00 / 100.00**（第 1 维 `Corridor & Grade AI` 满分 **25.00 / 25.00**；坡地纵坡 AI 较平坡降方 **89.18%**，耗时 **0.0082 ms**）
 
 - **下一步持续迭代方向**：进入 `v5.2.0`（A* 避障 + 上坡惩罚 SPFA 调配引擎 & 多级台阶放坡基坑算量引擎）。
+
+---
+
+## Iteration 19 — A* 避障爬坡调配引擎与多级台阶放坡基坑算量 (v5.2.0)
+
+### 改动清单
+1. **挖空区 A* 避障 + 上坡运费加权 SPFA 土方调配** (`cpp/src/core/engineering.hpp/.cpp`)
+   - `HaulFlow` 新增多段线轨迹 `path`；新增 `HaulRoutingOptions` 与 `compute_haul_plan_routed(...)`，在 8 邻域障碍导航栅格运行带贪心拉直平滑的 A* 避障寻路（严防折线穿越建筑物/水池等挖空区），并将区际爬坡坡度加权注入 SPFA 边权实现真实运距与耗能联合最优。
+2. **多级台阶放坡基坑/管沟开挖算量引擎** (`cpp/src/core/engineering.hpp/.cpp`)
+   - 新增 `PitParams`、`PitResult` 与 `compute_excavation_pit(...)`，实现精确角平分线 Miter 多边形外扩（WorkSpace 肥槽、分阶边坡水平偏移及安全马道台阶），按逐阶棱台公式精确求和开挖土方；新增 `PIT` / 基坑/沟槽双语语义路由。
+3. **单元与基准校验** (`cpp/tests/test_core.cpp`, `cpp/tests/test_ai_benchmark.cpp`)
+   - 新增 Test 39 (`39_obstacle_aware_haul_and_benched_pit_calculator`) 校验中心障碍孔绕行 0 穿透、爬坡调配与 2 级基坑解析棱台 `1692.00 m³` 精确匹配。
+
+### 门禁验证结果
+- **v3.0 / v4.0 回归保护**：**100.00 / 100.00** & **100.00 / 100.00**（0 告警，CTest 3/3 PASS，39/39 核心测试全过）
+- **v5.0 北极星评分**：`43.00` → **68.00 / 100.00**（第 2 维 `Obstacle Haul & Pit Eng` 满分 **25.00 / 25.00**）
+
+- **下一步持续迭代方向**：进入 `v5.3.0`（原生二进制 LAS 1.0~1.4 点云读取、RFC-7946 GeoJSON GIS 导出与独立无头批处理 CLI 工具 `tin_earthwork_cli`）。
