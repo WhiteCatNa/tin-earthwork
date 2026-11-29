@@ -180,6 +180,22 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::RunCarbonBalance;
         return out;
     }
+    if (up == "STORAGE" || up == "POND" || up == "RESERVOIR") {
+        out.action = AssistantAction::RunStorageCurve;
+        return out;
+    }
+    if (up == "PAD" || up == "FFE" || up == "PADGRADE") {
+        out.action = AssistantAction::RunPadGrading;
+        return out;
+    }
+    if (up == "STAKEOUT" || up == "STAKE" || up == "LAYING") {
+        out.action = AssistantAction::RunStakeout;
+        return out;
+    }
+    if (up == "HELMERT" || up == "4PARAM") {
+        out.action = AssistantAction::RunHelmert;
+        return out;
+    }
     if (up == "DIAG" || up == "ANOMALY" || up == "CHECK" || up == "AI") {
         out.action = AssistantAction::RunDiagnostics;
         return out;
@@ -318,6 +334,10 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
     }
     if (up == "EXP_DEM" || up == "EXPORT_DEM" || up == "DEM_ASC") {
         out.action = AssistantAction::ExportDemAsc;
+        return out;
+    }
+    if (up == "EXP_STAKEOUT" || up == "EXPORT_STAKEOUT") {
+        out.action = AssistantAction::ExportStakeoutCsv;
         return out;
     }
     if (up == "IMPORT_LANDXML" || up == "IMP_XML") {
@@ -524,6 +544,30 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::ComputeHaul;
         return out;
     }
+    if (contains_any(lo, {"库容", "蓄水", "调蓄池", "水位曲线", "storage curve", "detention pond"})) {
+        out.action = AssistantAction::RunStorageCurve;
+        out.reply = "AI助手: 计算调蓄池水位-面积-库容曲线";
+        return out;
+    }
+    if (contains_any(lo, {"场坪", "正负零", "建筑平场", "building pad", "pad grading", "ffe"})) {
+        out.action = AssistantAction::RunPadGrading;
+        out.reply = "AI助手: 执行建筑场坪放坡与零平衡正负零优化";
+        return out;
+    }
+    if (contains_any(lo, {"导出放样", "export stakeout"})) {
+        out.action = AssistantAction::ExportStakeoutCsv;
+        return out;
+    }
+    if (contains_any(lo, {"放样", "桩号表", "stakeout"})) {
+        out.action = AssistantAction::RunStakeout;
+        out.reply = "AI助手: 生成施工放样坐标与高差指令清单";
+        return out;
+    }
+    if (contains_any(lo, {"四参数", "坐标配准", "坐标转换", "helmert", "4-param"})) {
+        out.action = AssistantAction::RunHelmert;
+        out.reply = "AI助手: 执行大地测量 Helmert 四参数最小二乘配准";
+        return out;
+    }
     if (contains_any(lo, {"放坡", "边坡", "坡脚", "坡顶", "slope grading", "daylight"})) {
         out.action = AssistantAction::ComputeSlope;
         // 识别如 "1:1.2 1:1.5" 或 "1.2 1.5"
@@ -682,9 +726,9 @@ std::vector<std::string> suggest_command_completions(const std::string& prefix) 
     static const char* kCommands[] = {
         "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH", "BISHOP", "BOXQUERY",
         "CALC", "CARBON", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "CORRIDOR", "DARK", "DAT",
-        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_DEM", "EXP_GEOJSON", "EXP_GLB", "EXP_REC", "FITPLANE", "FLEET", "GEOJSON", "GEOSTRATA", "GLB", "GRID", "H0", "HAUL",
-        "HELP", "HTMLRPT", "IMPORT_DEM", "IMPORT_LANDXML", "LANDXML", "LIGHT", "MEASURE", "MULTIBENCH", "OBJ", "OPT", "OUTLINE", "PARETO", "PIT", "PROFILE",
-        "QUERYPT", "REDO", "RUNOFF", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "STABILITY", "STL", "STORMWATER", "STRATA", "SWAP", "THIN", "UNCERT",
+        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_DEM", "EXP_GEOJSON", "EXP_GLB", "EXP_REC", "EXP_STAKEOUT", "FITPLANE", "FLEET", "GEOJSON", "GEOSTRATA", "GLB", "GRID", "H0", "HAUL",
+        "HELP", "HELMERT", "HTMLRPT", "IMPORT_DEM", "IMPORT_LANDXML", "LANDXML", "LIGHT", "MEASURE", "MULTIBENCH", "OBJ", "OPT", "OUTLINE", "PAD", "PARETO", "PIT", "PROFILE",
+        "QUERYPT", "REDO", "RUNOFF", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "STABILITY", "STAKEOUT", "STL", "STORAGE", "STORMWATER", "STRATA", "SWAP", "THIN", "UNCERT",
         "UNDO", "WALL", "ZE", "2D", "3D"
     };
     std::string up = upper_str(trim_str(prefix));

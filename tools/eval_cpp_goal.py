@@ -378,6 +378,71 @@ def compute_scores_v7(m: dict, ctest_ok: bool, warnings: int) -> dict:
     }
 
 
+def compute_scores_v8(m: dict, ctest_ok: bool, warnings: int) -> dict:
+    # 1. Detention Pond Storage Curve & Building Pad Grading Optimizer (25 pts)
+    s_st = 0.0
+    if m.get("has_storage_curve"):
+        s_st += 5.0
+        if m.get("storage_ok"):
+            s_st += 5.0
+        st_ms = float(m.get("storage_ms", 999.0))
+        if st_ms <= 15.0:
+            s_st += 2.0
+        elif st_ms <= 40.0:
+            s_st += round(2.0 * (40.0 - st_ms) / 25.0, 2)
+    s_pad = 0.0
+    if m.get("has_pad_grading"):
+        s_pad += 5.0
+        if m.get("pad_ok"):
+            s_pad += 5.0
+        pms = float(m.get("pad_ms", 999.0))
+        if pms <= 20.0:
+            s_pad += 3.0
+        elif pms <= 50.0:
+            s_pad += round(3.0 * (50.0 - pms) / 30.0, 2)
+    dim1 = round(s_st + s_pad, 2)
+
+    # 2. Geodetic Helmert 4-Parameter & Field Stakeout Sheet Export (25 pts)
+    s_hm = (5.0 if m.get("has_helmert") else 0.0) + (7.0 if m.get("helmert_ok") else 0.0)
+    s_sk = (5.0 if m.get("has_stakeout") else 0.0) + (8.0 if m.get("stakeout_ok") else 0.0)
+    dim2 = round(s_hm + s_sk, 2)
+
+    # 3. Multithreaded 250k-Pt Parallel Engine & 3D Cross-Section/Hillshade (20 pts)
+    t250 = float(m.get("tin_250k_total_ms", 9999.0))
+    if t250 <= 260.0:
+        s_250k = 12.0
+    elif t250 <= 520.0:
+        s_250k = round(12.0 * (520.0 - t250) / 260.0, 2)
+    else:
+        s_250k = 0.0
+    s_3d = 8.0 if m.get("has_3d_clip_and_hillshade") else 0.0
+    dim3 = round(s_250k + s_3d, 2)
+
+    # 4. Workstation v8 UI/UX & CLI Integration (20 pts)
+    s_ui7 = 8.0 if (m.get("ui_ok") and m.get("ui_has_v7_features") and ctest_ok) else 0.0
+    s_ui8 = 12.0 if m.get("ui_has_v8_features") else 0.0
+    dim4 = round(s_ui7 + s_ui8, 2)
+
+    # 5. Engineering Audit & v8 Recursive Iteration Proof (10 pts)
+    s_warn = 4.0 if warnings == 0 else max(0.0, 4.0 - 0.5 * warnings)
+    s_cross = 3.0 if ((CPP_DIR / "ITERATION_GOAL_V8.md").exists() and (CPP_DIR / "CMakeLists.txt").exists()) else 0.0
+    iter_rounds = 0
+    if ITER_LOG.exists():
+        txt = ITER_LOG.read_text(encoding="utf-8", errors="ignore")
+        iter_rounds = min(3, len(re.findall(r"v8\.[1-9]\d*\.\d+", txt)))
+    dim5 = round(s_warn + s_cross + float(iter_rounds), 2)
+
+    total = round(dim1 + dim2 + dim3 + dim4 + dim5, 2)
+    return {
+        "civil_site_storage_eng": dim1,
+        "survey_geodesy_stakeout": dim2,
+        "ultra_scale_parallel": dim3,
+        "workstation_v8_ux": dim4,
+        "engineering_audit_v8": dim5,
+        "total": total,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-build", action="store_true")
@@ -412,6 +477,7 @@ def main():
     scores_v5 = compute_scores_v5(metrics, ctest_ok, warnings)
     scores_v6 = compute_scores_v6(metrics, ctest_ok, warnings)
     scores_v7 = compute_scores_v7(metrics, ctest_ok, warnings)
+    scores_v8 = compute_scores_v8(metrics, ctest_ok, warnings)
 
     print("=" * 68)
     print("TIN-CASS-AI-UI v3.0 — Regression Guard Scorecard")
@@ -463,12 +529,22 @@ def main():
     print(f"5. Engineering & Iteration  : {scores_v7['engineering_audit_v7']:5.2f} / 10.00  (target >=  9.0)")
     print("-" * 68)
     print(f"TOTAL SCORE (v7.0)          : {scores_v7['total']:5.2f} / 100.00 (TARGET >= 96.00)")
+    print("=" * 68)
+    print("TIN-CASS-ULTRA v8.0 — Ultra-Scale Civil & Geodesy Scorecard")
+    print("=" * 68)
+    print(f"1. Storage & Building Pad   : {scores_v8['civil_site_storage_eng']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"2. Helmert 4P & Stakeout    : {scores_v8['survey_geodesy_stakeout']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"3. Parallel 250k & 3D Clip  : {scores_v8['ultra_scale_parallel']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"4. Ultra CASS v8.0 UI/UX    : {scores_v8['workstation_v8_ux']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"5. Engineering & Iteration  : {scores_v8['engineering_audit_v8']:5.2f} / 10.00  (target >=  9.0)")
+    print("-" * 68)
+    print(f"TOTAL SCORE (v8.0)          : {scores_v8['total']:5.2f} / 100.00 (TARGET >= 96.00)")
     print(f"Warnings (project src/tests): {warnings} | CTest: {'PASS' if ctest_ok else 'FAIL'}")
     print("Raw metrics:", json.dumps(metrics, ensure_ascii=False))
     print("=" * 68)
 
     if args.json_out:
-        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5, "scores_v6": scores_v6, "scores_v7": scores_v7}, indent=2), encoding="utf-8")
+        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5, "scores_v6": scores_v6, "scores_v7": scores_v7, "scores_v8": scores_v8}, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

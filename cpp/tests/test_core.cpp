@@ -1621,6 +1621,64 @@ int main(int argc, char** argv) {
         check_true(total_ms < k100kLimitMs, "100,489-pt true end-to-end TIN completes <= 200 ms");
     });
 
+    run_test("48_v8_storage_curve_and_building_pad_grading", [&]() {
+        // 1) 正四棱锥形库盆解析验证（底边点 z=10, 四角 z=20，V_full = (1/3) * A * H_avg 精确校验）
+        auto pond_pts = make_grid_points(21, 21, 5.0, [](double x, double y) {
+            double r = std::max(std::abs(x - 50.0), std::abs(y - 50.0)) / 50.0;
+            return 10.0 + 10.0 * r; // 中心10m，边缘20m
+        });
+        tin::TINEarthworkCalculator pcalc(20.0);
+        pcalc.add_points(pond_pts);
+        auto pres = pcalc.run_full_calculation();
+
+        auto st = tin::compute_storage_curve(pres, 21, 15000.0);
+        check_true(st.points.size() == 21 && st.max_storage_m3 > 25000.0,
+                   "Storage curve has 21 levels and substantial basin volume");
+        bool monotonic = true;
+        for (size_t i = 1; i < st.points.size(); ++i) {
+            if (st.points[i].storage_volume_m3 + 1e-6 < st.points[i - 1].storage_volume_m3 ||
+                st.points[i].flooded_area_m2 + 1e-6 < st.points[i - 1].flooded_area_m2) {
+                monotonic = false;
+            }
+        }
+        check_true(monotonic, "Storage curve area and volume increase monotonically with water level");
+        check_near(st.max_storage_m3, pres.total_fill, 1e-1,
+                   "Full-basin storage volume equals TIN fill below z=20m");
+        check_true(st.target_reached && st.target_water_level > 15.0 && st.target_water_level < 19.5,
+                   "Inverse target water level located within basin range");
+        check_true(st.elapsed_ms < 15.0, "Storage curve computation < 15 ms");
+
+        // 2) 斜坡地形建筑场坪自动零平衡正负零 + 外推放坡坡脚线验证
+        auto hill_pts = make_grid_points(15, 15, 10.0, [](double x, double y) {
+            return 20.0 + 0.08 * x + 0.04 * y;
+        });
+        tin::TINEarthworkCalculator hcalc(25.0);
+        hcalc.add_points(hill_pts);
+        hcalc.build_tin();
+        std::vector<tin::XY> pad_poly = {{45.0, 45.0}, {95.0, 45.0}, {95.0, 95.0}, {45.0, 95.0}};
+        tin::BuildingPadParams pp;
+        pp.auto_balance_ffe = true;
+        pp.cut_slope_ratio = 1.0;
+        pp.fill_slope_ratio = 1.5;
+        auto pad = tin::compute_building_pad_grading(hcalc, pad_poly, pp);
+
+        double moved = pad.total_cut_m3 + pad.total_fill_m3;
+        check_true(moved > 100.0 && std::abs(pad.net_volume_m3) / moved < 0.03,
+                   "Building pad auto_balance_ffe minimizes net cut/fill imbalance (<3%)");
+        check_true(pad.daylight_ring.size() >= 8 && pad.disturbed_area_m2 > pad.pad_area_m2,
+                   "Building pad generates valid outward daylight toe ring");
+        check_true(pad.elapsed_ms < 20.0, "Building pad grading completes < 20 ms");
+
+        check_true(tin::parse_engineering_intent("计算调蓄池库容曲线").action == tin::AssistantAction::RunStorageCurve,
+                   "Chinese storage curve intent");
+        check_true(tin::parse_engineering_intent("建筑场坪正负零放坡").action == tin::AssistantAction::RunPadGrading,
+                   "Chinese pad grading intent");
+        check_true(tin::parse_engineering_intent("STAKEOUT").action == tin::AssistantAction::RunStakeout,
+                   "Stakeout command");
+        check_true(tin::parse_engineering_intent("HELMERT").action == tin::AssistantAction::RunHelmert,
+                   "Helmert command");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

@@ -437,4 +437,58 @@ CarbonBalanceResult compute_carbon_and_borrow_balance(
     const HaulPlanResult* haul = nullptr,
     const CarbonAccountingParams& params = CarbonAccountingParams{});
 
+// v8.0: 调蓄池/库容-面积-水位曲线与建筑场坪放坡平场优化
+struct StorageCurvePoint {
+    double elevation = 0.0;
+    double flooded_area_m2 = 0.0;
+    double storage_volume_m3 = 0.0;
+};
+
+struct StorageCurveResult {
+    double z_min = 0.0;
+    double z_max = 0.0;
+    double max_storage_m3 = 0.0;
+    double max_flooded_area_m2 = 0.0;
+    double target_volume_m3 = 0.0;
+    double target_water_level = 0.0;
+    bool target_reached = false;
+    std::vector<StorageCurvePoint> points;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+StorageCurveResult compute_storage_curve(
+    const CalculationResult& result,
+    int levels = 21,
+    double target_volume_m3 = 0.0);
+
+struct BuildingPadParams {
+    double ffe_elevation = 0.0;
+    bool auto_balance_ffe = true;
+    double cut_slope_ratio = 1.0;
+    double fill_slope_ratio = 1.5;
+};
+
+struct BuildingPadResult {
+    double ffe_elevation = 0.0;
+    double pad_area_m2 = 0.0;
+    double disturbed_area_m2 = 0.0;
+    double pad_cut_m3 = 0.0;
+    double pad_fill_m3 = 0.0;
+    double slope_cut_m3 = 0.0;
+    double slope_fill_m3 = 0.0;
+    double total_cut_m3 = 0.0;
+    double total_fill_m3 = 0.0;
+    double net_volume_m3 = 0.0;
+    std::vector<XY> pad_ring;
+    std::vector<XY> daylight_ring;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+BuildingPadResult compute_building_pad_grading(
+    const TINEarthworkCalculator& calc,
+    const std::vector<XY>& pad_ring,
+    const BuildingPadParams& params = BuildingPadParams{});
+
 } // namespace tin

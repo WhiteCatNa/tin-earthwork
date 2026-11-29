@@ -2108,4 +2108,259 @@ CarbonBalanceResult compute_carbon_and_borrow_balance(
     return out;
 }
 
+StorageCurveResult compute_storage_curve(
+    const CalculationResult& result,
+    int levels,
+    double target_volume_m3) {
+
+    auto t0 = std::chrono::steady_clock::now();
+    StorageCurveResult out;
+    out.target_volume_m3 = std::max(0.0, target_volume_m3);
+
+    struct TriZ {
+        double z0, z1, z2;
+        double area;
+    };
+    std::vector<TriZ> tris;
+    tris.reserve(result.triangles.size());
+
+    double zmin = 1e30, zmax = -1e30;
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        double a = t.p0.z, b = t.p1.z, c = t.p2.z;
+        if (a > b) std::swap(a, b);
+        if (b > c) std::swap(b, c);
+        if (a > b) std::swap(a, b);
+        tris.push_back(TriZ{a, b, c, t.area});
+        zmin = std::min(zmin, a);
+        zmax = std::max(zmax, c);
+    }
+
+    if (tris.empty() || zmax <= zmin + 1e-6) {
+        out.summary = "无有效起伏地形三角面，无法计算调蓄库容曲线";
+        return out;
+    }
+
+    out.z_min = zmin;
+    out.z_max = zmax;
+
+    auto eval_flood = [&](double wl, double& area_sum, double& vol_sum) {
+        area_sum = 0.0;
+        vol_sum = 0.0;
+        for (const auto& tr : tris) {
+            if (wl <= tr.z0) continue;
+            if (wl >= tr.z2) {
+                area_sum += tr.area;
+                vol_sum += tr.area * (wl - (tr.z0 + tr.z1 + tr.z2) / 3.0);
+                continue;
+            }
+            if (wl <= tr.z1) {
+                double d1 = std::max(tr.z1 - tr.z0, 1e-9);
+                double d2 = std::max(tr.z2 - tr.z0, 1e-9);
+                double wet_a = tr.area * ((wl - tr.z0) / d1) * ((wl - tr.z0) / d2);
+                area_sum += wet_a;
+                vol_sum += wet_a * (wl - tr.z0) / 3.0;
+            } else {
+                double d0 = std::max(tr.z2 - tr.z0, 1e-9);
+                double d1 = std::max(tr.z2 - tr.z1, 1e-9);
+                double dry_a = tr.area * ((tr.z2 - wl) / d0) * ((tr.z2 - wl) / d1);
+                double dry_vol = dry_a * (tr.z2 - wl) / 3.0;
+                double full_diff = tr.area * (wl - (tr.z0 + tr.z1 + tr.z2) / 3.0);
+                area_sum += std::max(0.0, tr.area - dry_a);
+                vol_sum += std::max(0.0, full_diff + dry_vol);
+            }
+        }
+    };
+
+    int n_lv = std::clamp(levels, 5, 101);
+    out.points.reserve(static_cast<size_t>(n_lv));
+    for (int i = 0; i < n_lv; ++i) {
+        double frac = static_cast<double>(i) / static_cast<double>(n_lv - 1);
+        double wl = zmin + frac * (zmax - zmin);
+        double a = 0.0, v = 0.0;
+        eval_flood(wl, a, v);
+        out.points.push_back(StorageCurvePoint{wl, a, v});
+    }
+    out.max_flooded_area_m2 = out.points.back().flooded_area_m2;
+    out.max_storage_m3 = out.points.back().storage_volume_m3;
+
+    double target_v = (target_volume_m3 > 1e-6) ? target_volume_m3 : (0.35 * out.max_storage_m3);
+    out.target_volume_m3 = target_v;
+    if (target_v <= out.max_storage_m3 + 1e-6) {
+        out.target_reached = true;
+        double lo = zmin, hi = zmax;
+        for (int it = 0; it < 36; ++it) {
+            double mid = 0.5 * (lo + hi);
+            double a = 0.0, v = 0.0;
+            eval_flood(mid, a, v);
+            if (v >= target_v) hi = mid;
+            else lo = mid;
+        }
+        out.target_water_level = 0.5 * (lo + hi);
+    } else {
+        out.target_reached = false;
+        out.target_water_level = zmax;
+    }
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "调蓄池库容-面积曲线（高程 " << zmin << "~" << zmax << " m）：最大库容 "
+        << std::setprecision(1) << out.max_storage_m3 << " m³（淹没面 "
+        << out.max_flooded_area_m2 << " m²）；目标库容 " << out.target_volume_m3
+        << " m³ 对应设计水位 " << std::setprecision(3) << out.target_water_level << " m";
+    out.summary = oss.str();
+    return out;
+}
+
+BuildingPadResult compute_building_pad_grading(
+    const TINEarthworkCalculator& calc,
+    const std::vector<XY>& pad_ring,
+    const BuildingPadParams& params) {
+
+    auto t0 = std::chrono::steady_clock::now();
+    if (pad_ring.size() < 3) {
+        throw std::runtime_error("建筑场坪多边形至少需要 3 个顶点");
+    }
+
+    double s_area = signed_area(pad_ring);
+    double ccw_sign = (s_area >= 0.0) ? 1.0 : -1.0;
+
+    BuildingPadResult out;
+    out.pad_ring = pad_ring;
+    out.pad_area_m2 = std::abs(s_area);
+
+    double xmin = 1e30, ymin = 1e30, xmax = -1e30, ymax = -1e30;
+    for (const auto& p : pad_ring) {
+        xmin = std::min(xmin, p.x); xmax = std::max(xmax, p.x);
+        ymin = std::min(ymin, p.y); ymax = std::max(ymax, p.y);
+    }
+
+    const int n_grid = 28;
+    double dx = std::max((xmax - xmin) / n_grid, 1e-3);
+    double dy = std::max((ymax - ymin) / n_grid, 1e-3);
+    double cell_a = dx * dy;
+
+    struct PadCell { double gz; };
+    std::vector<PadCell> cells;
+    cells.reserve(n_grid * n_grid);
+
+    double gz_min = 1e30, gz_max = -1e30;
+    for (int r = 0; r < n_grid; ++r) {
+        double y = ymin + (r + 0.5) * dy;
+        for (int c = 0; c < n_grid; ++c) {
+            double x = xmin + (c + 0.5) * dx;
+            if (!point_in_ring(XY{x, y}, pad_ring)) continue;
+            auto [nat, des, ext] = calc.sample_surface(x, y, true);
+            (void)des;
+            (void)ext;
+            if (!std::isfinite(nat)) continue;
+            cells.push_back(PadCell{nat});
+            gz_min = std::min(gz_min, nat);
+            gz_max = std::max(gz_max, nat);
+        }
+    }
+    if (cells.empty()) {
+        throw std::runtime_error("场坪内部无法采样到有效原地面高程");
+    }
+    double cell_scale = out.pad_area_m2 / (static_cast<double>(cells.size()) * cell_a);
+    double eff_cell_a = cell_a * cell_scale;
+
+    struct EdgeSample {
+        double mx, my, nx, ny, seg_len, gz;
+    };
+    std::vector<EdgeSample> edges;
+    for (size_t i = 0; i < pad_ring.size(); ++i) {
+        XY p0 = pad_ring[i];
+        XY p1 = pad_ring[(i + 1) % pad_ring.size()];
+        double ex = p1.x - p0.x, ey = p1.y - p0.y;
+        double elen = std::hypot(ex, ey);
+        if (elen < 1e-6) continue;
+        // CCW 多边形的外法向为 (+ey, -ex) / elen
+        double nx = ccw_sign * (ey / elen);
+        double ny = ccw_sign * (-ex / elen);
+        int sub = std::clamp(static_cast<int>(std::ceil(elen / 2.5)), 2, 24);
+        double slen = elen / static_cast<double>(sub);
+        for (int s = 0; s < sub; ++s) {
+            double f = (static_cast<double>(s) + 0.5) / static_cast<double>(sub);
+            double mx = p0.x + ex * f;
+            double my = p0.y + ey * f;
+            auto [nat, des, ext] = calc.sample_surface(mx, my, true);
+            (void)des; (void)ext;
+            if (std::isfinite(nat)) {
+                edges.push_back(EdgeSample{mx, my, nx, ny, slen, nat});
+            }
+        }
+    }
+
+    double m_cut = std::max(0.1, params.cut_slope_ratio);
+    double m_fill = std::max(0.1, params.fill_slope_ratio);
+
+    auto eval_ffe = [&](double ffe, double& pad_c, double& pad_f, double& slp_c, double& slp_f) {
+        pad_c = pad_f = slp_c = slp_f = 0.0;
+        for (const auto& cell : cells) {
+            double dz = cell.gz - ffe;
+            if (dz > 0.0) pad_c += dz * eff_cell_a;
+            else pad_f += (-dz) * eff_cell_a;
+        }
+        for (const auto& ed : edges) {
+            double dz = ed.gz - ffe;
+            double m = (dz >= 0.0) ? m_cut : m_fill;
+            double w = std::abs(dz) * m;
+            // 沿外法向在坡脚中点处采样校核平均高差
+            auto [gz_out, d2, ext2] = calc.sample_surface(ed.mx + ed.nx * w * 0.5, ed.my + ed.ny * w * 0.5, true);
+            (void)d2; (void)ext2;
+            double h_eff = std::isfinite(gz_out) ? (0.5 * (std::abs(dz) + std::abs(gz_out - ffe))) : std::abs(dz);
+            double vol = 0.5 * h_eff * w * ed.seg_len;
+            if (dz >= 0.0) slp_c += vol;
+            else slp_f += vol;
+        }
+    };
+
+    double chosen_ffe = params.ffe_elevation;
+    if (params.auto_balance_ffe) {
+        double lo = gz_min - 4.0, hi = gz_max + 4.0;
+        for (int it = 0; it < 26; ++it) {
+            double mid = 0.5 * (lo + hi);
+            double pc = 0.0, pf = 0.0, sc = 0.0, sf = 0.0;
+            eval_ffe(mid, pc, pf, sc, sf);
+            double net = (pc + sc) - (pf + sf);
+            if (net > 0.0) lo = mid;
+            else hi = mid;
+        }
+        chosen_ffe = 0.5 * (lo + hi);
+    }
+
+    eval_ffe(chosen_ffe, out.pad_cut_m3, out.pad_fill_m3, out.slope_cut_m3, out.slope_fill_m3);
+    out.ffe_elevation = chosen_ffe;
+    out.total_cut_m3 = out.pad_cut_m3 + out.slope_cut_m3;
+    out.total_fill_m3 = out.pad_fill_m3 + out.slope_fill_m3;
+    out.net_volume_m3 = out.total_cut_m3 - out.total_fill_m3;
+
+    // 构建外放坡坡脚环线 daylight_ring
+    out.daylight_ring.reserve(edges.size());
+    for (const auto& ed : edges) {
+        double dz = ed.gz - chosen_ffe;
+        double m = (dz >= 0.0) ? m_cut : m_fill;
+        double w = std::abs(dz) * m;
+        out.daylight_ring.push_back(XY{ed.mx + ed.nx * w, ed.my + ed.ny * w});
+    }
+    out.disturbed_area_m2 = std::max(out.pad_area_m2, std::abs(signed_area(out.daylight_ring)));
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "建筑场坪放坡设计（FFE=" << std::setprecision(3) << out.ffe_elevation
+        << " m，场坪 " << std::setprecision(1) << out.pad_area_m2 << " m² / 扰动 "
+        << out.disturbed_area_m2 << " m²）：总挖方 " << out.total_cut_m3
+        << " m³（坡面 " << out.slope_cut_m3 << "），总填方 " << out.total_fill_m3
+        << " m³（坡面 " << out.slope_fill_m3 << "），净余缺 " << out.net_volume_m3 << " m³";
+    out.summary = oss.str();
+    return out;
+}
+
 } // namespace tin

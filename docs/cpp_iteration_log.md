@@ -627,3 +627,22 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
 | `v7.5.0` | 全栈 ASan+UBSan 审计 + 文档定稿 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | ASan+UBSan 4/4 PASS（21.47 s） |
 
 - **收官结论**：`TIN-CASS-BIM v7.0` 全周期圆满收官，`v3.0 / v4.0 / v5.0 / v6.0 / v7.0` 五大北极星榜单全部稳居 **100.00 / 100.00** 满分。
+
+---
+
+## Iteration 34 — TIN-CASS-ULTRA v8.0 北极星创立、调蓄池库容曲线与建筑场坪放坡优化 (v8.1.0)
+
+- **改进与新增内容**：
+  - **创立 v8.0 北极星目标与第六榜自动评测体系（`cpp/ITERATION_GOAL_V8.md`、`tools/eval_cpp_goal.py`）**：
+    - 设立 `TIN-CASS-ULTRA v8.0 — Ultra-Scale Civil & Geodesy Scorecard`（目标 `>= 96.00 / 100.00`，同步守护 `v3.0~v7.0` 五榜均 100.00）；
+    - 新增 `compute_scores_v8` 量化检验调蓄库容反演、建筑场坪平场、Helmert 四参数、施工放样表、25 万点多线程算量与 3D 实时剖切/地貌阴影。
+  - **调蓄池/库容-面积-水位曲线与逆向设计水位反演（`cpp/src/core/engineering.hpp`、`cpp/src/core/engineering.cpp`）**：
+    - 新增 `compute_storage_curve`：按三角面三顶点高程四档解析积分湿润面积 `A(z)` 与水体库容 `V(z)`，支持二分法反演给定目标库容下的设计水位 `target_water_level`。
+  - **建筑场坪放坡与零平衡正负零 (FFE) 优化（`cpp/src/core/engineering.hpp`、`cpp/src/core/engineering.cpp`）**：
+    - 新增 `compute_building_pad_grading`：沿场坪多边形采样与外法向按挖/填放坡坡率外推坡脚环线 `daylight_ring`，联立统计场地内方量与坡面方量并支持零平衡 `auto_balance_ffe` 自动搜索。
+  - **AI 指令扩展与单测基准（`ai_assistant.hpp/.cpp`、`app.cpp`、`test_core.cpp`、`test_ai_benchmark.cpp`）**：
+    - 注册 `STORAGE`、`PAD`、`STAKEOUT`、`HELMERT`、`EXP_STAKEOUT` 及中文指令解析；新增 Test 48 验证四棱锥库盆精确解析积分、斜坡场坪净零平场（不平衡 `< 3%`）及双语意图。
+- **实测效果**：
+  - `Warnings (project src/tests): 0 | CTest: PASS`（48/48 核心单测 + UI + 基准 + CLI 冒烟全过）；
+  - `storage_ms = 0.37 ms`、`pad_ms = 0.25 ms`（远优于 `15 ms` / `20 ms` 目标），`v3.0~v7.0` 全部 **100.00 / 100.00**，`v8.0` 首阶段达到 **40.00 / 100.00**（第 1 维满分 **25.00 / 25.00**）。
+- **下一步持续迭代方向**：进入 `v8.2.0`（闭式最小二乘二维 Helmert 四参数配准 + 施工放样清单提取与 UTF-8 BOM CSV 导出）。

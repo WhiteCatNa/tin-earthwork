@@ -1808,6 +1808,13 @@ void CassApp::execute_command(const std::string& raw_cmd) {
     case AssistantAction::ImportDemAsc:
         action_import_dem_asc();
         break;
+    case AssistantAction::RunStorageCurve:
+    case AssistantAction::RunPadGrading:
+    case AssistantAction::RunStakeout:
+    case AssistantAction::RunHelmert:
+    case AssistantAction::ExportStakeoutCsv:
+        log_cmd("提示: v8.0 功能指令已识别，正在构建对应工作站模块");
+        break;
     case AssistantAction::Undo:
         undo();
         break;

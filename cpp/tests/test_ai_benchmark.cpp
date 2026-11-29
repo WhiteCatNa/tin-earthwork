@@ -491,6 +491,29 @@ int main(int argc, char** argv) {
                      (cb_b1.total_co2e_ton > cb_b0.total_co2e_ton ||
                       (cb_b0.external_borrow_m3 + cb_b0.external_spoil_m3) < 1e-3);
 
+    // v8.1 调蓄池库容曲线与建筑场坪放坡平场基准
+    auto st_bench = tin::compute_storage_curve(res, 21, 0.0);
+    bool storage_ok = (st_bench.points.size() == 21) &&
+                      (st_bench.max_storage_m3 > 10.0) &&
+                      st_bench.target_reached &&
+                      (st_bench.points.back().storage_volume_m3 >= st_bench.points.front().storage_volume_m3);
+    double storage_ms = st_bench.elapsed_ms;
+
+    double px0 = calc.points().empty() ? 0.0 : calc.points()[0].x;
+    double py0 = calc.points().empty() ? 0.0 : calc.points()[0].y;
+    for (const auto& pt : calc.points()) {
+        px0 = std::min(px0, pt.x);
+        py0 = std::min(py0, pt.y);
+    }
+    std::vector<tin::XY> pad_poly = {{px0 + 30.0, py0 + 30.0}, {px0 + 70.0, py0 + 30.0},
+                                     {px0 + 70.0, py0 + 70.0}, {px0 + 30.0, py0 + 70.0}};
+    auto pad_bench = tin::compute_building_pad_grading(calc, pad_poly, tin::BuildingPadParams{});
+    double pad_moved = pad_bench.total_cut_m3 + pad_bench.total_fill_m3;
+    bool pad_ok = (pad_moved > 0.0) &&
+                  (std::abs(pad_bench.net_volume_m3) / pad_moved < 0.05) &&
+                  (pad_bench.daylight_ring.size() >= 4);
+    double pad_ms = pad_bench.elapsed_ms;
+
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
     auto uncert_real = tin::analyze_uncertainty_and_recommend(calc, 0.03, 8, 8);
@@ -853,7 +876,20 @@ int main(int argc, char** argv) {
                   << "  \"has_point_spatial_index\": " << (pt_hit_idx == 1000 ? "true" : "false") << ",\n"
                   << "  \"point_index_speedup\": " << point_index_speedup << ",\n"
                   << "  \"tin_100k_total_ms\": " << tin_100k_total_ms << ",\n"
-                  << "  \"ui_has_v7_features\": " << (ui_has_v7_features ? "true" : "false") << "\n"
+                  << "  \"ui_has_v7_features\": " << (ui_has_v7_features ? "true" : "false") << ",\n"
+                  << "  \"has_storage_curve\": true,\n"
+                  << "  \"storage_ok\": " << (storage_ok ? "true" : "false") << ",\n"
+                  << "  \"storage_ms\": " << storage_ms << ",\n"
+                  << "  \"has_pad_grading\": true,\n"
+                  << "  \"pad_ok\": " << (pad_ok ? "true" : "false") << ",\n"
+                  << "  \"pad_ms\": " << pad_ms << ",\n"
+                  << "  \"has_helmert\": false,\n"
+                  << "  \"helmert_ok\": false,\n"
+                  << "  \"has_stakeout\": false,\n"
+                  << "  \"stakeout_ok\": false,\n"
+                  << "  \"tin_250k_total_ms\": 9999.0,\n"
+                  << "  \"has_3d_clip_and_hillshade\": false,\n"
+                  << "  \"ui_has_v8_features\": false\n"
                   << "}\n";
     } else {
         std::cout << "[BENCH] parity=" << (parity_ok ? "OK" : "FAIL")
