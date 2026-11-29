@@ -421,6 +421,52 @@ int main(int argc, char** argv) {
                                  ? (lin_us_1000 / idx_us)
                                  : 0.0;
 
+    // v7.3 O(1) CSR PointSpatialIndex (OSNAP) 加速比 & 100,489 点 (317x317) 真全流程性能
+    tin::PointSpatialIndex pt_idx;
+    pt_idx.build(pts_50k);
+    auto pq0 = std::chrono::steady_clock::now();
+    int pt_hit_idx = 0;
+    for (const auto& q : queries) {
+        if (pt_idx.nearest_within(q.x, q.y, 1.5).has_value()) ++pt_hit_idx;
+    }
+    auto pq1 = std::chrono::steady_clock::now();
+    double pt_idx_us = std::chrono::duration<double, std::micro>(pq1 - pq0).count();
+
+    auto pl0 = std::chrono::steady_clock::now();
+    int pt_hit_lin = 0;
+    for (size_t qi = 0; qi < 50; ++qi) {
+        const auto& q = queries[qi];
+        double best_d2 = 1.5 * 1.5;
+        int best_i = -1;
+        for (int pi = 0; pi < static_cast<int>(pts_50k.size()); ++pi) {
+            double dx = pts_50k[static_cast<size_t>(pi)].x - q.x;
+            double dy = pts_50k[static_cast<size_t>(pi)].y - q.y;
+            double d2 = dx * dx + dy * dy;
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                best_i = pi;
+            }
+        }
+        if (best_i >= 0) ++pt_hit_lin;
+    }
+    auto pl1 = std::chrono::steady_clock::now();
+    double pt_lin_us_1000 = std::chrono::duration<double, std::micro>(pl1 - pl0).count() * 20.0;
+    double point_index_speedup = (pt_idx_us > 1e-3 && pt_hit_idx == 1000 && pt_hit_lin == 50)
+                                     ? (pt_lin_us_1000 / pt_idx_us)
+                                     : 0.0;
+
+    auto pts_100k = make_grid_points(317, 317, 1.0, [](double x, double y) {
+        return 30.0 + 0.025 * x - 0.015 * y + 0.9 * std::sin(x * 0.04) * std::cos(y * 0.03);
+    });
+    auto tk100_0 = std::chrono::steady_clock::now();
+    tin::TINEarthworkCalculator calc100k(31.0);
+    calc100k.add_points(pts_100k);
+    auto r100k = calc100k.run_full_calculation();
+    auto tk100_1 = std::chrono::steady_clock::now();
+    double tin_100k_total_ms = (r100k.triangle_count > 195000)
+                                   ? std::chrono::duration<double, std::milli>(tk100_1 - tk100_0).count()
+                                   : 9999.0;
+
     // v7.1 流域排洪水力设计与借弃土绿色碳核算基准
     auto sw_b0 = tin::compute_watershed_stormwater(res);
     tin::StormwaterParams sw_hp;
@@ -786,9 +832,9 @@ int main(int argc, char** argv) {
                   << "  \"stormwater_ms\": " << stormwater_ms << ",\n"
                   << "  \"has_carbon_balance\": true,\n"
                   << "  \"carbon_ok\": " << (carbon_ok ? "true" : "false") << ",\n"
-                  << "  \"has_point_spatial_index\": false,\n"
-                  << "  \"point_index_speedup\": 0.0,\n"
-                  << "  \"tin_100k_total_ms\": 9999.0,\n"
+                  << "  \"has_point_spatial_index\": " << (pt_hit_idx == 1000 ? "true" : "false") << ",\n"
+                  << "  \"point_index_speedup\": " << point_index_speedup << ",\n"
+                  << "  \"tin_100k_total_ms\": " << tin_100k_total_ms << ",\n"
                   << "  \"ui_has_v7_features\": false\n"
                   << "}\n";
     } else {

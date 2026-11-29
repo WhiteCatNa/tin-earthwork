@@ -145,6 +145,10 @@ private:
     const CalculationResult* indexed_result_ = nullptr;
     size_t indexed_tri_count_ = 0;
     double indexed_elapsed_ms_ = -1.0;
+
+    PointSpatialIndex pt_index_;
+    const SurveyPoint* indexed_pts_ptr_ = nullptr;
+    size_t indexed_pts_count_ = 0;
 };
 
 // 渲染右侧「纵断面图」独立 GPU 交互图窗

@@ -62,4 +62,22 @@ private:
     std::vector<int> cell_items_;
 };
 
+// O(1) 紧凑 CSR 网格测点捕捉与最近邻查询索引（v7.0 十万点级 OSNAP 零卡顿）
+class PointSpatialIndex {
+public:
+    void build(const std::vector<SurveyPoint>& pts, int target_grid_dim = 0);
+    std::optional<int> nearest_within(double x, double y, double radius_m) const;
+    bool empty() const { return count_ == 0; }
+    size_t point_count() const { return count_; }
+
+private:
+    const std::vector<SurveyPoint>* owner_ = nullptr;
+    double xmin_ = 0.0, ymin_ = 0.0, xmax_ = 0.0, ymax_ = 0.0;
+    double inv_dx_ = 1.0, inv_dy_ = 1.0;
+    int nx_ = 1, ny_ = 1;
+    size_t count_ = 0;
+    std::vector<int> cell_offsets_;
+    std::vector<int> cell_items_;
+};
+
 } // namespace tin

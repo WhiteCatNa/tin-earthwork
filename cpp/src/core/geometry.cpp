@@ -490,4 +490,88 @@ std::optional<TriangleHit> TriangleSpatialIndex::locate(double x, double y) cons
     return std::nullopt;
 }
 
+void PointSpatialIndex::build(const std::vector<SurveyPoint>& pts, int target_grid_dim) {
+    owner_ = &pts;
+    count_ = pts.size();
+    cell_offsets_.clear();
+    cell_items_.clear();
+    if (count_ == 0) return;
+
+    xmin_ = xmax_ = pts[0].x;
+    ymin_ = ymax_ = pts[0].y;
+    for (const auto& p : pts) {
+        xmin_ = std::min(xmin_, p.x);
+        xmax_ = std::max(xmax_, p.x);
+        ymin_ = std::min(ymin_, p.y);
+        ymax_ = std::max(ymax_, p.y);
+    }
+
+    int dim = (target_grid_dim > 0)
+        ? std::clamp(target_grid_dim, 8, 256)
+        : std::clamp(static_cast<int>(std::sqrt(static_cast<double>(count_) * 0.5)), 8, 256);
+    nx_ = dim;
+    ny_ = dim;
+    double dx = std::max(xmax_ - xmin_, 1e-3);
+    double dy = std::max(ymax_ - ymin_, 1e-3);
+    inv_dx_ = static_cast<double>(nx_) / dx;
+    inv_dy_ = static_cast<double>(ny_) / dy;
+
+    const size_t num_cells = static_cast<size_t>(nx_) * ny_;
+    std::vector<int> counts(num_cells, 0);
+    for (size_t i = 0; i < count_; ++i) {
+        int cx = std::clamp(static_cast<int>(std::floor((pts[i].x - xmin_) * inv_dx_)), 0, nx_ - 1);
+        int cy = std::clamp(static_cast<int>(std::floor((pts[i].y - ymin_) * inv_dy_)), 0, ny_ - 1);
+        ++counts[static_cast<size_t>(cy) * nx_ + cx];
+    }
+
+    cell_offsets_.assign(num_cells + 1, 0);
+    for (size_t i = 0; i < num_cells; ++i) {
+        cell_offsets_[i + 1] = cell_offsets_[i] + counts[i];
+    }
+    cell_items_.assign(static_cast<size_t>(cell_offsets_.back()), -1);
+    std::vector<int> cursor = cell_offsets_;
+
+    for (size_t i = 0; i < count_; ++i) {
+        int cx = std::clamp(static_cast<int>(std::floor((pts[i].x - xmin_) * inv_dx_)), 0, nx_ - 1);
+        int cy = std::clamp(static_cast<int>(std::floor((pts[i].y - ymin_) * inv_dy_)), 0, ny_ - 1);
+        size_t cell = static_cast<size_t>(cy) * nx_ + cx;
+        cell_items_[static_cast<size_t>(cursor[cell]++)] = static_cast<int>(i);
+    }
+}
+
+std::optional<int> PointSpatialIndex::nearest_within(double x, double y, double radius_m) const {
+    if (!owner_ || count_ == 0 || radius_m <= 0.0) return std::nullopt;
+    if (x < xmin_ - radius_m || x > xmax_ + radius_m || y < ymin_ - radius_m || y > ymax_ + radius_m) {
+        return std::nullopt;
+    }
+
+    int c0 = std::clamp(static_cast<int>(std::floor((x - radius_m - xmin_) * inv_dx_)), 0, nx_ - 1);
+    int c1 = std::clamp(static_cast<int>(std::floor((x + radius_m - xmin_) * inv_dx_)), 0, nx_ - 1);
+    int r0 = std::clamp(static_cast<int>(std::floor((y - radius_m - ymin_) * inv_dy_)), 0, ny_ - 1);
+    int r1 = std::clamp(static_cast<int>(std::floor((y + radius_m - ymin_) * inv_dy_)), 0, ny_ - 1);
+
+    const auto& pts = *owner_;
+    double best_d2 = radius_m * radius_m;
+    int best_idx = -1;
+
+    for (int r = r0; r <= r1; ++r) {
+        for (int c = c0; c <= c1; ++c) {
+            size_t cell = static_cast<size_t>(r) * nx_ + c;
+            int start = cell_offsets_[cell];
+            int end = cell_offsets_[cell + 1];
+            for (int k = start; k < end; ++k) {
+                int pi = cell_items_[static_cast<size_t>(k)];
+                double dx = pts[static_cast<size_t>(pi)].x - x;
+                double dy = pts[static_cast<size_t>(pi)].y - y;
+                double d2 = dx * dx + dy * dy;
+                if (d2 < best_d2) {
+                    best_d2 = d2;
+                    best_idx = pi;
+                }
+            }
+        }
+    }
+    return (best_idx >= 0) ? std::optional<int>(best_idx) : std::nullopt;
+}
+
 } // namespace tin

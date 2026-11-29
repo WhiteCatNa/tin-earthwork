@@ -67,7 +67,7 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
     norm[s2] = {50.0, 200.0};
 
     // 空间蛇形网格排序：相邻插入点在平面上高度局域，保证三角形行走 Locate 仅需 O(1) 步
-    const int G = std::clamp(static_cast<int>(std::sqrt(static_cast<double>(n))), 4, 256);
+    const int G = std::clamp(static_cast<int>(std::sqrt(static_cast<double>(n))), 4, 2048);
     struct SortItem {
         int cell_key;
         int gy;
@@ -123,7 +123,7 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
         // 1. 从 last_tri 出发进行 O(1) 期望步数的方向行走定位包含 pt 的三角形
         int cur = last_tri;
         int steps = 0;
-        const int max_steps = std::min<int>(512, static_cast<int>(tris.size()) + 16);
+        const int max_steps = std::min<int>(2048, static_cast<int>(tris.size()) + 16);
         bool located = false;
         while (steps < max_steps) {
             const LTri& t = tris[static_cast<size_t>(cur)];

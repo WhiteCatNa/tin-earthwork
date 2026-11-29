@@ -561,3 +561,24 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - `Warnings (project src/tests): 0 | CTest: PASS`（46/46 核心单测 + UI + 基准 + CLI 冒烟全过）；
   - **`v3.0 = 100.00`、`v4.0 = 100.00`、`v5.0 = 100.00`、`v6.0 = 100.00`** 四旧榜重回全满分，`v7.0` 升至 **67.00 / 100.00**（第 1 维 + 第 2 维双 **25.00 / 25.00** 满分，`tin_ms = 1.18 ms`、`tin_10k_ms = 8.72 ms`、`tin_50k_ms = 6.26 ms`、`stormwater_ms = 0.36 ms`）。
 - **下一步持续迭代方向**：进入 `v7.3.0`（`O(1)` CSR `PointSpatialIndex` OSNAP 捕捉加速 + 2D 视锥裁剪 + `100,489` 测点 `317×317` ~20 万三角面真全流程提速与压测）。
+
+---
+
+## Iteration 31 — O(1) PointSpatialIndex、2D 视锥裁剪与十万点级真全流程加速 (v7.3.0)
+
+- **改进与新增内容**：
+  - **紧凑 CSR `PointSpatialIndex` 点捕捉加速器（`cpp/src/core/geometry.hpp`、`cpp/src/core/geometry.cpp`）**：
+    - 新增 `PointSpatialIndex::build` / `nearest_within`，以自适应均匀 CSR 网格在 `O(1)` 邻域内检索最近实测点，50k 规模较线性扫描提速 **975.99×**（远超 `>= 20×` 目标）。
+  - **`CadCanvas` 全交互 `O(1)` 化与 2D 视锥世界包围盒裁剪（`cpp/src/ui/cad_canvas.hpp`、`cpp/src/ui/cad_canvas.cpp`）**：
+    - 在 `find_snap_point` 接入缓存化 `PointSpatialIndex`，在 `QueryPoint` 接入 `TriangleSpatialIndex::locate`；
+    - 为挖填填色三角面、TIN 线框、零填挖线与测点散点新增 `[w_min, w_max]` 视锥快速剔除。
+  - **十万点级构网与零冗余直通加速（`cpp/src/core/delaunay.cpp`、`cpp/src/core/calculator.cpp`）**：
+    - 解除 `build_delaunay` 蛇形栅格 `G=256` 封顶（升至 `2048`）并将 `max_steps` 提至 `2048`，消除 `317×317` 跨带行走退化；
+    - `TINEarthworkCalculator::triangulate_design` 在无特征线常见场景启用零拷贝直通路径，省去三份 10 万 `SurveyPoint` 复制。
+  - **单测与基准校验（`cpp/tests/test_core.cpp`、`cpp/tests/test_ai_benchmark.cpp`）**：
+    - 新增 Test `47_v7_point_spatial_index_and_100k_mega_terrain`，验证 50,176 点 `PointSpatialIndex` 与暴力搜索 50 次 100% 一致，并完成 `100,489` 点（`317×317`、`199,712` 三角面）端到端全流程校验。
+- **实测效果**：
+  - `Warnings (project src/tests): 0 | CTest: PASS`（47/47 核心单测全绿）；
+  - `100,489` 点真全流程 `add_points + run_full_calculation` 实测耗时 **194.97 ms**（满足 `<= 200 ms`），`PointSpatialIndex` 加速比 **975.99×**；
+  - 五榜评分：`v3.0 = 100.00`、`v4.0 = 100.00`、`v5.0 = 100.00`、`v6.0 = 100.00`、`v7.0 = 88.00`（第 3 维满分 **20.00 / 20.00**）。
+- **下一步持续迭代方向**：进入 `v7.4.0`（Tab 6 排洪水力边沟断面与碳排 ESG 分解、LandXML/DEM 导入与 GLB/DEM 导出菜单、HTML 报告升级与 CLI v7 扩展，冲击五榜全 **100.00 / 100.00**）。

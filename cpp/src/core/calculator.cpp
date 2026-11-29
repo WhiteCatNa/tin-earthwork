@@ -237,15 +237,6 @@ void TINEarthworkCalculator::triangulate_design(
     }
     origin_ = {ox, oy};
 
-    std::vector<SurveyPoint> base_local;
-    base_local.reserve(uniq.size());
-    for (int idx : uniq) {
-        SurveyPoint pt = points_[idx];
-        pt.x -= ox;
-        pt.y -= oy;
-        base_local.push_back(std::move(pt));
-    }
-
     std::vector<Breakline> local_bl;
     breakline_polylines_.clear();
     for (const auto& bl : breaklines_) {
@@ -265,34 +256,65 @@ void TINEarthworkCalculator::triangulate_design(
         local_bl.push_back(std::move(copy));
     }
 
-    auto cdt = build_constrained_delaunay(base_local, local_bl, DUPLICATE_TOL);
-    out_pts.clear();
-    out_pts.reserve(cdt.all_points.size());
-    out_local.clear();
-    out_local.reserve(cdt.all_points.size());
     extra_points_.clear();
+    out_pts.clear();
+    out_local.clear();
+    std::vector<double> nat_z, des_z;
+    std::vector<TriIndex> simplices_raw;
 
-    std::vector<double> nat_z(cdt.all_points.size()), des_z(cdt.all_points.size());
-    for (size_t i = 0; i < cdt.all_points.size(); ++i) {
-        SurveyPoint gp = cdt.all_points[i];
-        out_local.push_back({gp.x, gp.y});
-        gp.x += ox;
-        gp.y += oy;
-        if (static_cast<int>(i) >= cdt.base_point_count) {
-            if (!gp.has_design_z) {
-                gp.design_z = design_plane_.has_value() ? design_plane_->elevation(gp.x, gp.y) : design_elevation_;
-                gp.delta_z = gp.z - gp.design_z;
-            }
-            extra_points_.push_back(gp);
+    if (local_bl.empty()) {
+        // 零冗余拷贝直通路径：十万点级构网直接从 uniq 一次填充并调用 build_delaunay
+        const size_t nu = uniq.size();
+        out_pts.reserve(nu);
+        out_local.reserve(nu);
+        nat_z.resize(nu);
+        des_z.resize(nu);
+        for (size_t i = 0; i < nu; ++i) {
+            const SurveyPoint& gp = points_[static_cast<size_t>(uniq[i])];
+            out_local.push_back({gp.x - ox, gp.y - oy});
+            nat_z[i] = gp.z;
+            des_z[i] = gp.design_z;
+            out_pts.push_back(gp);
         }
-        nat_z[i] = gp.z;
-        des_z[i] = gp.design_z;
-        out_pts.push_back(std::move(gp));
+        simplices_raw = build_delaunay(out_local);
+    } else {
+        std::vector<SurveyPoint> base_local;
+        base_local.reserve(uniq.size());
+        for (int idx : uniq) {
+            SurveyPoint pt = points_[idx];
+            pt.x -= ox;
+            pt.y -= oy;
+            base_local.push_back(std::move(pt));
+        }
+
+        auto cdt = build_constrained_delaunay(base_local, local_bl, DUPLICATE_TOL);
+        out_pts.reserve(cdt.all_points.size());
+        out_local.reserve(cdt.all_points.size());
+        nat_z.resize(cdt.all_points.size());
+        des_z.resize(cdt.all_points.size());
+        for (size_t i = 0; i < cdt.all_points.size(); ++i) {
+            SurveyPoint gp = std::move(cdt.all_points[i]);
+            out_local.push_back({gp.x, gp.y});
+            gp.x += ox;
+            gp.y += oy;
+            if (static_cast<int>(i) >= cdt.base_point_count) {
+                if (!gp.has_design_z) {
+                    gp.design_z = design_plane_.has_value() ? design_plane_->elevation(gp.x, gp.y) : design_elevation_;
+                    gp.delta_z = gp.z - gp.design_z;
+                }
+                extra_points_.push_back(gp);
+            }
+            nat_z[i] = gp.z;
+            des_z[i] = gp.design_z;
+            out_pts.push_back(std::move(gp));
+        }
+        simplices_raw = std::move(cdt.simplices);
     }
 
     // 过滤超长外缘三角形
     out_tris.clear();
-    for (const auto& t : cdt.simplices) {
+    out_tris.reserve(simplices_raw.size());
+    for (const auto& t : simplices_raw) {
         if (max_edge_length_ > 0.0) {
             const XY& a = out_local[t.a];
             const XY& b = out_local[t.b];

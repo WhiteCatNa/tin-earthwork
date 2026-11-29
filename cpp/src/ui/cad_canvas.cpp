@@ -218,6 +218,14 @@ std::optional<SurveyPoint> CadCanvas::find_snap_point(
     const ImVec2& mouse, const std::vector<SurveyPoint>& pts,
     const ImVec2& origin, const ImVec2& size, float radius_px) const {
     if (!osnap_enabled || pts.empty()) return std::nullopt;
+    if (!pt_index_.empty() && indexed_pts_ptr_ == pts.data() && pt_index_.point_count() == pts.size()) {
+        XY mw = screen_to_world(mouse, origin, size);
+        double rad_m = static_cast<double>(radius_px) / std::max(px_per_m_, 1e-9);
+        if (auto idx = pt_index_.nearest_within(mw.x, mw.y, rad_m)) {
+            return pts[static_cast<size_t>(*idx)];
+        }
+        return std::nullopt;
+    }
     float best_d2 = radius_px * radius_px;
     std::optional<SurveyPoint> best;
     for (const auto& p : pts) {
@@ -302,6 +310,16 @@ void CadCanvas::render(const ProjectData& project,
         indexed_result_ = nullptr;
         indexed_tri_count_ = 0;
         indexed_elapsed_ms_ = -1.0;
+    }
+    if (!project.points.empty()) {
+        if (indexed_pts_ptr_ != project.points.data() || indexed_pts_count_ != project.points.size()) {
+            pt_index_.build(project.points);
+            indexed_pts_ptr_ = project.points.data();
+            indexed_pts_count_ = project.points.size();
+        }
+    } else if (indexed_pts_count_ != 0) {
+        indexed_pts_ptr_ = nullptr;
+        indexed_pts_count_ = 0;
     }
     bool hovered = ImGui::IsItemHovered();
     ImGuiIO& io = ImGui::GetIO();
@@ -394,29 +412,14 @@ void CadCanvas::render(const ProjectData& project,
             XY pt = snapped.has_value() ? XY{snapped->x, snapped->y} : screen_to_world(mouse, view_origin, view_size);
             if (tool == CadToolMode::QueryPoint) {
                 if (result != nullptr) {
-                    for (const auto& t : result->triangles) {
-                        if (t.is_boundary || t.area <= 1e-12) continue;
-                        if (!point_in_tri_xy(pt.x, pt.y, t)) continue;
-                        double det = (t.p1.y - t.p2.y) * (t.p0.x - t.p2.x) +
-                                     (t.p2.x - t.p1.x) * (t.p0.y - t.p2.y);
-                        if (std::abs(det) <= 1e-18) continue;
-                        double u = ((t.p1.y - t.p2.y) * (pt.x - t.p2.x) + (t.p2.x - t.p1.x) * (pt.y - t.p2.y)) / det;
-                        double v = ((t.p2.y - t.p0.y) * (pt.x - t.p2.x) + (t.p0.x - t.p2.x) * (pt.y - t.p2.y)) / det;
-                        double w = 1.0 - u - v;
-                        double nat_z = u * t.p0.z + v * t.p1.z + w * t.p2.z;
-                        double des_z = u * t.p0.design_z + v * t.p1.design_z + w * t.p2.design_z;
-                        double dx1 = t.p1.x - t.p0.x, dy1 = t.p1.y - t.p0.y, dz1 = t.p1.z - t.p0.z;
-                        double dx2 = t.p2.x - t.p0.x, dy2 = t.p2.y - t.p0.y, dz2 = t.p2.z - t.p0.z;
-                        double gx = (dz1 * dy2 - dz2 * dy1) / det;
-                        double gy = (dx1 * dz2 - dx2 * dz1) / det;
-                        query_pins.push_back(ElevationPin{pt, nat_z, des_z, std::hypot(gx, gy) * 100.0});
+                    if (auto hit = tri_index_.locate(pt.x, pt.y)) {
+                        query_pins.push_back(ElevationPin{pt, hit->nat_z, hit->des_z, hit->slope_pct});
                         if (callbacks.on_status_hint) {
                             char msg[128];
                             std::snprintf(msg, sizeof(msg), "点查高程: Z=%.2fm, 设计=%.2fm (%+.2fm)",
-                                          nat_z, des_z, nat_z - des_z);
+                                          hit->nat_z, hit->des_z, hit->nat_z - hit->des_z);
                             callbacks.on_status_hint(msg);
                         }
-                        break;
                     }
                 }
             } else if (tool == CadToolMode::PickProfile) {
@@ -519,6 +522,16 @@ void CadCanvas::render(const ProjectData& project,
         dl->AddLine(ImVec2(view_origin.x, s0.y), ImVec2(view_end.x, s0.y), grid_col, 1.0f);
     }
 
+    // 视锥世界坐标 AABB 快速剔除（保障 10 万+面片缩放/漫游流畅）
+    auto tri_in_view = [&](const Triangle& t) -> bool {
+        double tx0 = std::min({t.p0.x, t.p1.x, t.p2.x});
+        double tx1 = std::max({t.p0.x, t.p1.x, t.p2.x});
+        if (tx1 < w_min.x || tx0 > w_max.x) return false;
+        double ty0 = std::min({t.p0.y, t.p1.y, t.p2.y});
+        double ty1 = std::max({t.p0.y, t.p1.y, t.p2.y});
+        return ty1 >= w_min.y && ty0 <= w_max.y;
+    };
+
     // 1. 专题底图填色（挖填分区 / 深度热力 / 高程设色 / 坡度分级）
     if (result && layers.cut_fill) {
         double z_lo = 1e30, z_hi = -1e30, max_dz = 0.5;
@@ -535,7 +548,7 @@ void CadCanvas::render(const ProjectData& project,
         double z_span = std::max(z_hi - z_lo, 1e-3);
 
         for (const auto& tri : result->triangles) {
-            if (tri.is_boundary) continue;
+            if (tri.is_boundary || !tri_in_view(tri)) continue;
             if (shading_mode == MapShadingMode::CutFill) {
                 if (!tri.cut_polygon.empty() || !tri.fill_polygon.empty()) {
                     if (tri.cut_polygon.size() >= 3) {
@@ -607,7 +620,7 @@ void CadCanvas::render(const ProjectData& project,
     // 2. TIN 三角网
     if (result && layers.tin) {
         for (const auto& tri : result->triangles) {
-            if (tri.is_boundary) continue;
+            if (tri.is_boundary || !tri_in_view(tri)) continue;
             ImVec2 a = world_to_screen(tri.p0.x, tri.p0.y, view_origin, view_size);
             ImVec2 b = world_to_screen(tri.p1.x, tri.p1.y, view_origin, view_size);
             ImVec2 c = world_to_screen(tri.p2.x, tri.p2.y, view_origin, view_size);
@@ -682,7 +695,7 @@ void CadCanvas::render(const ProjectData& project,
     // 5. 零填挖线
     if (result && layers.zero_contour) {
         for (const auto& tri : result->triangles) {
-            if (tri.is_boundary) continue;
+            if (tri.is_boundary || tri.zero_segments.empty() || !tri_in_view(tri)) continue;
             for (const auto& seg : tri.zero_segments) {
                 dl->AddLine(
                     world_to_screen(seg.first.x, seg.first.y, view_origin, view_size),
@@ -700,15 +713,16 @@ void CadCanvas::render(const ProjectData& project,
             zmax = std::max(zmax, p.z);
         }
         double zspan = std::max(zmax - zmin, 1e-6);
+        double pt_margin_w = 10.0 / std::max(px_per_m_, 1e-9);
 
         // 空间网格抽稀，避免密集测点注记重叠成团
         std::unordered_set<long long> used_label_cells;
         for (const auto& p : project.points) {
-            ImVec2 sp = world_to_screen(p.x, p.y, view_origin, view_size);
-            if (sp.x < view_origin.x - 10.0f || sp.x > view_end.x + 10.0f ||
-                sp.y < view_origin.y - 10.0f || sp.y > view_end.y + 10.0f) {
+            if (p.x < w_min.x - pt_margin_w || p.x > w_max.x + pt_margin_w ||
+                p.y < w_min.y - pt_margin_w || p.y > w_max.y + pt_margin_w) {
                 continue;
             }
+            ImVec2 sp = world_to_screen(p.x, p.y, view_origin, view_size);
             double t = (p.z - zmin) / zspan;
             ImU32 pcol = elevation_ramp_color(t, dark_mode);
             dl->AddCircleFilled(sp, 3.2f, pcol);

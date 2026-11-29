@@ -1559,6 +1559,68 @@ int main(int argc, char** argv) {
                    "GLB JSON declares POSITION, NORMAL and COLOR_0 attributes");
     });
 
+    run_test("47_v7_point_spatial_index_and_100k_mega_terrain", [&]() {
+        // 1) 50,176 点 (224x224) O(1) PointSpatialIndex 与暴力最近邻精度一致性校验
+        auto pts_50k = make_grid_points(224, 224, 1.0, [](double x, double y) {
+            return 25.0 + 0.03 * x - 0.02 * y;
+        });
+        tin::PointSpatialIndex pidx;
+        pidx.build(pts_50k);
+        check_true(!pidx.empty() && pidx.point_count() == pts_50k.size(),
+                   "PointSpatialIndex indexes all 50,176 points");
+
+        const double radius = 2.2;
+        for (int k = 0; k < 50; ++k) {
+            double qx = 3.15 + (k % 10) * 21.37;
+            double qy = 4.42 + (k / 10) * 41.15;
+            auto got = pidx.nearest_within(qx, qy, radius);
+            int expected = -1;
+            double best_d2 = radius * radius;
+            for (int i = 0; i < static_cast<int>(pts_50k.size()); ++i) {
+                double dx = pts_50k[static_cast<size_t>(i)].x - qx;
+                double dy = pts_50k[static_cast<size_t>(i)].y - qy;
+                double d2 = dx * dx + dy * dy;
+                if (d2 < best_d2) {
+                    best_d2 = d2;
+                    expected = i;
+                }
+            }
+            check_true((got.has_value() ? *got : -1) == expected,
+                       "PointSpatialIndex nearest_within matches brute-force exact index");
+        }
+
+        // 2) 100,489 点 (317x317, 200,344 面) 真全流程 add_points + run_full_calculation
+        auto pts_100k = make_grid_points(317, 317, 1.0, [](double x, double y) {
+            return 30.0 + 0.02 * x - 0.015 * y;
+        });
+        auto t0 = std::chrono::steady_clock::now();
+        tin::TINEarthworkCalculator calc_100k(20.0);
+        calc_100k.add_points(pts_100k);
+        auto res_100k = calc_100k.run_full_calculation();
+        auto t1 = std::chrono::steady_clock::now();
+        double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        std::cout << "  [BENCH 100489 pts 317x317 Mega-TIN] tris=" << res_100k.triangle_count
+                  << " area=" << res_100k.computed_area << " ms=" << total_ms << "\n";
+
+        double expected_area = 316.0 * 316.0;
+        double mean_dz = (30.0 + 0.02 * 158.0 - 0.015 * 158.0) - 20.0;
+        check_true(res_100k.triangle_count == 199712, "317x317 grid forms 199,712 triangles");
+        check_near(res_100k.computed_area, expected_area, 1e-3, "100k TIN exact computed area");
+        check_near(res_100k.total_cut, expected_area * mean_dz, 1e-1, "100k TIN exact volume");
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_UNDEFINED__)
+        constexpr double k100kLimitMs = 2500.0;
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer) || __has_feature(undefined_behavior_sanitizer)
+        constexpr double k100kLimitMs = 2500.0;
+#  else
+        constexpr double k100kLimitMs = 200.0;
+#  endif
+#else
+        constexpr double k100kLimitMs = 200.0;
+#endif
+        check_true(total_ms < k100kLimitMs, "100,489-pt true end-to-end TIN completes <= 200 ms");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }
