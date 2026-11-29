@@ -646,3 +646,20 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - `Warnings (project src/tests): 0 | CTest: PASS`（48/48 核心单测 + UI + 基准 + CLI 冒烟全过）；
   - `storage_ms = 0.37 ms`、`pad_ms = 0.25 ms`（远优于 `15 ms` / `20 ms` 目标），`v3.0~v7.0` 全部 **100.00 / 100.00**，`v8.0` 首阶段达到 **40.00 / 100.00**（第 1 维满分 **25.00 / 25.00**）。
 - **下一步持续迭代方向**：进入 `v8.2.0`（闭式最小二乘二维 Helmert 四参数配准 + 施工放样清单提取与 UTF-8 BOM CSV 导出）。
+
+---
+
+## Iteration 35 — 大地测量 Helmert 四参数配准与全自动施工放样清单 (v8.2.0)
+
+- **改进与新增内容**：
+  - **闭式最小二乘二维 Helmert 四参数坐标配准（`cpp/src/core/engineering.hpp`、`cpp/src/core/engineering.cpp`）**：
+    - 新增 `fit_helmert_4param` / `apply_helmert_point` / `apply_helmert_to_project`：基于质心中心化闭式最小二乘精确求解 `(ΔX, ΔY, 旋转角 θ, 尺度因子 s/ppm)` 与逐控制点残差及总 `RMSE`。
+  - **施工放样清单自动提取与 CSV 成果导出（`engineering.hpp/.cpp`、`io.hpp/.cpp`）**：
+    - 新增 `generate_stakeout_table`：利用 `TriangleSpatialIndex` 从红线拐点（`BND_*`）、零填挖分界线中点（`ZL_*`）与场内控制网（`STK_*`）自动提取高程、设计高差与中文开挖/回填放样指令；
+    - 新增 `export_stakeout_csv` 输出带 UTF-8 BOM 的标准化放样表。
+  - **单测与基准校验（`cpp/tests/test_core.cpp`、`cpp/tests/test_ai_benchmark.cpp`）**：
+    - 新增 Test `49_v8_helmert_4param_and_stakeout_sheet`，验证 `17.35°` 旋转 + `125 ppm` 尺度 + 大偏移坐标复原 `RMSE < 1e-8`，以及红线/零填挖/控制桩提取和 BOM CSV 导出。
+- **实测效果**：
+  - `Warnings (project src/tests): 0 | CTest: PASS`（49/49 核心单测全绿）；
+  - **`v3.0 ~ v7.0` 五榜全部维持 100.00 / 100.00**，`v8.0` 升至 **67.00 / 100.00**（第 1 维 + 第 2 维双 **25.00 / 25.00** 满分）。
+- **下一步持续迭代方向**：进入 `v8.3.0`（`std::thread` 并发土方卷算、`500×500 = 250,000` 点超大规模真全流程压测、3D 视口 X/Y 实时剖切面与 Hillshade 地貌阴影及 LOD）。

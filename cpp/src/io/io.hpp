@@ -110,5 +110,6 @@ void export_dem_asc(const CalculationResult& result, const std::string& utf8_pat
 ImportPointsResult import_dem_asc(const std::string& utf8_path, int stride = 1);
 void export_glb_mesh(const CalculationResult& result, const std::string& utf8_path,
                      double z_scale = 1.0, bool color_by_cut_fill = true);
+void export_stakeout_csv(const StakeoutTableResult& stakeout, const std::string& utf8_path);
 
 } // namespace tin

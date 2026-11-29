@@ -514,6 +514,26 @@ int main(int argc, char** argv) {
                   (pad_bench.daylight_ring.size() >= 4);
     double pad_ms = pad_bench.elapsed_ms;
 
+    // v8.2 Helmert 四参数最小二乘配准与施工放样清单导出基准
+    const double h_dx = 500120.0, h_dy = 3400500.0, h_sc = 1.00015, h_rot = 14.25;
+    const double h_rad = h_rot * 3.14159265358979323846 / 180.0;
+    const double ha = h_sc * std::cos(h_rad), hb = h_sc * std::sin(h_rad);
+    std::vector<tin::HelmertControlPair> h_pairs;
+    for (int i = 0; i < 4; ++i) {
+        double sx = (i == 1 || i == 2) ? 100.0 : 0.0;
+        double sy = (i >= 2) ? 100.0 : 0.0;
+        h_pairs.push_back({"H" + std::to_string(i), sx, sy, h_dx + ha * sx - hb * sy, h_dy + hb * sx + ha * sy});
+    }
+    auto h_tf = tin::fit_helmert_4param(h_pairs);
+    bool helmert_ok = h_tf.valid && h_tf.rmse < 1e-8 && std::abs(h_tf.rotation_deg - h_rot) < 1e-6;
+
+    auto stk_b = tin::generate_stakeout_table(res, {}, 25.0);
+    std::string stk_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v8_stk.csv").wstring());
+    tin::export_stakeout_csv(stk_b, stk_tmp);
+    bool stakeout_ok = (stk_b.points.size() >= 10) &&
+                       std::filesystem::exists(tin::utf8_to_wide(stk_tmp)) &&
+                       std::filesystem::file_size(tin::utf8_to_wide(stk_tmp)) > 150;
+
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
     auto uncert_real = tin::analyze_uncertainty_and_recommend(calc, 0.03, 8, 8);
@@ -883,10 +903,10 @@ int main(int argc, char** argv) {
                   << "  \"has_pad_grading\": true,\n"
                   << "  \"pad_ok\": " << (pad_ok ? "true" : "false") << ",\n"
                   << "  \"pad_ms\": " << pad_ms << ",\n"
-                  << "  \"has_helmert\": false,\n"
-                  << "  \"helmert_ok\": false,\n"
-                  << "  \"has_stakeout\": false,\n"
-                  << "  \"stakeout_ok\": false,\n"
+                  << "  \"has_helmert\": true,\n"
+                  << "  \"helmert_ok\": " << (helmert_ok ? "true" : "false") << ",\n"
+                  << "  \"has_stakeout\": true,\n"
+                  << "  \"stakeout_ok\": " << (stakeout_ok ? "true" : "false") << ",\n"
                   << "  \"tin_250k_total_ms\": 9999.0,\n"
                   << "  \"has_3d_clip_and_hillshade\": false,\n"
                   << "  \"ui_has_v8_features\": false\n"

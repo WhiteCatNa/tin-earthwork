@@ -491,4 +491,58 @@ BuildingPadResult compute_building_pad_grading(
     const std::vector<XY>& pad_ring,
     const BuildingPadParams& params = BuildingPadParams{});
 
+// 大地测量二维 Helmert 四参数配准与施工放样表生成
+struct HelmertControlPair {
+    std::string name;
+    double src_x = 0.0;
+    double src_y = 0.0;
+    double dst_x = 0.0;
+    double dst_y = 0.0;
+};
+
+struct HelmertTransformResult {
+    double dx = 0.0;
+    double dy = 0.0;
+    double scale = 1.0;
+    double scale_ppm = 0.0;
+    double rotation_deg = 0.0;
+    double a = 1.0;
+    double b = 0.0;
+    double rmse = 0.0;
+    double max_residual = 0.0;
+    std::vector<double> res_x;
+    std::vector<double> res_y;
+    bool valid = false;
+    std::string summary;
+};
+
+HelmertTransformResult fit_helmert_4param(const std::vector<HelmertControlPair>& pairs);
+XY apply_helmert_point(const HelmertTransformResult& tf, const XY& pt);
+void apply_helmert_to_project(ProjectData& project, const HelmertTransformResult& tf);
+
+struct StakeoutPoint {
+    std::string id;
+    std::string category;
+    double x = 0.0;
+    double y = 0.0;
+    double natural_z = 0.0;
+    double design_z = 0.0;
+    double delta_z = 0.0;
+    std::string instruction;
+};
+
+struct StakeoutTableResult {
+    std::vector<StakeoutPoint> points;
+    int boundary_count = 0;
+    int zero_line_count = 0;
+    int grid_count = 0;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+StakeoutTableResult generate_stakeout_table(
+    const CalculationResult& result,
+    const std::vector<XY>& boundary = {},
+    double grid_spacing = 20.0);
+
 } // namespace tin

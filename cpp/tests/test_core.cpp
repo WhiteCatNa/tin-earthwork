@@ -1679,6 +1679,63 @@ int main(int argc, char** argv) {
                    "Helmert command");
     });
 
+    run_test("49_v8_helmert_4param_and_stakeout_sheet", [&]() {
+        // 1) 闭式 Helmert 四参数高精度反演（旋转 17.35°, 尺度 1.000125, 大偏移平移）
+        const double true_dx = 512340.5, true_dy = 3456780.25;
+        const double true_scale = 1.000125;
+        const double true_rot = 17.35;
+        const double rad = true_rot * 3.14159265358979323846 / 180.0;
+        const double ta = true_scale * std::cos(rad);
+        const double tb = true_scale * std::sin(rad);
+
+        std::vector<tin::XY> src_pts = {
+            {0.0, 0.0}, {120.0, 15.0}, {210.0, 180.0}, {35.0, 195.0}, {110.0, 95.0}
+        };
+        std::vector<tin::HelmertControlPair> pairs;
+        for (size_t i = 0; i < src_pts.size(); ++i) {
+            double gx = true_dx + ta * src_pts[i].x - tb * src_pts[i].y;
+            double gy = true_dy + tb * src_pts[i].x + ta * src_pts[i].y;
+            pairs.push_back({"CP" + std::to_string(i + 1), src_pts[i].x, src_pts[i].y, gx, gy});
+        }
+
+        auto tf = tin::fit_helmert_4param(pairs);
+        check_true(tf.valid, "Helmert 4-param fit valid");
+        check_near(tf.dx, true_dx, 1e-6, "Helmert dx exact");
+        check_near(tf.dy, true_dy, 1e-6, "Helmert dy exact");
+        check_near(tf.scale, true_scale, 1e-9, "Helmert scale exact");
+        check_near(tf.rotation_deg, true_rot, 1e-7, "Helmert rotation exact");
+        check_true(tf.rmse < 1e-8, "Helmert control point RMSE < 1e-8");
+
+        tin::XY probe = tin::apply_helmert_point(tf, tin::XY{77.5, 42.25});
+        check_near(probe.x, true_dx + ta * 77.5 - tb * 42.25, 1e-7, "Helmert point X exact");
+        check_near(probe.y, true_dy + tb * 77.5 + ta * 42.25, 1e-7, "Helmert point Y exact");
+
+        // 2) 施工放样清单自动提取（红线 + 零填挖 + 控制网）与 CSV 导出校验
+        auto pts = make_grid_points(11, 11, 10.0, [](double x, double y) {
+            return 18.0 + 0.05 * x - 0.03 * y;
+        });
+        std::vector<tin::XY> bnd = {{5.0, 5.0}, {95.0, 5.0}, {95.0, 95.0}, {5.0, 95.0}};
+        tin::TINEarthworkCalculator calc(19.0);
+        calc.add_points(pts);
+        calc.set_boundary(bnd);
+        auto res = calc.run_full_calculation();
+
+        auto stk = tin::generate_stakeout_table(res, bnd, 20.0);
+        check_true(stk.boundary_count == 4 && stk.zero_line_count > 0 && stk.grid_count >= 16,
+                   "Stakeout table extracts boundary, zero-line and grid control stakes");
+
+        auto tmp = std::filesystem::temp_directory_path() / L"tin_earthwork_cpp_tests";
+        std::filesystem::create_directories(tmp);
+        std::string stk_p = tin::wide_to_utf8((tmp / L"v8_stakeout.csv").wstring());
+        tin::export_stakeout_csv(stk, stk_p);
+        std::ifstream ifs(std::filesystem::path(tin::utf8_to_wide(stk_p)), std::ios::binary);
+        std::string csv((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        check_true(csv.rfind("\xEF\xBB\xBF", 0) == 0 &&
+                   csv.find("现场放样指令") != std::string::npos &&
+                   csv.find("BND_1") != std::string::npos,
+                   "Stakeout CSV writes UTF-8 BOM, headers and BND stakes");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

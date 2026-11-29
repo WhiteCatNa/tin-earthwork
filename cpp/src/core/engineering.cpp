@@ -10,6 +10,7 @@
 #include <limits>
 #include <map>
 #include <queue>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 
@@ -2359,6 +2360,196 @@ BuildingPadResult compute_building_pad_grading(
         << out.disturbed_area_m2 << " m²）：总挖方 " << out.total_cut_m3
         << " m³（坡面 " << out.slope_cut_m3 << "），总填方 " << out.total_fill_m3
         << " m³（坡面 " << out.slope_fill_m3 << "），净余缺 " << out.net_volume_m3 << " m³";
+    out.summary = oss.str();
+    return out;
+}
+
+HelmertTransformResult fit_helmert_4param(const std::vector<HelmertControlPair>& pairs) {
+    if (pairs.size() < 2) {
+        throw std::runtime_error("Helmert 四参数拟合至少需要 2 组同名控制点");
+    }
+
+    HelmertTransformResult out;
+    const double n = static_cast<double>(pairs.size());
+    double msx = 0.0, msy = 0.0, mdx = 0.0, mdy = 0.0;
+    for (const auto& cp : pairs) {
+        msx += cp.src_x; msy += cp.src_y;
+        mdx += cp.dst_x; mdy += cp.dst_y;
+    }
+    msx /= n; msy /= n;
+    mdx /= n; mdy /= n;
+
+    double num_a = 0.0, num_b = 0.0, den = 0.0;
+    for (const auto& cp : pairs) {
+        double xs = cp.src_x - msx;
+        double ys = cp.src_y - msy;
+        double xd = cp.dst_x - mdx;
+        double yd = cp.dst_y - mdy;
+        num_a += xs * xd + ys * yd;
+        num_b += xs * yd - ys * xd;
+        den += xs * xs + ys * ys;
+    }
+    if (den <= 1e-12) {
+        throw std::runtime_error("Helmert 控制点重合或基线过短，无法拟合四参数");
+    }
+
+    out.a = num_a / den;
+    out.b = num_b / den;
+    out.dx = mdx - (out.a * msx - out.b * msy);
+    out.dy = mdy - (out.b * msx + out.a * msy);
+    out.scale = std::hypot(out.a, out.b);
+    out.scale_ppm = (out.scale - 1.0) * 1e6;
+    out.rotation_deg = std::atan2(out.b, out.a) * (180.0 / 3.14159265358979323846);
+
+    double sq_sum = 0.0;
+    out.res_x.reserve(pairs.size());
+    out.res_y.reserve(pairs.size());
+    for (const auto& cp : pairs) {
+        double px = out.dx + out.a * cp.src_x - out.b * cp.src_y;
+        double py = out.dy + out.b * cp.src_x + out.a * cp.src_y;
+        double rx = cp.dst_x - px;
+        double ry = cp.dst_y - py;
+        out.res_x.push_back(rx);
+        out.res_y.push_back(ry);
+        double rr = std::hypot(rx, ry);
+        out.max_residual = std::max(out.max_residual, rr);
+        sq_sum += rx * rx + ry * ry;
+    }
+    out.rmse = std::sqrt(sq_sum / n);
+    out.valid = std::isfinite(out.scale) && out.scale > 1e-6;
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(4)
+        << "Helmert 四参数配准（" << pairs.size() << " 控制点）：ΔX="
+        << std::setprecision(3) << out.dx << " m, ΔY=" << out.dy
+        << " m, 旋转=" << std::setprecision(4) << out.rotation_deg
+        << "°, 尺度=" << std::setprecision(2) << out.scale_ppm
+        << " ppm, RMSE=" << std::setprecision(4) << out.rmse << " m";
+    out.summary = oss.str();
+    return out;
+}
+
+XY apply_helmert_point(const HelmertTransformResult& tf, const XY& pt) {
+    return XY{
+        tf.dx + tf.a * pt.x - tf.b * pt.y,
+        tf.dy + tf.b * pt.x + tf.a * pt.y
+    };
+}
+
+void apply_helmert_to_project(ProjectData& project, const HelmertTransformResult& tf) {
+    if (!tf.valid) return;
+    for (auto& p : project.points) {
+        XY t = apply_helmert_point(tf, XY{p.x, p.y});
+        p.x = t.x; p.y = t.y;
+    }
+    for (auto& b : project.boundary) {
+        b = apply_helmert_point(tf, b);
+    }
+    for (auto& h : project.holes) {
+        for (auto& p : h) p = apply_helmert_point(tf, p);
+    }
+    for (auto& bl : project.breaklines) {
+        for (auto& p : bl.points) {
+            XY t = apply_helmert_point(tf, XY{p.x, p.y});
+            p.x = t.x; p.y = t.y;
+        }
+    }
+}
+
+StakeoutTableResult generate_stakeout_table(
+    const CalculationResult& result,
+    const std::vector<XY>& boundary,
+    double grid_spacing) {
+
+    auto t0 = std::chrono::steady_clock::now();
+    StakeoutTableResult out;
+
+    double xmin = 1e30, ymin = 1e30, xmax = -1e30, ymax = -1e30;
+    size_t valid_tris = 0;
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        ++valid_tris;
+        xmin = std::min({xmin, t.p0.x, t.p1.x, t.p2.x});
+        xmax = std::max({xmax, t.p0.x, t.p1.x, t.p2.x});
+        ymin = std::min({ymin, t.p0.y, t.p1.y, t.p2.y});
+        ymax = std::max({ymax, t.p0.y, t.p1.y, t.p2.y});
+    }
+    if (valid_tris == 0 || xmax <= xmin || ymax <= ymin) {
+        out.summary = "无有效构网三角面，无法生成施工放样清单";
+        return out;
+    }
+
+    TriangleSpatialIndex idx;
+    idx.build(result);
+
+    auto make_instr = [](double dz) -> std::string {
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(2);
+        if (dz > 0.02) oss << "下挖 " << dz << " m";
+        else if (dz < -0.02) oss << "回填 " << (-dz) << " m";
+        else oss << "零填挖标高";
+        return oss.str();
+    };
+
+    const std::vector<XY>& bnd = boundary.empty() ? result.boundary_points : boundary;
+    for (size_t i = 0; i < bnd.size(); ++i) {
+        if (auto hit = idx.locate(bnd[i].x, bnd[i].y)) {
+            double dz = hit->nat_z - hit->des_z;
+            out.points.push_back(StakeoutPoint{
+                "BND_" + std::to_string(i + 1), "红线拐点",
+                bnd[i].x, bnd[i].y, hit->nat_z, hit->des_z, dz, make_instr(dz)
+            });
+            ++out.boundary_count;
+        }
+    }
+
+    // 零填挖边界中点采样（控制密度 <= 60 点）
+    std::set<std::pair<long long, long long>> zl_seen;
+    for (const auto& tri : result.triangles) {
+        if (tri.is_boundary || tri.zero_segments.empty()) continue;
+        for (const auto& seg : tri.zero_segments) {
+            double mx = 0.5 * (seg.first.x + seg.second.x);
+            double my = 0.5 * (seg.first.y + seg.second.y);
+            std::pair<long long, long long> key{
+                static_cast<long long>(std::llround(mx * 0.2)),
+                static_cast<long long>(std::llround(my * 0.2))
+            };
+            if (!zl_seen.insert(key).second) continue;
+            if (auto hit = idx.locate(mx, my)) {
+                double dz = hit->nat_z - hit->des_z;
+                ++out.zero_line_count;
+                out.points.push_back(StakeoutPoint{
+                    "ZL_" + std::to_string(out.zero_line_count), "零填挖分界",
+                    mx, my, hit->nat_z, hit->des_z, dz, make_instr(dz)
+                });
+                if (out.zero_line_count >= 60) break;
+            }
+        }
+        if (out.zero_line_count >= 60) break;
+    }
+
+    double step = std::max(grid_spacing, std::max(xmax - xmin, ymax - ymin) / 14.0);
+    for (double y = ymin + step * 0.5; y <= ymax - step * 0.25; y += step) {
+        for (double x = xmin + step * 0.5; x <= xmax - step * 0.25; x += step) {
+            if (auto hit = idx.locate(x, y)) {
+                double dz = hit->nat_z - hit->des_z;
+                ++out.grid_count;
+                out.points.push_back(StakeoutPoint{
+                    "STK_" + std::to_string(out.grid_count), "场内网格控制",
+                    x, y, hit->nat_z, hit->des_z, dz, make_instr(dz)
+                });
+            }
+        }
+    }
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "施工放样清单（共 " << out.points.size() << " 桩点）：红线拐点 "
+        << out.boundary_count << " 处，零填挖交界 " << out.zero_line_count
+        << " 处，网格控制桩 " << out.grid_count << " 处";
     out.summary = oss.str();
     return out;
 }

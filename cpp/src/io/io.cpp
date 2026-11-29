@@ -2481,4 +2481,15 @@ void export_glb_mesh(const CalculationResult& result, const std::string& utf8_pa
     write_file_bytes(utf8_path, out.data(), out.size());
 }
 
+void export_stakeout_csv(const StakeoutTableResult& stakeout, const std::string& utf8_path) {
+    std::ostringstream os;
+    os << std::fixed << std::setprecision(4);
+    os << "桩号,类别,东坐标X(m),北坐标Y(m),原地坪Z(m),设计标高H(m),挖填高差(m),现场放样指令\n";
+    for (const auto& sp : stakeout.points) {
+        os << sp.id << "," << sp.category << "," << sp.x << "," << sp.y << ","
+           << sp.natural_z << "," << sp.design_z << "," << sp.delta_z << "," << sp.instruction << "\n";
+    }
+    write_utf8_text(utf8_path, os.str(), true);
+}
+
 } // namespace tin
