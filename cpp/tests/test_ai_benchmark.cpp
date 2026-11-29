@@ -328,6 +328,26 @@ int main(int argc, char** argv) {
                        std::filesystem::exists("tin_earthwork_cli") ||
                        std::filesystem::exists("cpp/build/tin_earthwork_cli");
 
+    // v6.0 岩土分层算量与 Bishop 边坡稳定基准
+    auto gs_bench = tin::compute_geological_strata_volumes(res);
+    double gs_sum = 0.0;
+    for (const auto& s : gs_bench.strata) gs_sum += s.natural_volume_m3;
+    bool geo_strata_ok = (gs_bench.strata.size() == 4) &&
+                         (std::abs(gs_sum - res.total_cut) < 1e-3) &&
+                         (gs_bench.total_cost > 0.0);
+
+    tin::BishopSlopeParams bsp_base{8.0, 1.25, 18.0, 24.0, 19.5, 0.0, 0.0, 20};
+    auto b_r0 = tin::compute_slope_stability_bishop(bsp_base);
+    auto bsp_wet = bsp_base; bsp_wet.pore_pressure_ru = 0.35;
+    auto b_rw = tin::compute_slope_stability_bishop(bsp_wet);
+    auto bsp_coh = bsp_base; bsp_coh.cohesion_kpa = 30.0;
+    auto b_rc = tin::compute_slope_stability_bishop(bsp_coh);
+    bool bishop_ok = (b_r0.fs_min > 0.6 && b_r0.fs_min < 3.5) &&
+                     (b_rc.fs_min > b_r0.fs_min) &&
+                     (b_rw.fs_min < b_r0.fs_min) &&
+                     !b_r0.slices.empty();
+    double bishop_ms = b_r0.elapsed_ms;
+
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
     auto uncert_real = tin::analyze_uncertainty_and_recommend(calc, 0.03, 8, 8);
@@ -610,7 +630,19 @@ int main(int argc, char** argv) {
                   << "  \"has_las_io\": true,\n"
                   << "  \"has_geojson_io\": " << (has_geojson_io ? "true" : "false") << ",\n"
                   << "  \"has_cli_bin\": " << (has_cli_bin ? "true" : "false") << ",\n"
-                  << "  \"ui_has_v5_features\": " << (ui_has_v5_features ? "true" : "false") << "\n"
+                  << "  \"ui_has_v5_features\": " << (ui_has_v5_features ? "true" : "false") << ",\n"
+                  << "  \"has_geo_strata\": true,\n"
+                  << "  \"geo_strata_ok\": " << (geo_strata_ok ? "true" : "false") << ",\n"
+                  << "  \"has_bishop_stability\": true,\n"
+                  << "  \"bishop_ok\": " << (bishop_ok ? "true" : "false") << ",\n"
+                  << "  \"bishop_ms\": " << bishop_ms << ",\n"
+                  << "  \"has_landxml_io\": false,\n"
+                  << "  \"has_3d_mesh_io\": false,\n"
+                  << "  \"has_3d_hover\": false,\n"
+                  << "  \"has_spatial_index\": false,\n"
+                  << "  \"spatial_speedup\": 0.0,\n"
+                  << "  \"tin_50k_ms\": 999.0,\n"
+                  << "  \"ui_has_v6_features\": false\n"
                   << "}\n";
     } else {
         std::cout << "[BENCH] parity=" << (parity_ok ? "OK" : "FAIL")

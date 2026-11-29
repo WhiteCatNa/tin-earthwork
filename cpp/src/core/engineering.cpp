@@ -1500,4 +1500,293 @@ WallCompareResult compute_retaining_wall_comparison(const WallCompareParams& par
     return out;
 }
 
+namespace {
+
+double tri_cap_volume(double area, double h0, double h1, double h2, double depth_cap) {
+    if (area <= 1e-12 || depth_cap <= 0.0) return 0.0;
+    double d[3] = {std::max(0.0, h0), std::max(0.0, h1), std::max(0.0, h2)};
+    std::sort(d, d + 3);
+    const double a = d[0], b = d[1], c = d[2];
+    if (c <= 1e-12) return 0.0;
+    const double v_total = area * (a + b + c) / 3.0;
+    if (depth_cap >= c) return v_total;
+    if (depth_cap <= a) return area * depth_cap;
+    if (depth_cap <= b) {
+        double tb = (b - a > 1e-12) ? ((depth_cap - a) / (b - a)) : 1.0;
+        double tc = (c - a > 1e-12) ? ((depth_cap - a) / (c - a)) : 1.0;
+        double a_sub = area * tb * tc;
+        return std::max(0.0, area * depth_cap - a_sub * (depth_cap - a) / 3.0);
+    }
+    double ta = (c - a > 1e-12) ? ((c - depth_cap) / (c - a)) : 0.0;
+    double tb = (c - b > 1e-12) ? ((c - depth_cap) / (c - b)) : 0.0;
+    double a_top = area * ta * tb;
+    return std::max(0.0, v_total - a_top * (c - depth_cap) / 3.0);
+}
+
+} // namespace
+
+GeoStrataResult compute_geological_strata_volumes(
+    const CalculationResult& result,
+    const std::vector<GeoStratumDef>& defs_in) {
+    auto t0 = std::chrono::steady_clock::now();
+
+    std::vector<GeoStratumDef> defs = defs_in;
+    if (defs.empty()) {
+        defs = {
+            {"表土剥离 (0~0.5m)", 0.5, 14.0, 1.15, "推土机剥离"},
+            {"一般土方/黏土 (0.5~2.5m)", 2.5, 20.0, 1.22, "挖掘机开挖"},
+            {"强风化软岩 (2.5~5.0m)", 5.0, 48.0, 1.35, "液压破碎锤"},
+            {"中风化硬岩 (>5.0m)", 1e9, 92.0, 1.48, "控制爆破"},
+        };
+    }
+    std::sort(defs.begin(), defs.end(), [](const GeoStratumDef& x, const GeoStratumDef& y) {
+        return x.max_depth_m < y.max_depth_m;
+    });
+    defs.back().max_depth_m = 1e9;
+
+    GeoStrataResult out;
+    out.strata.resize(defs.size());
+    double prev_d = 0.0;
+    for (size_t i = 0; i < defs.size(); ++i) {
+        out.strata[i].name = defs[i].name;
+        out.strata[i].method = defs[i].method;
+        out.strata[i].depth_from_m = prev_d;
+        out.strata[i].depth_to_m = defs[i].max_depth_m;
+        out.strata[i].unit_cost_per_m3 = std::max(0.0, defs[i].unit_cost_per_m3);
+        prev_d = defs[i].max_depth_m;
+    }
+
+    for (const auto& tri : result.triangles) {
+        if (tri.is_boundary || tri.cut_volume <= 1e-12 || tri.area <= 1e-12) continue;
+
+        double denom = (tri.p1.y - tri.p2.y) * (tri.p0.x - tri.p2.x) +
+                       (tri.p2.x - tri.p1.x) * (tri.p0.y - tri.p2.y);
+        auto depth_at = [&](double x, double y) -> double {
+            if (std::abs(denom) <= 1e-18) return std::max(0.0, tri.p0.z - tri.p0.design_z);
+            double u = ((tri.p1.y - tri.p2.y) * (x - tri.p2.x) + (tri.p2.x - tri.p1.x) * (y - tri.p2.y)) / denom;
+            double v = ((tri.p2.y - tri.p0.y) * (x - tri.p2.x) + (tri.p0.x - tri.p2.x) * (y - tri.p2.y)) / denom;
+            double w = 1.0 - u - v;
+            double nat_z = u * tri.p0.z + v * tri.p1.z + w * tri.p2.z;
+            double des_z = u * tri.p0.design_z + v * tri.p1.design_z + w * tri.p2.design_z;
+            return std::max(0.0, nat_z - des_z);
+        };
+
+        std::vector<double> layer_vols(defs.size(), 0.0);
+        auto accum_subtri = [&](double sub_area, double d0, double d1, double d2) {
+            if (sub_area <= 1e-12) return;
+            double prev_cap = 0.0;
+            for (size_t s = 0; s < defs.size(); ++s) {
+                double cap = tri_cap_volume(sub_area, d0, d1, d2, defs[s].max_depth_m);
+                layer_vols[s] += std::max(0.0, cap - prev_cap);
+                prev_cap = cap;
+            }
+        };
+
+        if (tri.cut_polygon.size() >= 3) {
+            const auto& q0 = tri.cut_polygon[0];
+            double dq0 = depth_at(q0.x, q0.y);
+            for (size_t k = 1; k + 1 < tri.cut_polygon.size(); ++k) {
+                const auto& q1 = tri.cut_polygon[k];
+                const auto& q2 = tri.cut_polygon[k + 1];
+                double sa = 0.5 * std::abs((q1.x - q0.x) * (q2.y - q0.y) - (q2.x - q0.x) * (q1.y - q0.y));
+                accum_subtri(sa, dq0, depth_at(q1.x, q1.y), depth_at(q2.x, q2.y));
+            }
+        } else {
+            double h0 = std::max(0.0, tri.p0.z - tri.p0.design_z);
+            double h1 = std::max(0.0, tri.p1.z - tri.p1.design_z);
+            double h2 = std::max(0.0, tri.p2.z - tri.p2.design_z);
+            accum_subtri(tri.area, h0, h1, h2);
+        }
+
+        double raw_sum = 0.0;
+        for (double lv : layer_vols) raw_sum += lv;
+        if (raw_sum > 1e-12) {
+            double scale = tri.cut_volume / raw_sum;
+            for (size_t s = 0; s < defs.size(); ++s) {
+                out.strata[s].natural_volume_m3 += layer_vols[s] * scale;
+            }
+        } else {
+            out.strata[0].natural_volume_m3 += tri.cut_volume;
+        }
+    }
+
+    for (size_t s = 0; s < defs.size(); ++s) {
+        auto& st = out.strata[s];
+        st.loose_volume_m3 = st.natural_volume_m3 * std::max(1.0, defs[s].swell_factor);
+        st.subtotal_cost = st.natural_volume_m3 * st.unit_cost_per_m3;
+        out.total_cut_m3 += st.natural_volume_m3;
+        out.total_loose_m3 += st.loose_volume_m3;
+        out.total_cost += st.subtotal_cost;
+        if (st.unit_cost_per_m3 >= 40.0 || st.depth_from_m >= 2.5 - 1e-6) {
+            out.rock_volume_m3 += st.natural_volume_m3;
+        }
+    }
+    if (out.total_cut_m3 > 1e-9) {
+        for (auto& st : out.strata) {
+            st.volume_pct = (st.natural_volume_m3 / out.total_cut_m3) * 100.0;
+        }
+        out.rock_ratio_pct = (out.rock_volume_m3 / out.total_cut_m3) * 100.0;
+    }
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "岩土分层挖方合计 " << out.total_cut_m3 << " m³（松散 " << out.total_loose_m3
+        << " m³，风化岩占比 " << out.rock_ratio_pct << "%），估算开挖综合造价 ¥"
+        << std::setprecision(2) << (out.total_cost / 10000.0) << " 万元";
+    out.summary = oss.str();
+    return out;
+}
+
+BishopStabilityResult compute_slope_stability_bishop(const BishopSlopeParams& params) {
+    auto t0 = std::chrono::steady_clock::now();
+
+    const double H = std::max(0.5, params.height_m);
+    const double m = std::max(0.2, params.slope_ratio);
+    const double Ls = H * m;
+    const double c = std::max(0.0, params.cohesion_kpa);
+    const double phi_rad = std::clamp(params.friction_deg, 1.0, 50.0) * (3.14159265358979323846 / 180.0);
+    const double tan_phi = std::tan(phi_rad);
+    const double gamma = std::max(5.0, params.unit_weight_kn_m3);
+    const double ru = std::clamp(params.pore_pressure_ru, 0.0, 0.65);
+    const double surcharge = std::max(0.0, params.surcharge_kpa);
+    const int n_slices = std::clamp(params.num_slices, 8, 60);
+
+    auto ground_y = [&](double x) -> double {
+        if (x <= 0.0) return 0.0;
+        if (x >= Ls) return H;
+        return x / m;
+    };
+
+    BishopStabilityResult best;
+    best.fs_min = 999.0;
+
+    // 搜寻圆心网格 (xc, yc) 及圆弧半径 R（覆盖坡面圆与深层圆）
+    for (int ixc = 0; ixc < 13; ++ixc) {
+        double xc = -0.35 * Ls + (static_cast<double>(ixc) / 12.0) * (1.25 * Ls);
+        for (int iyc = 0; iyc < 13; ++iyc) {
+            double yc = 0.95 * H + (static_cast<double>(iyc) / 12.0) * (1.85 * H);
+            double r_toe = std::hypot(xc, yc);
+            double r_min = std::max(yc * 0.88, r_toe * 0.92);
+            double r_max = std::max(r_toe + 0.45 * H, yc + 0.35 * H);
+            for (int ir = 0; ir < 11; ++ir) {
+                double R = r_min + (static_cast<double>(ir) / 10.0) * (r_max - r_min);
+                if (R <= std::abs(H - yc) + 1e-4) continue;
+
+                // 坡顶出口（在 y = H 平段或坡肩上）
+                double dx_exit = std::sqrt(std::max(0.0, R * R - (H - yc) * (H - yc)));
+                double exit_x = xc + dx_exit;
+                if (exit_x <= 0.25 * Ls) continue;
+
+                // 坡脚/底面入口
+                double entry_x = 0.0;
+                if (R > yc) {
+                    entry_x = xc - std::sqrt(R * R - yc * yc);
+                } else {
+                    // 求解圆与斜坡线 y = x / m 交点
+                    double k = 1.0 / m;
+                    double qa = 1.0 + k * k;
+                    double qb = -2.0 * (xc + k * yc);
+                    double qc = xc * xc + yc * yc - R * R;
+                    double disc = qb * qb - 4.0 * qa * qc;
+                    if (disc <= 1e-8) continue;
+                    entry_x = (-qb - std::sqrt(disc)) / (2.0 * qa);
+                    if (entry_x < 0.0 || entry_x > exit_x - 0.15 * H) continue;
+                }
+
+                if (exit_x - entry_x < 0.35 * H) continue;
+
+                double b = (exit_x - entry_x) / static_cast<double>(n_slices);
+                std::vector<BishopSlipSlice> cur_slices;
+                cur_slices.reserve(static_cast<size_t>(n_slices));
+                double driving_sum = 0.0;
+                bool valid_arc = true;
+
+                for (int s = 0; s < n_slices; ++s) {
+                    double xm = entry_x + (static_cast<double>(s) + 0.5) * b;
+                    double under = R * R - (xm - xc) * (xm - xc);
+                    if (under <= 1e-9) {
+                        valid_arc = false;
+                        break;
+                    }
+                    double yc_arc = yc - std::sqrt(under);
+                    double gy = ground_y(xm);
+                    double hi = gy - yc_arc;
+                    if (hi < -1e-4) {
+                        valid_arc = false;
+                        break;
+                    }
+                    hi = std::max(0.0, hi);
+                    double sin_a = std::clamp((xm - xc) / R, -0.92, 0.92);
+                    double alpha = std::asin(sin_a);
+                    double w_i = gamma * hi * b + ((xm >= Ls) ? surcharge * b : 0.0);
+                    cur_slices.push_back(BishopSlipSlice{xm, b, hi, alpha, w_i});
+                    driving_sum += w_i * sin_a;
+                }
+                if (!valid_arc || driving_sum <= 1e-6) continue;
+
+                // Bishop 简化法不动点迭代收敛 Fs
+                double fs = 1.5;
+                bool conv = true;
+                for (int it = 0; it < 28; ++it) {
+                    double num = 0.0;
+                    for (const auto& sl : cur_slices) {
+                        double sin_a = std::sin(sl.alpha_rad);
+                        double cos_a = std::cos(sl.alpha_rad);
+                        double m_alpha = cos_a + sin_a * tan_phi / std::max(fs, 0.15);
+                        if (m_alpha < 0.20) m_alpha = 0.20;
+                        double term = c * sl.width + std::max(0.0, sl.weight_kn * (1.0 - ru)) * tan_phi;
+                        num += term / m_alpha;
+                    }
+                    double next_fs = num / driving_sum;
+                    if (!std::isfinite(next_fs) || next_fs <= 0.01) {
+                        conv = false;
+                        break;
+                    }
+                    if (std::abs(next_fs - fs) < 1e-4) {
+                        fs = next_fs;
+                        break;
+                    }
+                    fs = 0.5 * (fs + next_fs);
+                }
+                if (conv && fs < best.fs_min) {
+                    best.fs_min = fs;
+                    best.crit_cx = xc;
+                    best.crit_cy = yc;
+                    best.crit_radius = R;
+                    best.entry_x = entry_x;
+                    best.exit_x = exit_x;
+                    best.slices = std::move(cur_slices);
+                }
+            }
+        }
+    }
+
+    if (best.fs_min > 900.0) {
+        best.fs_min = 0.0;
+    }
+    best.is_safe = (best.fs_min >= 1.35);
+    if (best.fs_min >= 1.35) {
+        best.grade = "安全 (满足永久边坡 Fs>=1.35 规范)";
+    } else if (best.fs_min >= 1.15) {
+        best.grade = "临界 (建议仅作临时边坡或加强排水/支护)";
+    } else {
+        best.grade = "失稳风险 (必须放缓坡率或设重力式挡墙)";
+    }
+
+    auto t1 = std::chrono::steady_clock::now();
+    best.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(3)
+        << "Bishop 边坡稳定分析（H=" << std::setprecision(1) << H << "m, 1:" << std::setprecision(2) << m
+        << ", c=" << std::setprecision(1) << c << "kPa, φ=" << params.friction_deg << "°, ru="
+        << std::setprecision(2) << ru << "）：最小安全系数 Fs=" << std::setprecision(3) << best.fs_min
+        << " → " << best.grade;
+    best.summary = oss.str();
+    return best;
+}
+
 } // namespace tin

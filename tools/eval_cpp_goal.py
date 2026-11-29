@@ -250,6 +250,70 @@ def compute_scores_v5(m: dict, ctest_ok: bool, warnings: int) -> dict:
     }
 
 
+def compute_scores_v6(m: dict, ctest_ok: bool, warnings: int) -> dict:
+    # 1. Subgrade Geological Strata & Bishop Slope Stability (25 pts)
+    s_geo = 0.0
+    if m.get("has_geo_strata"):
+        s_geo += 5.0
+        if m.get("geo_strata_ok"):
+            s_geo += 7.0
+    s_bishop = 0.0
+    if m.get("has_bishop_stability"):
+        s_bishop += 5.0
+        if m.get("bishop_ok"):
+            s_bishop += 5.0
+        bms = float(m.get("bishop_ms", 999.0))
+        if bms <= 20.0:
+            s_bishop += 3.0
+        elif bms <= 50.0:
+            s_bishop += round(3.0 * (50.0 - bms) / 30.0, 2)
+    dim1 = round(s_geo + s_bishop, 2)
+
+    # 2. BIM / 3D Mesh Interchange & 3D Viewport Hover (25 pts)
+    s_xml = 8.0 if m.get("has_landxml_io") else 0.0
+    s_mesh = 8.0 if m.get("has_3d_mesh_io") else 0.0
+    s_3dh = 9.0 if m.get("has_3d_hover") else 0.0
+    dim2 = round(s_xml + s_mesh + s_3dh, 2)
+
+    # 3. O(1) Spatial Index & 50k-Point Throughput (20 pts)
+    s_idx = 0.0
+    if m.get("has_spatial_index"):
+        s_idx += 4.0
+        spd = float(m.get("spatial_speedup", 0.0))
+        s_idx += 6.0 if spd >= 10.0 else round(6.0 * max(0.0, spd) / 10.0, 2)
+    s_50k = 0.0
+    t50 = float(m.get("tin_50k_ms", 999.0))
+    if t50 <= 80.0:
+        s_50k = 10.0
+    elif t50 <= 200.0:
+        s_50k = round(10.0 * (200.0 - t50) / 120.0, 2)
+    dim3 = round(s_idx + s_50k, 2)
+
+    # 4. Workstation v6 UI Integration (20 pts)
+    s_ui5 = 8.0 if (m.get("ui_ok") and m.get("ui_has_v5_features") and ctest_ok) else 0.0
+    s_ui6 = 12.0 if m.get("ui_has_v6_features") else 0.0
+    dim4 = round(s_ui5 + s_ui6, 2)
+
+    # 5. Engineering & v6 Recursive Iteration Proof (10 pts)
+    s_warn = 4.0 if warnings == 0 else max(0.0, 4.0 - 0.5 * warnings)
+    s_cross = 3.0 if ((CPP_DIR / "ITERATION_GOAL_V6.md").exists() and (CPP_DIR / "CMakeLists.txt").exists()) else 0.0
+    iter_rounds = 0
+    if ITER_LOG.exists():
+        txt = ITER_LOG.read_text(encoding="utf-8", errors="ignore")
+        iter_rounds = min(3, len(re.findall(r"v6\.[1-9]\d*\.\d+", txt)))
+    dim5 = round(s_warn + s_cross + float(iter_rounds), 2)
+
+    total = round(dim1 + dim2 + dim3 + dim4 + dim5, 2)
+    return {
+        "subgrade_geology_3d": dim1,
+        "bim_cad_3d_interchange": dim2,
+        "spatial_perf_scale": dim3,
+        "workstation_v6_ux": dim4,
+        "engineering_audit_v6": dim5,
+        "total": total,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-build", action="store_true")
@@ -282,6 +346,7 @@ def main():
     scores = compute_scores(metrics, ctest_ok, warnings)
     scores_v4 = compute_scores_v4(metrics, ctest_ok, warnings)
     scores_v5 = compute_scores_v5(metrics, ctest_ok, warnings)
+    scores_v6 = compute_scores_v6(metrics, ctest_ok, warnings)
 
     print("=" * 68)
     print("TIN-CASS-AI-UI v3.0 — Regression Guard Scorecard")
@@ -313,12 +378,22 @@ def main():
     print(f"5. Engineering & Iteration  : {scores_v5['engineering_iteration']:5.2f} / 10.00  (target >=  9.0)")
     print("-" * 68)
     print(f"TOTAL SCORE (v5.0)          : {scores_v5['total']:5.2f} / 100.00 (TARGET >= 96.00)")
+    print("=" * 68)
+    print("TIN-CASS-ENG v6.0 — Industrial Workstation Scorecard")
+    print("=" * 68)
+    print(f"1. Geo-Strata & Bishop Stab : {scores_v6['subgrade_geology_3d']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"2. BIM/LandXML/OBJ/STL/3D   : {scores_v6['bim_cad_3d_interchange']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"3. O(1) Index & 50k-Pt Perf : {scores_v6['spatial_perf_scale']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"4. Industrial CASS v6 UI/UX : {scores_v6['workstation_v6_ux']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"5. Engineering & Iteration  : {scores_v6['engineering_audit_v6']:5.2f} / 10.00  (target >=  9.0)")
+    print("-" * 68)
+    print(f"TOTAL SCORE (v6.0)          : {scores_v6['total']:5.2f} / 100.00 (TARGET >= 96.00)")
     print(f"Warnings (project src/tests): {warnings} | CTest: {'PASS' if ctest_ok else 'FAIL'}")
     print("Raw metrics:", json.dumps(metrics, ensure_ascii=False))
     print("=" * 68)
 
     if args.json_out:
-        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5}, indent=2), encoding="utf-8")
+        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5, "scores_v6": scores_v6}, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

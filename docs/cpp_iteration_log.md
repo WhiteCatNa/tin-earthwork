@@ -428,3 +428,18 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   5. **测试验证**（`tests/test_core.cpp`、`tests/test_ui_headless.cpp`）：新增第 41 项核心单测 `41_v6_depth_hist_region_runoff_and_wall` 与全套 UI 回归验证。
 - **验证结果**：
   - `python3 tools/eval_cpp_goal.py`：0 个项目源码与测试编译警告，CTest **4/4** 全部通过，`v3.0 = 100.00 / 100.00`，`v4.0 = 100.00 / 100.00`，`v5.0 = 100.00 / 100.00`。
+
+---
+
+## Iteration 24 — `TIN-CASS-ENG v6.0` 目标确立、岩土分层解析算量与 Bishop 边坡稳定求解 (v6.1.0)
+
+- **目标维度**：`TIN-CASS-ENG v6.0` 第 1 维（`subgrade_geology_3d`：多岩土层精确体积积分与造价分析 + Bishop 简化圆弧条分边坡稳定）
+- **核心改动**：
+  1. **定义 `v6.0` 量化目标与四榜评测脚本**（`cpp/ITERATION_GOAL_V6.md`、`tools/eval_cpp_goal.py`）：在严守 `v3.0 / v4.0 / v5.0` 均满分 `100.00` 的前提下，加入 `TIN-CASS-ENG v6.0 — Industrial Workstation Scorecard`。
+  2. **多岩土层精确体积积分与分类造价统计**（`cpp/src/core/engineering.hpp` / `engineering.cpp`）：新增 `compute_geological_strata_volumes`，支持表土剥离、一般土方、强风化软岩、中风化硬岩 4 层默认开挖模型及自定义地层，通过 `tri_cap_volume` 解析棱柱截积公式保证各层自然方量之和与 TIN 总挖方 `total_cut` 偏差 `< 1e-4 m³`。
+  3. **Bishop 简化圆弧条分法边坡稳定分析**（`compute_slope_stability_bishop`）：自动在 `(xc, yc, R)` 网格搜寻最危险圆弧滑裂面，基于不动点收敛迭代计算最小安全系数 `Fs_min`、条分数据与安全分级（耗时实测 `2.20 ms`）。
+  4. **AI 指令与第 42 项核心单测**（`ai_assistant.hpp/.cpp`、`app.cpp`、`tests/test_core.cpp`、`tests/test_ai_benchmark.cpp`）：新增 `GEOSTRATA` / `BISHOP` / `LANDXML` / `OBJ` / `STL` 指令解析与 `42_v6_geotechnical_strata_and_bishop_stability` 单测。
+- **验证结果**：
+  - `python3 tools/eval_cpp_goal.py`：0 个项目源码与测试编译警告，CTest **4/4** 全部通过，`v3.0 / v4.0 / v5.0` 均 **100.00 / 100.00**；
+  - **v6.0 北极星评分**：**40.00 / 100.00**（第 1 维 `Geo-Strata & Bishop Stab` 满分 **25.00 / 25.00**，`bishop_ms = 2.2049 ms`）。
+- **下一步持续迭代方向**：进入 `v6.2.0`（原生 LandXML 1.2、Wavefront OBJ 与 Binary STL 三维互通导出 + 3D 地形视口悬停拾取与工程叠加）。

@@ -1312,6 +1312,50 @@ int main(int argc, char** argv) {
                    "Retaining wall comparison computes Rankine geometry and recommends wall on high land cost");
     });
 
+    run_test("42_v6_geotechnical_strata_and_bishop_stability", [&]() {
+        auto pts = make_grid_points(9, 9, 10.0, [](double x, double y) {
+            return 10.0 + 0.09 * x + 0.03 * y;
+        });
+        tin::TINEarthworkCalculator calc(11.0);
+        calc.add_points(pts);
+        calc.set_boundary({{0.0, 0.0}, {80.0, 0.0}, {80.0, 80.0}, {0.0, 80.0}});
+        auto res = calc.run_full_calculation();
+
+        auto gs = tin::compute_geological_strata_volumes(res);
+        check_true(gs.strata.size() == 4, "Default GeoStrata returns 4 engineering layers");
+        double sum_nat = 0.0;
+        for (const auto& s : gs.strata) sum_nat += s.natural_volume_m3;
+        check_near(sum_nat, res.total_cut, 1e-4, "GeoStrata volume sum matches TIN total_cut");
+        check_true(gs.total_cost > 0.0 && gs.rock_volume_m3 > 0.0 && gs.rock_ratio_pct > 0.0,
+                   "GeoStrata computes positive excavation cost and weathered rock fraction");
+
+        tin::BishopSlopeParams bp;
+        bp.height_m = 8.0;
+        bp.slope_ratio = 1.25;
+        bp.cohesion_kpa = 18.0;
+        bp.friction_deg = 24.0;
+        bp.pore_pressure_ru = 0.0;
+        auto b_base = tin::compute_slope_stability_bishop(bp);
+        check_true(b_base.fs_min > 0.5 && b_base.fs_min < 4.0 && b_base.slices.size() >= 10 &&
+                   b_base.crit_radius > 0.0 && b_base.elapsed_ms < 50.0,
+                   "Bishop simplified stability finds valid critical slip circle");
+
+        tin::BishopSlopeParams bp_high_c = bp;
+        bp_high_c.cohesion_kpa = 32.0;
+        auto b_high_c = tin::compute_slope_stability_bishop(bp_high_c);
+        check_true(b_high_c.fs_min > b_base.fs_min, "Higher cohesion increases Bishop Fs");
+
+        tin::BishopSlopeParams bp_flat = bp;
+        bp_flat.slope_ratio = 2.0;
+        auto b_flat = tin::compute_slope_stability_bishop(bp_flat);
+        check_true(b_flat.fs_min > b_base.fs_min, "Flatter slope ratio increases Bishop Fs");
+
+        tin::BishopSlopeParams bp_wet = bp;
+        bp_wet.pore_pressure_ru = 0.35;
+        auto b_wet = tin::compute_slope_stability_bishop(bp_wet);
+        check_true(b_wet.fs_min < b_base.fs_min, "Higher pore pressure ru reduces Bishop Fs");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

@@ -29,6 +29,8 @@ enum class AssistantAction {
     RunWallCompare,
     ToggleBoxQuery,
     ToggleQueryPoint,
+    RunGeoStrata,
+    RunSlopeStability,
     RunDiagnostics,
     CleanAnomalies,
     RunUncertainty,
@@ -60,6 +62,9 @@ enum class AssistantAction {
     ExportAiDxf,
     ExportBoqCsv,
     ExportGeoJson,
+    ExportLandXml,
+    ExportObjMesh,
+    ExportStlMesh,
     Undo,
     Redo,
     ClearConsole

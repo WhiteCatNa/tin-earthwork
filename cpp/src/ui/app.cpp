@@ -1601,6 +1601,17 @@ void CassApp::execute_command(const std::string& raw_cmd) {
         canvas_.tool = CadToolMode::QueryPoint;
         status_text_ = "点查高程: 左键点击画布放置高程/高差标注图钉，右键撤回";
         break;
+    case AssistantAction::RunGeoStrata:
+        log_cmd("命令: _GEOSTRATA -> 岩土分层算量面板将在 Phase 4 挂载");
+        break;
+    case AssistantAction::RunSlopeStability:
+        log_cmd("命令: _BISHOP -> 边坡稳定圆弧分析面板将在 Phase 4 挂载");
+        break;
+    case AssistantAction::ExportLandXml:
+    case AssistantAction::ExportObjMesh:
+    case AssistantAction::ExportStlMesh:
+        log_cmd("命令: _BIM_3D -> LandXML/OBJ/STL 导出将在 Phase 4 挂载");
+        break;
     case AssistantAction::ComputeStrata:
         compute_strata_action();
         set_inspector_tab(5);

@@ -290,4 +290,76 @@ struct WallCompareResult {
 
 WallCompareResult compute_retaining_wall_comparison(const WallCompareParams& params);
 
+// ---------- 7. 岩土多地层解析积分算量与造价分析 + Bishop 简化圆弧边坡稳定 (v6.1) ----------
+struct GeoStratumDef {
+    std::string name;
+    double max_depth_m = 1.0;        // 本层底界最大开挖深度 (m)
+    double unit_cost_per_m3 = 20.0;  // 综合开挖单价 (元/m³)
+    double swell_factor = 1.20;      // 最初可松性系数 Ks
+    std::string method;              // 建议施工工法
+};
+
+struct GeoStratumVolume {
+    std::string name;
+    std::string method;
+    double depth_from_m = 0.0;
+    double depth_to_m = 0.0;
+    double natural_volume_m3 = 0.0;
+    double loose_volume_m3 = 0.0;
+    double volume_pct = 0.0;
+    double unit_cost_per_m3 = 0.0;
+    double subtotal_cost = 0.0;
+};
+
+struct GeoStrataResult {
+    std::vector<GeoStratumVolume> strata;
+    double total_cut_m3 = 0.0;
+    double total_loose_m3 = 0.0;
+    double rock_volume_m3 = 0.0;
+    double rock_ratio_pct = 0.0;
+    double total_cost = 0.0;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+GeoStrataResult compute_geological_strata_volumes(
+    const CalculationResult& result,
+    const std::vector<GeoStratumDef>& defs = {});
+
+struct BishopSlopeParams {
+    double height_m = 8.0;            // 边坡垂直高度 H (m)
+    double slope_ratio = 1.25;        // 放坡坡率 1:m（水平宽/竖直高）
+    double cohesion_kpa = 18.0;       // 有效粘聚力 c' (kPa)
+    double friction_deg = 24.0;       // 有效内摩擦角 φ' (°)
+    double unit_weight_kn_m3 = 19.5;  // 土体天然重度 γ (kN/m³)
+    double pore_pressure_ru = 0.0;    // 孔隙水压力系数 r_u (0~0.5)
+    double surcharge_kpa = 0.0;       // 坡顶超载 q (kPa)
+    int num_slices = 20;              // 条分数量
+};
+
+struct BishopSlipSlice {
+    double x_mid = 0.0;
+    double width = 0.0;
+    double height = 0.0;
+    double alpha_rad = 0.0;
+    double weight_kn = 0.0;
+};
+
+struct BishopStabilityResult {
+    double fs_min = 0.0;
+    double crit_cx = 0.0;
+    double crit_cy = 0.0;
+    double crit_radius = 0.0;
+    double entry_x = 0.0;
+    double exit_x = 0.0;
+    bool is_safe = false;
+    std::string grade;
+    double elapsed_ms = 0.0;
+    std::vector<BishopSlipSlice> slices;
+    std::string summary;
+};
+
+BishopStabilityResult compute_slope_stability_bishop(
+    const BishopSlopeParams& params = BishopSlopeParams{});
+
 } // namespace tin

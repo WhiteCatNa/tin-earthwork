@@ -164,6 +164,14 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::ToggleQueryPoint;
         return out;
     }
+    if (up == "GEOSTRATA" || up == "ROCK" || up == "GEOLOGY") {
+        out.action = AssistantAction::RunGeoStrata;
+        return out;
+    }
+    if (up == "BISHOP" || up == "STABILITY" || up == "FS") {
+        out.action = AssistantAction::RunSlopeStability;
+        return out;
+    }
     if (up == "DIAG" || up == "ANOMALY" || up == "CHECK" || up == "AI") {
         out.action = AssistantAction::RunDiagnostics;
         return out;
@@ -282,6 +290,18 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
     }
     if (up == "EXP_GEOJSON" || up == "GEOJSON") {
         out.action = AssistantAction::ExportGeoJson;
+        return out;
+    }
+    if (up == "LANDXML" || up == "EXP_XML") {
+        out.action = AssistantAction::ExportLandXml;
+        return out;
+    }
+    if (up == "OBJ" || up == "EXP_OBJ") {
+        out.action = AssistantAction::ExportObjMesh;
+        return out;
+    }
+    if (up == "STL" || up == "EXP_STL") {
+        out.action = AssistantAction::ExportStlMesh;
         return out;
     }
     if (up == "UNDO" || up == "_UNDO" || up == "U") {
@@ -557,6 +577,18 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::ToggleQueryPoint;
         return out;
     }
+    if (contains_any(lo, {"岩土", "地质分层", "软岩", "硬岩", "geological strata"})) {
+        out.action = AssistantAction::RunGeoStrata;
+        return out;
+    }
+    if (contains_any(lo, {"稳定", "安全系数", "滑坡", "bishop", "stability"})) {
+        out.action = AssistantAction::RunSlopeStability;
+        return out;
+    }
+    if (contains_any(lo, {"landxml", "导出xml"})) {
+        out.action = AssistantAction::ExportLandXml;
+        return out;
+    }
     if (contains_any(lo, {"等高线", "contour"})) {
         out.action = AssistantAction::ToggleContours;
         return out;
@@ -598,11 +630,11 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
 
 std::vector<std::string> suggest_command_completions(const std::string& prefix) {
     static const char* kCommands[] = {
-        "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH", "BOXQUERY",
+        "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH", "BISHOP", "BOXQUERY",
         "CALC", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "CORRIDOR", "DARK", "DAT",
-        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_GEOJSON", "EXP_REC", "FITPLANE", "FLEET", "GEOJSON", "GRID", "H0", "HAUL",
-        "HELP", "HTMLRPT", "LIGHT", "MEASURE", "MULTIBENCH", "OPT", "OUTLINE", "PARETO", "PIT", "PROFILE",
-        "QUERYPT", "REDO", "RUNOFF", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "STRATA", "SWAP", "THIN", "UNCERT",
+        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_GEOJSON", "EXP_REC", "FITPLANE", "FLEET", "GEOJSON", "GEOSTRATA", "GRID", "H0", "HAUL",
+        "HELP", "HTMLRPT", "LANDXML", "LIGHT", "MEASURE", "MULTIBENCH", "OBJ", "OPT", "OUTLINE", "PARETO", "PIT", "PROFILE",
+        "QUERYPT", "REDO", "RUNOFF", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "STABILITY", "STL", "STRATA", "SWAP", "THIN", "UNCERT",
         "UNDO", "WALL", "ZE", "2D", "3D"
     };
     std::string up = upper_str(trim_str(prefix));
