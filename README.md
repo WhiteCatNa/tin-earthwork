@@ -2,24 +2,30 @@
 
 基于 TIN（不规则三角网）的土方工程量自动计算桌面应用，适用于施工现场测量数据的土方挖填量精确计算。现同时提供 **Python 桌面版** 与 **原生 C++20 南方CASS 风格 CAD 工作站版（`cpp/`）**。
 
-## 原生 C++20 南方CASS 工作站版（`cpp/`，v4.5.0）
+## 原生 C++20 南方CASS 工作站版（`cpp/`，v5.5.0）
 
-- **技术架构**：C++20 + Dear ImGui（Windows 原生 Win32 + Direct3D 11 静态链接；macOS/Linux 原生支持核心算量/AI 与无头 UI 回归编译测试）。
-- **界面风格**：仿照 **南方CASS 10/11** 深色工程 CAD 工作站布局（顶部菜单/快捷工具栏 + 左侧可折叠屏幕菜单 + 中央黑底模型/白底出图交互画布含**实时悬停工程遥测 HUD** + **3D 实景视口含排水坡度风险着色** + 右侧 **7 标签属性页含 `AI智能`** + 底部双语 CAD 命令控制台与状态栏）。
+- **技术架构**：C++20 + Dear ImGui（Windows 原生 Win32 + Direct3D 11 静态链接；macOS/Linux 原生支持核心算量/AI、无头 UI 回归编译测试与独立 CLI 批处理 `tin_earthwork_cli`）。
+- **界面风格**：仿照 **南方CASS 10/11** 深色工程 CAD 工作站布局（顶部菜单/快捷工具栏 + 左侧可折叠屏幕菜单 + 中央黑底模型/白底出图交互画布含**实时悬停工程遥测 HUD、避障调配折线、廊道坡脚线与多级基坑叠层** + **3D 实景视口含排水坡度风险着色** + 右侧 **7 标签属性页含 `AI智能` 与 Bruckner 质量曲线** + 底部双语 CAD 命令控制台与状态栏）。
 - **核心算法对齐与万点级性能实测**（`test_data_1000.xlsx` & `101×101` 规则地形网格）：
   - **精度对齐**：C++ 版挖方 `3569.3644 m³` / 填方 `3876.4035 m³`，与 Python SciPy 核心版相对偏差 `< 0.0001%`。
-  - **构网与算量速度**：空间蛇形行走定位 + Lawson Delaunay 将 `1,000` 测点单次构网算量提速至 **`~1.3 ms`**，`10,201` 测点（`20,000` 三角面片）构网算量提速 13 倍至 **`~8.8 ms`**；SPFA 最小费用最大流土方调配 `< 0.15 ms`。
-- **v3.x ~ v4.x AI 工程智能与实用工具矩阵**（见 [cpp/ITERATION_GOAL.md](cpp/ITERATION_GOAL.md)、[cpp/ITERATION_GOAL_V4.md](cpp/ITERATION_GOAL_V4.md) 与 [docs/cpp_iteration_log.md](docs/cpp_iteration_log.md)）：
+  - **构网与算量速度**：空间蛇形行走定位 + Lawson Delaunay 将 `1,000` 测点单次构网算量提速至 **`~1.3 ms`**，`10,201` 测点（`20,000` 三角面片）构网算量提速 13 倍至 **`~9.6 ms`**；SPFA 最小费用最大流土方调配 `< 0.15 ms`。
+- **v3.x ~ v5.x 全地形 AI 工程智能与实用工具矩阵**（见 [cpp/ITERATION_GOAL.md](cpp/ITERATION_GOAL.md)、[cpp/ITERATION_GOAL_V4.md](cpp/ITERATION_GOAL_V4.md)、[cpp/ITERATION_GOAL_V5.md](cpp/ITERATION_GOAL_V5.md) 与 [docs/cpp_iteration_log.md](docs/cpp_iteration_log.md)）：
+  - **线性廊道横断面土方、Bruckner 累积质量曲线与纵坡 AI 优化**（`CORRIDOR`，`v5.1`）：沿道路/管线中心线采样并自动放坡求交左右坡脚线，以最小二乘纵坡初值 + 黄金分割精调搜寻满足最大纵坡与起终点/控制标高约束的最省土方纵断面，生成实时 Bruckner 累积质量曲线与零平衡桩号。
+  - **8 邻域 A* 避障土方调配与多级台阶放坡基坑**（`HAUL` / `PIT`，`v5.2`）：当工程含禁用孔洞/水塘/保护区时自动以 8 邻域 A* + 贪心拉直规划零穿孔避障路径并叠加爬坡能耗惩罚系数写入 SPFA；多级基坑计算器支持肥槽工作面外扩、分层安全马道及解析棱台体积（误差 `< 0.001%`）。
+  - **原生二进制 LAS 1.0–1.4 读取、RFC-7946 GeoJSON 矢量导出与独立批处理 CLI**（`GEOJSON` / `tin_earthwork_cli`，`v5.3`）：免第三方库直接解析 LAS 0–10 号点格式并过滤 Class 2 地面点；支持 `tin` / `grade` / `corridor` / `pit` / `haul` / `export` 全流程命令行批处理与标准 GeoJSON GIS 导出。
   - **SPFA 精确土方调配 + 多约束/多目标 Pareto 优化**（`OPT` / `PARETO`）：支持最大坡度约束、最小排水合成坡度 `min_drain_slope_pct` 与控制点接边高程容差约束 `ControlPointConstraint`，并在三维目标 $(\text{综合费用}, \text{挖填总量}, \max(\text{挖深},\text{填高}))$ 上生成非支配 Pareto 前沿支持点击采纳与 `EXP_PARETO` 导出。
   - **主坡向自适应 $K=2..4$ 动态规划多级台阶与正交两级台阶优化**（`MULTIBENCH` / `APPLY_BENCH` / `BENCH`）：拟合地形主上升坡向，在含挡墙造价下以精确 DP 搜寻最优多级台阶标高，支持一键写入工程分区设计面（`Ctrl+Z` 可撤销）并在 2D/3D 视口叠绘分界线与级差徽标；在 45° 对角陡坡山地较单平场降本 **45.79%**、较正交两级台阶再降本 **37.67%**。
   - **施工机械集群排班与工期台班估算 + 工程量清单报价表**（`FLEET` / `EXP_BOQ`）：计算挖机/自卸车/压实机组配置、预计工期及带 UTF-8 BOM 的 BOQ 分部分项报价 CSV。
   - **$O(N)$ 空间网格测点异常诊断与修复 + Richardson 不确定度与补测推荐**（`DIAG` / `CLEAN` / `UNCERT` / `EXP_REC`）：5,041 点扫描 `< 4 ms`，输出自适应高收益补测靶标与 95% 置信区间。
   - **分裂共形显著性 LoD / 保精度点云抽稀 / 排水积水检查 / 17 档标高敏感性曲线**（`SIGNIF` / `THIN` / `DRAIN` / `SENSITIVITY`）。
-  - **双语自然语言 CAD 控制台与全成果交付**：支持中文/英文命令与 Tab 补全，导出 BOQ CSV、Pareto CSV、补测点 CSV、AI 专题 R12 DXF 及含内嵌 SVG 与多级台阶/机械表格的 HTML 决策报告（`HTMLRPT`）。
-- **跨平台构建、双榜目标评测与 ASan+UBSan 验证**：
+  - **双语自然语言 CAD 控制台与全成果交付**：支持中文/英文命令与 Tab 补全，导出 GeoJSON、廊道桩号 CSV、BOQ CSV、Pareto CSV、补测点 CSV、AI 专题 R12 DXF 及含内嵌 SVG 与多级台阶/机械表格的 HTML 决策报告（`HTMLRPT`）。
+- **跨平台构建、三榜目标评测（`v3.0`/`v4.0`/`v5.0` = 100/100）与 ASan+UBSan 验证**：
   ```bash
-  # macOS / Linux（同时运行 37 项核心单测 + 无头 UI 回归 + AI 基准，同步输出 v3.0 与 v4.0 双榜评分）
+  # macOS / Linux（运行 40 项核心单测 + 无头 UI 回归 + AI 基准 + CLI 冒烟，同步输出 v3.0 / v4.0 / v5.0 三榜评分）
   python3 tools/eval_cpp_goal.py
+
+  # 独立无头批处理 CLI 示例
+  ./cpp/build/tin_earthwork_cli tin --input test_data_1000.xlsx --z 50.0 --geojson out.geojson
 
   # 地址/未定义行为消毒器 (ASan + UBSan) 全量审计
   cmake -S cpp -B cpp/build_asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \

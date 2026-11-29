@@ -380,3 +380,28 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - `v3.0 = 100.00 / 100.00`，`v4.0 = 100.00 / 100.00`（零回归）；
   - **v5.0 北极星评分**：`88.00` → **100.00 / 100.00**（第 4 维 `Southern CASS v5 CAD/UI` 满分 **20.00 / 20.00**）。
 - **下一步持续迭代方向**：进入 `v5.5.0`（全量 ASan + UBSan 消毒器审计与 `README.md` / `v5.0` 收官总结）。
+
+---
+
+## Iteration 22 — v5.0 全栈 ASan+UBSan 消毒器审计与文档定稿 (v5.5.0)
+
+- **目标维度**：`TIN-CASS-AI-UI v5.0` 全栈内存安全审计与 `v5.0.0-alpha → v5.5.0` 收官交付
+- **核心改动与验证**：
+  1. **AddressSanitizer + UndefinedBehaviorSanitizer 全量消毒器审计**（`cpp/build_asan`，`-fsanitize=address,undefined -fno-omit-frame-pointer`）：
+     - `tin_earthwork_core_tests`（含第 1~40 项核心单测，覆盖线性廊道/Bruckner、A*避障调配、多级基坑、原生 LAS 1.0–1.4 与 GeoJSON）：PASS (`1.45s`)
+     - `tin_earthwork_ui_tests`（含无头 2D/3D CAD 画布与 Tab 7 Bruckner 曲线图渲染）：PASS (`8.71s`)
+     - `tin_earthwork_ai_benchmark`（`v3.0` + `v4.0` + `v5.0` 三榜基准）：PASS (`7.86s`)
+     - `tin_earthwork_cli_smoke`（独立命令行工具实测）：PASS (`4.29s`)
+     - CTest **4/4** 全部零错误、零内存泄漏、零未定义行为通过（总计 `22.32s`）。
+  2. **文档更新与迭代总表**（`README.md`、`docs/cpp_iteration_log.md`）：同步更新主文档至 `v5.5.0`，完整补充廊道与纵坡 AI、避障调配与多级基坑、LAS 点云与 GeoJSON 导出、`tin_earthwork_cli` 用法以及三榜评测说明。
+
+### `TIN-CASS-AI-UI v5.0` 迭代演进汇总表（`v5.0.0-alpha` → `v5.5.0`）
+
+| 版本 | Iteration | 重点能力交付 | v3.0 回归榜 | v4.0 回归榜 | v5.0 北极星评分 |
+| :--- | :--- | :--- | :---: | :---: | :---: |
+| `v5.0.0-alpha` | Iteration 17 | `ITERATION_GOAL_V5.md` 与三榜评测框架 | 100.00 | 100.00 | 15.00 |
+| `v5.1.0` | Iteration 18 | 线性廊道横断面算量、Bruckner 曲线与纵坡 AI | 100.00 | 100.00 | 43.00 |
+| `v5.2.0` | Iteration 19 | A* 避障/爬坡惩罚 SPFA 调配与多级放坡基坑 | 100.00 | 100.00 | 68.00 |
+| `v5.3.0` | Iteration 20 | 原生二进制 LAS 点云、RFC-7946 GeoJSON 与 CLI | 100.00 | 100.00 | 88.00 |
+| `v5.4.0` | Iteration 21 | 2D CAD 避障折线/廊道/基坑叠加与 Bruckner UI | 100.00 | 100.00 | 100.00 |
+| `v5.5.0` | Iteration 22 | 全栈 ASan+UBSan 审计（4/4 PASS）与文档定稿 | **100.00** | **100.00** | **100.00** |
