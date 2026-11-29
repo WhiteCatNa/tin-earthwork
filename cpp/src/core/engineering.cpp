@@ -1142,4 +1142,362 @@ PitResult compute_excavation_pit(
     return out;
 }
 
+namespace {
+
+double clip_poly_area(const std::vector<XY>& poly) {
+    if (poly.size() < 3) return 0.0;
+    double s = 0.0;
+    for (size_t i = 0; i < poly.size(); ++i) {
+        const auto& a = poly[i];
+        const auto& b = poly[(i + 1) % poly.size()];
+        s += a.x * b.y - b.x * a.y;
+    }
+    return 0.5 * std::abs(s);
+}
+
+std::vector<XY> clip_poly_rect(std::vector<XY> poly, double xmin, double ymin, double xmax, double ymax) {
+    auto clip_edge = [](const std::vector<XY>& in, auto inside, auto intersect) {
+        std::vector<XY> out;
+        if (in.empty()) return out;
+        XY s = in.back();
+        bool s_in = inside(s);
+        for (const XY& e : in) {
+            bool e_in = inside(e);
+            if (e_in) {
+                if (!s_in) out.push_back(intersect(s, e));
+                out.push_back(e);
+            } else if (s_in) {
+                out.push_back(intersect(s, e));
+            }
+            s = e;
+            s_in = e_in;
+        }
+        return out;
+    };
+
+    poly = clip_edge(
+        poly,
+        [&](const XY& p) { return p.x >= xmin; },
+        [&](const XY& a, const XY& b) {
+            double t = (xmin - a.x) / ((b.x - a.x) == 0.0 ? 1e-18 : (b.x - a.x));
+            return XY{xmin, a.y + t * (b.y - a.y)};
+        });
+    poly = clip_edge(
+        poly,
+        [&](const XY& p) { return p.x <= xmax; },
+        [&](const XY& a, const XY& b) {
+            double t = (xmax - a.x) / ((b.x - a.x) == 0.0 ? 1e-18 : (b.x - a.x));
+            return XY{xmax, a.y + t * (b.y - a.y)};
+        });
+    poly = clip_edge(
+        poly,
+        [&](const XY& p) { return p.y >= ymin; },
+        [&](const XY& a, const XY& b) {
+            double t = (ymin - a.y) / ((b.y - a.y) == 0.0 ? 1e-18 : (b.y - a.y));
+            return XY{a.x + t * (b.x - a.x), ymin};
+        });
+    poly = clip_edge(
+        poly,
+        [&](const XY& p) { return p.y <= ymax; },
+        [&](const XY& a, const XY& b) {
+            double t = (ymax - a.y) / ((b.y - a.y) == 0.0 ? 1e-18 : (b.y - a.y));
+            return XY{a.x + t * (b.x - a.x), ymax};
+        });
+    return poly;
+}
+
+} // namespace
+
+DepthHistogramResult compute_depth_histogram(const CalculationResult& result) {
+    DepthHistogramResult out;
+    const struct BandSpec { const char* label; bool is_cut; } specs[8] = {
+        {"深挖 (>3.0m)", true},
+        {"中挖 (1.0~3.0m)", true},
+        {"浅挖 (0.3~1.0m)", true},
+        {"微挖 (0~0.3m)", true},
+        {"微填 (0~0.3m)", false},
+        {"浅填 (0.3~1.0m)", false},
+        {"中填 (1.0~3.0m)", false},
+        {"深填 (>3.0m)", false},
+    };
+    out.bands.resize(8);
+    for (int i = 0; i < 8; ++i) {
+        out.bands[i].label = specs[i].label;
+        out.bands[i].is_cut = specs[i].is_cut;
+    }
+
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        double d0 = t.p0.z - t.p0.design_z;
+        double d1 = t.p1.z - t.p1.design_z;
+        double d2 = t.p2.z - t.p2.design_z;
+        for (double d : {d0, d1, d2}) {
+            if (d > 0.0) out.max_cut_depth = std::max(out.max_cut_depth, d);
+            else out.max_fill_depth = std::max(out.max_fill_depth, -d);
+        }
+        double avg_dz = (d0 + d1 + d2) / 3.0;
+        int idx = 3;
+        if (avg_dz > 3.0) idx = 0;
+        else if (avg_dz > 1.0) idx = 1;
+        else if (avg_dz > 0.3) idx = 2;
+        else if (avg_dz > 1e-5) idx = 3;
+        else if (avg_dz < -3.0) idx = 7;
+        else if (avg_dz < -1.0) idx = 6;
+        else if (avg_dz < -0.3) idx = 5;
+        else if (avg_dz < -1e-5) idx = 4;
+        else idx = (t.cut_volume >= t.fill_volume) ? 3 : 4;
+
+        out.bands[idx].tri_count += 1;
+        out.bands[idx].area += t.area;
+        out.bands[idx].volume += (t.cut_volume + t.fill_volume);
+        out.total_area += t.area;
+    }
+
+    double denom = std::max(out.total_area, 1e-9);
+    for (auto& b : out.bands) {
+        b.area_pct = (b.area / denom) * 100.0;
+    }
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "最大挖深 " << out.max_cut_depth << " m | 最大填高 " << out.max_fill_depth << " m";
+    out.summary = oss.str();
+    return out;
+}
+
+RegionQueryResult compute_region_earthwork(
+    const CalculationResult& result,
+    double x0, double y0, double x1, double y1) {
+    RegionQueryResult out;
+    out.x0 = std::min(x0, x1);
+    out.y0 = std::min(y0, y1);
+    out.x1 = std::max(x0, x1);
+    out.y1 = std::max(y0, y1);
+    if (out.x1 - out.x0 <= 1e-9 || out.y1 - out.y0 <= 1e-9) {
+        return out;
+    }
+
+    double z_weighted = 0.0;
+    bool has_z = false;
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        double xmin_t = std::min({t.p0.x, t.p1.x, t.p2.x});
+        double xmax_t = std::max({t.p0.x, t.p1.x, t.p2.x});
+        double ymin_t = std::min({t.p0.y, t.p1.y, t.p2.y});
+        double ymax_t = std::max({t.p0.y, t.p1.y, t.p2.y});
+        if (xmax_t < out.x0 || xmin_t > out.x1 || ymax_t < out.y0 || ymin_t > out.y1) {
+            continue;
+        }
+
+        std::vector<XY> tri_poly = {
+            XY{t.p0.x, t.p0.y},
+            XY{t.p1.x, t.p1.y},
+            XY{t.p2.x, t.p2.y},
+        };
+        auto clipped = clip_poly_rect(std::move(tri_poly), out.x0, out.y0, out.x1, out.y1);
+        double carea = clip_poly_area(clipped);
+        if (carea <= 1e-9) continue;
+
+        double frac = std::clamp(carea / t.area, 0.0, 1.0);
+        out.tri_count += 1;
+        out.area += carea;
+        out.cut_volume += t.cut_volume * frac;
+        out.fill_volume += t.fill_volume * frac;
+
+        double denom = (t.p1.y - t.p2.y) * (t.p0.x - t.p2.x) +
+                       (t.p2.x - t.p1.x) * (t.p0.y - t.p2.y);
+        double z_sum_v = 0.0;
+        for (const auto& vp : clipped) {
+            double nat_z = t.p0.z;
+            double des_z = t.p0.design_z;
+            if (std::abs(denom) > 1e-18) {
+                double u = ((t.p1.y - t.p2.y) * (vp.x - t.p2.x) + (t.p2.x - t.p1.x) * (vp.y - t.p2.y)) / denom;
+                double v = ((t.p2.y - t.p0.y) * (vp.x - t.p2.x) + (t.p0.x - t.p2.x) * (vp.y - t.p2.y)) / denom;
+                double w = 1.0 - u - v;
+                nat_z = u * t.p0.z + v * t.p1.z + w * t.p2.z;
+                des_z = u * t.p0.design_z + v * t.p1.design_z + w * t.p2.design_z;
+            }
+            if (!has_z) {
+                out.min_nat_z = nat_z;
+                out.max_nat_z = nat_z;
+                has_z = true;
+            } else {
+                out.min_nat_z = std::min(out.min_nat_z, nat_z);
+                out.max_nat_z = std::max(out.max_nat_z, nat_z);
+            }
+            double dz = nat_z - des_z;
+            if (dz > 0.0) out.max_cut_depth = std::max(out.max_cut_depth, dz);
+            else out.max_fill_depth = std::max(out.max_fill_depth, -dz);
+            z_sum_v += nat_z;
+        }
+        z_weighted += (z_sum_v / static_cast<double>(clipped.size())) * carea;
+    }
+
+    out.net_volume = out.cut_volume - out.fill_volume;
+    if (out.area > 1e-9) {
+        out.avg_nat_z = z_weighted / out.area;
+    }
+    return out;
+}
+
+RunoffAnalysisResult compute_surface_runoff(const CalculationResult& result) {
+    RunoffAnalysisResult out;
+    if (result.triangles.empty()) {
+        out.summary = "无有效三角网，无法执行地表径流分析";
+        return out;
+    }
+
+    double xmin = 1e30, xmax = -1e30, ymin = 1e30, ymax = -1e30;
+    double slope_sum = 0.0;
+    int valid_cnt = 0;
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        for (const auto& p : {t.p0, t.p1, t.p2}) {
+            xmin = std::min(xmin, p.x); xmax = std::max(xmax, p.x);
+            ymin = std::min(ymin, p.y); ymax = std::max(ymax, p.y);
+        }
+        ++valid_cnt;
+    }
+    if (valid_cnt == 0) {
+        out.summary = "无有效三角网，无法执行地表径流分析";
+        return out;
+    }
+
+    double span = std::max(xmax - xmin, ymax - ymin);
+    double cell_sz = std::max(span / 14.0, 1.0);
+    double arrow_len = std::max(span * 0.032, 1.5);
+    std::unordered_map<long long, bool> used_cells;
+
+    struct VNode {
+        double x = 0.0, y = 0.0, z = 0.0;
+        int tri_cnt = 0;
+        std::vector<int> neighbors;
+    };
+    std::unordered_map<long long, int> vmap;
+    std::vector<VNode> vnodes;
+    auto vkey = [](double x, double y) -> long long {
+        long long kx = static_cast<long long>(std::llround(x * 1000.0));
+        long long ky = static_cast<long long>(std::llround(y * 1000.0));
+        return (kx * 73856093LL) ^ (ky * 19349663LL);
+    };
+    auto get_v = [&](const SurveyPoint& vp) -> int {
+        long long k = vkey(vp.x, vp.y);
+        auto it = vmap.find(k);
+        if (it != vmap.end()) return it->second;
+        int id = static_cast<int>(vnodes.size());
+        vnodes.push_back(VNode{vp.x, vp.y, vp.z, 0, {}});
+        vmap[k] = id;
+        return id;
+    };
+
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        double denom = (t.p1.y - t.p2.y) * (t.p0.x - t.p2.x) +
+                       (t.p2.x - t.p1.x) * (t.p0.y - t.p2.y);
+        if (std::abs(denom) <= 1e-18) continue;
+
+        double dx1 = t.p1.x - t.p0.x, dy1 = t.p1.y - t.p0.y, dz1 = t.p1.z - t.p0.z;
+        double dx2 = t.p2.x - t.p0.x, dy2 = t.p2.y - t.p0.y, dz2 = t.p2.z - t.p0.z;
+        double gx = (dz1 * dy2 - dz2 * dy1) / denom;
+        double gy = (dx1 * dz2 - dx2 * dz1) / denom;
+        double gmag = std::hypot(gx, gy);
+        double spct = gmag * 100.0;
+        slope_sum += spct;
+        out.max_slope_pct = std::max(out.max_slope_pct, spct);
+
+        if (spct > 0.15) {
+            double cx = (t.p0.x + t.p1.x + t.p2.x) / 3.0;
+            double cy = (t.p0.y + t.p1.y + t.p2.y) / 3.0;
+            long long gx_i = static_cast<long long>(std::floor((cx - xmin) / cell_sz));
+            long long gy_i = static_cast<long long>(std::floor((cy - ymin) / cell_sz));
+            long long ck = (gx_i << 32) ^ static_cast<unsigned int>(gy_i);
+            if (used_cells.find(ck) == used_cells.end()) {
+                used_cells[ck] = true;
+                double ux = -gx / gmag;
+                double uy = -gy / gmag;
+                out.arrows.push_back(RunoffArrow{
+                    XY{cx - ux * arrow_len * 0.35, cy - uy * arrow_len * 0.35},
+                    XY{cx + ux * arrow_len * 0.65, cy + uy * arrow_len * 0.65},
+                    spct,
+                });
+            }
+        }
+
+        int i0 = get_v(t.p0);
+        int i1 = get_v(t.p1);
+        int i2 = get_v(t.p2);
+        vnodes[i0].tri_cnt++;
+        vnodes[i1].tri_cnt++;
+        vnodes[i2].tri_cnt++;
+        vnodes[i0].neighbors.push_back(i1); vnodes[i0].neighbors.push_back(i2);
+        vnodes[i1].neighbors.push_back(i0); vnodes[i1].neighbors.push_back(i2);
+        vnodes[i2].neighbors.push_back(i0); vnodes[i2].neighbors.push_back(i1);
+    }
+
+    out.avg_slope_pct = slope_sum / static_cast<double>(valid_cnt);
+
+    for (size_t i = 0; i < vnodes.size(); ++i) {
+        const auto& vn = vnodes[i];
+        if (vn.tri_cnt < 4 || vn.neighbors.empty()) continue;
+        double min_nz = 1e30;
+        for (int nb : vn.neighbors) {
+            min_nz = std::min(min_nz, vnodes[nb].z);
+        }
+        if (vn.z < min_nz - 0.02) {
+            out.sinks.push_back(RunoffSink{vn.x, vn.y, vn.z, min_nz - vn.z, vn.tri_cnt});
+        }
+    }
+    std::sort(out.sinks.begin(), out.sinks.end(), [](const RunoffSink& a, const RunoffSink& b) {
+        return a.depression_depth > b.depression_depth;
+    });
+    if (out.sinks.size() > 24) out.sinks.resize(24);
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "汇水径流分析：平均自然坡度 " << out.avg_slope_pct << "%（最大 " << out.max_slope_pct
+        << "%），识别天然低洼积水汇点 " << out.sinks.size() << " 处，生成流向箭矢 "
+        << out.arrows.size() << " 条";
+    out.summary = oss.str();
+    return out;
+}
+
+WallCompareResult compute_retaining_wall_comparison(const WallCompareParams& params) {
+    WallCompareResult out;
+    double H = std::max(0.5, params.height_m);
+    double L = std::max(1.0, params.length_m);
+    double slope_r = std::max(0.25, params.slope_ratio);
+    double phi = std::clamp(params.soil_phi_deg, 10.0, 45.0);
+
+    constexpr double kPi = 3.14159265358979323846;
+    double rad = (45.0 - 0.5 * phi) * (kPi / 180.0);
+    double t = std::tan(rad);
+    out.ka = t * t;
+    out.top_width_m = std::max(0.5, 0.12 * H);
+    out.base_width_m = std::max(0.45 * H, out.top_width_m + H * std::sqrt(out.ka) * 0.55);
+    out.wall_volume_m3 = 0.5 * (out.top_width_m + out.base_width_m) * H * L;
+    out.wall_total_cost = out.wall_volume_m3 * params.concrete_cost_per_m3;
+
+    out.slope_land_width_m = H * slope_r;
+    out.slope_land_area_m2 = L * out.slope_land_width_m;
+    double slope_face_area = L * H * std::sqrt(1.0 + slope_r * slope_r);
+    double slope_extra_earth = 0.5 * L * H * out.slope_land_width_m;
+    out.slope_total_cost = out.slope_land_area_m2 * params.land_cost_per_m2 +
+                           slope_face_area * params.slope_protect_per_m2 +
+                           slope_extra_earth * params.earth_unit_cost;
+    out.cost_diff = out.slope_total_cost - out.wall_total_cost;
+    out.recommend_wall = (out.wall_total_cost <= out.slope_total_cost);
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "挡墙比选（长" << L << "m×高" << H << "m，Ka=" << std::setprecision(3) << out.ka
+        << "）：重力式挡墙（顶" << std::setprecision(2) << out.top_width_m << "m/底" << out.base_width_m
+        << "m，混凝土 " << std::setprecision(1) << out.wall_volume_m3 << "m³）总造价 "
+        << std::setprecision(2) << (out.wall_total_cost / 10000.0) << " 万元；自然放坡（1:"
+        << slope_r << "，多占地 " << std::setprecision(1) << out.slope_land_area_m2 << "m²）综合成本 "
+        << std::setprecision(2) << (out.slope_total_cost / 10000.0) << " 万元 → "
+        << (out.recommend_wall ? "推荐重力式挡墙" : "推荐自然放坡护坡");
+    out.summary = oss.str();
+    return out;
+}
+
 } // namespace tin

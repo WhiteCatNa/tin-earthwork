@@ -64,6 +64,10 @@ public:
     bool run_fleet_estimate_action(double target_days = -1.0);
     bool run_corridor_action();
     bool run_pit_action();
+    bool run_runoff_action();
+    bool run_wall_compare_action();
+    bool load_preset_scenario(int scenario_idx);
+    bool apply_coord_transform(double dx, double dy, double dz, bool swap_xy);
     bool run_ai_full_workflow_action();
     void set_3d_view(bool enabled);
     void set_3d_color_mode(ColorMode3D mode);
@@ -91,6 +95,9 @@ public:
     const CorridorResult* corridor_result() const { return corridor_result_ ? &(*corridor_result_) : nullptr; }
     const PitResult* pit_result() const { return pit_result_ ? &(*pit_result_) : nullptr; }
     const HaulPlanResult* haul_result() const { return haul_result_ ? &(*haul_result_) : nullptr; }
+    const DepthHistogramResult* depth_histogram() const { return depth_hist_ ? &(*depth_hist_) : nullptr; }
+    const RunoffAnalysisResult* runoff_result() const { return runoff_result_ ? &(*runoff_result_) : nullptr; }
+    const WallCompareResult* wall_compare_result() const { return wall_result_ ? &(*wall_result_) : nullptr; }
     const DiagnosisSummary* diagnosis_summary() const { return diagnosis_summary_ ? &(*diagnosis_summary_) : nullptr; }
     const ProjectData& project() const { return project_; }
     double min_z() const { return min_nat_z_; }
@@ -179,6 +186,9 @@ private:
     std::optional<FleetEstimateResult> fleet_result_;
     std::optional<CorridorResult> corridor_result_;
     std::optional<PitResult> pit_result_;
+    std::optional<DepthHistogramResult> depth_hist_;
+    std::optional<RunoffAnalysisResult> runoff_result_;
+    std::optional<WallCompareResult> wall_result_;
     std::optional<DiagnosisSummary> diagnosis_summary_;
     std::optional<std::string> current_project_path_;
 
@@ -232,6 +242,10 @@ private:
     FleetParams fleet_params_;
     CorridorParams corridor_params_;
     PitParams pit_params_;
+    WallCompareParams wall_params_;
+    double tx_dx_ = 0.0;
+    double tx_dy_ = 0.0;
+    double tx_dz_ = 0.0;
 
     struct EditSnapshot {
         std::vector<XY> boundary;

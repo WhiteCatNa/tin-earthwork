@@ -159,6 +159,26 @@ int main(int argc, char** argv) {
     app.set_inspector_tab(6);
     check_true(render_one_frame(app) > 200, "Tab 7 with Bruckner chart and v5 2D CAD overlays renders");
 
+    // v6.0 径流汇水 / 挡墙比选 / 框选局域算量 / 点查工具 / 深度直方图 & 示例场景渲染验证
+    app.execute_command("RUNOFF");
+    app.execute_command("WALL");
+    app.execute_command("BOXQUERY");
+    app.execute_command("QUERYPT");
+    app.set_tool_mode(tin::ui::CadToolMode::Select);
+    check_true(app.depth_histogram() != nullptr && app.depth_histogram()->bands.size() == 8,
+               "depth histogram populated after calculation");
+    check_true(app.runoff_result() != nullptr && !app.runoff_result()->arrows.empty(),
+               "RUNOFF UI command populates runoff flow arrows");
+    check_true(app.wall_compare_result() != nullptr && app.wall_compare_result()->wall_volume_m3 > 0.0,
+               "WALL UI command populates retaining wall comparison");
+    app.set_inspector_tab(2);
+    check_true(render_one_frame(app) > 200, "Summary tab with depth histogram renders");
+    app.set_inspector_tab(5);
+    check_true(render_one_frame(app) > 200, "Engineering tab with runoff and wall compare renders");
+    check_true(app.load_preset_scenario(2) && app.haul_result() != nullptr,
+               "Preset obstacle haul scenario loads cleanly");
+    check_true(render_one_frame(app) > 200, "Preset obstacle scenario renders cleanly");
+
     auto comps = tin::suggest_command_completions("AI");
     check_true(comps.size() >= 2, "Tab completion returns AI commands");
 

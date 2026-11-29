@@ -201,4 +201,93 @@ CorridorResult compute_corridor_earthwork(
     const std::vector<XY>& alignment,
     const CorridorParams& params = CorridorParams{});
 
+// ---------- 6. 挖填深度分级统计 / 框选局域算量 / 地表汇水径流 / 挡墙vs放坡比选 (v6.0) ----------
+struct DepthBand {
+    std::string label;
+    bool is_cut = true;
+    int tri_count = 0;
+    double area = 0.0;
+    double area_pct = 0.0;
+    double volume = 0.0;
+};
+
+struct DepthHistogramResult {
+    std::vector<DepthBand> bands;
+    double max_cut_depth = 0.0;
+    double max_fill_depth = 0.0;
+    double total_area = 0.0;
+    std::string summary;
+};
+
+DepthHistogramResult compute_depth_histogram(const CalculationResult& result);
+
+struct RegionQueryResult {
+    double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
+    int tri_count = 0;
+    double area = 0.0;
+    double cut_volume = 0.0;
+    double fill_volume = 0.0;
+    double net_volume = 0.0;
+    double min_nat_z = 0.0;
+    double max_nat_z = 0.0;
+    double avg_nat_z = 0.0;
+    double max_cut_depth = 0.0;
+    double max_fill_depth = 0.0;
+};
+
+RegionQueryResult compute_region_earthwork(
+    const CalculationResult& result,
+    double x0, double y0, double x1, double y1);
+
+struct RunoffArrow {
+    XY from;
+    XY to;
+    double slope_pct = 0.0;
+};
+
+struct RunoffSink {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double depression_depth = 0.0;
+    int inflow_count = 0;
+};
+
+struct RunoffAnalysisResult {
+    std::vector<RunoffArrow> arrows;
+    std::vector<RunoffSink> sinks;
+    double avg_slope_pct = 0.0;
+    double max_slope_pct = 0.0;
+    std::string summary;
+};
+
+RunoffAnalysisResult compute_surface_runoff(const CalculationResult& result);
+
+struct WallCompareParams {
+    double length_m = 50.0;
+    double height_m = 4.0;
+    double slope_ratio = 1.25;           // 自然放坡坡率 1:m
+    double soil_phi_deg = 30.0;          // 填土内摩擦角 (°)
+    double concrete_cost_per_m3 = 580.0; // 重力式挡墙综合单价 (元/m³)
+    double land_cost_per_m2 = 950.0;     // 征地/场坪占地面单价 (元/m²)
+    double slope_protect_per_m2 = 95.0;  // 植草/格宾护坡单价 (元/m²)
+    double earth_unit_cost = 24.0;       // 放坡多挖方土石单价 (元/m³)
+};
+
+struct WallCompareResult {
+    double ka = 0.3333;
+    double top_width_m = 0.5;
+    double base_width_m = 2.0;
+    double wall_volume_m3 = 0.0;
+    double wall_total_cost = 0.0;
+    double slope_land_width_m = 0.0;
+    double slope_land_area_m2 = 0.0;
+    double slope_total_cost = 0.0;
+    double cost_diff = 0.0; // slope_total_cost - wall_total_cost (>0 说明挡墙更省)
+    bool recommend_wall = false;
+    std::string summary;
+};
+
+WallCompareResult compute_retaining_wall_comparison(const WallCompareParams& params);
+
 } // namespace tin

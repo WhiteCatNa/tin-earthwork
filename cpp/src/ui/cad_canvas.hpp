@@ -17,7 +17,23 @@ enum class CadToolMode {
     DrawBreakline,
     PickProfile,
     MeasureDist,
-    MeasureArea
+    MeasureArea,
+    BoxQuery,
+    QueryPoint
+};
+
+enum class MapShadingMode {
+    CutFill = 0,
+    DepthHeatmap,
+    ElevationHypso,
+    SlopeGradient
+};
+
+struct ElevationPin {
+    XY pos;
+    double nat_z = 0.0;
+    double des_z = 0.0;
+    double slope_pct = 0.0;
 };
 
 struct LayerVisibility {
@@ -38,6 +54,7 @@ struct LayerVisibility {
     bool anomalies = true;
     bool survey_recs = true;
     bool stepped = true;
+    bool runoff = false;
 };
 
 struct CadCanvasCallbacks {
@@ -51,8 +68,11 @@ class CadCanvas {
 public:
     LayerVisibility layers;
     CadToolMode tool = CadToolMode::Select;
+    MapShadingMode shading_mode = MapShadingMode::CutFill;
     bool dark_mode = true;
     bool osnap_enabled = true;
+    std::vector<ElevationPin> query_pins;
+    std::optional<RegionQueryResult> box_query_result;
 
     void fit_view(const std::vector<SurveyPoint>& points,
                   const std::vector<XY>& boundary,
@@ -60,6 +80,11 @@ public:
 
     void focus_triangle(const Triangle& tri);
     void focus_point(double x, double y, double target_span_m = 45.0);
+    void clear_queries() {
+        query_pins.clear();
+        box_query_result.reset();
+        box_dragging_ = false;
+    }
 
     void render(const ProjectData& project,
                 const CalculationResult* result,
@@ -73,7 +98,8 @@ public:
                 const SteppedPlatformResult* stepped = nullptr,
                 const MultiBenchResult* multi_bench = nullptr,
                 const CorridorResult* corridor = nullptr,
-                const PitResult* pit = nullptr);
+                const PitResult* pit = nullptr,
+                const RunoffAnalysisResult* runoff_res = nullptr);
 
     // 交互绘制草稿控制
     void clear_draft();
@@ -110,6 +136,9 @@ private:
     ImVec2 pan_start_mouse_{0.0f, 0.0f};
     double pan_start_cx_ = 0.0;
     double pan_start_cy_ = 0.0;
+
+    bool box_dragging_ = false;
+    XY box_start_world_{0.0, 0.0};
 };
 
 // 渲染右侧「纵断面图」独立 GPU 交互图窗

@@ -6,6 +6,12 @@
 
 #ifdef _WIN32
 #include <commdlg.h>
+#elif defined(__APPLE__)
+namespace tin::ui {
+std::optional<std::string> macos_open_file_dialog(const std::string& title);
+std::optional<std::string> macos_save_file_dialog(const std::string& title,
+                                                  const std::string& default_name);
+} // namespace tin::ui
 #endif
 
 #include <algorithm>
@@ -74,8 +80,16 @@ const char* tool_name_cn(CadToolMode mode) {
     case CadToolMode::PickProfile: return "拾取纵断面";
     case CadToolMode::MeasureDist: return "交互测距/坡度";
     case CadToolMode::MeasureArea: return "测面积/局部方量";
+    case CadToolMode::BoxQuery: return "框选局部算量";
+    case CadToolMode::QueryPoint: return "点查高程标注";
     }
     return "选择/查询";
+}
+
+void cad_tooltip(const char* desc) {
+    if (desc && desc[0] != '\0' && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+        ImGui::SetTooltip("%s", desc);
+    }
 }
 
 bool colored_button(const char* label, const ImVec4& bg, const ImVec4& hover, const ImVec4& active,
@@ -93,9 +107,9 @@ void draw_section_bar(const char* title) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x;
     float h = ImGui::GetTextLineHeight() + 6.0f;
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(0x26, 0x35, 0x48, 255), 2.0f);
-    dl->AddRectFilled(p, ImVec2(p.x + 3.0f, p.y + h), IM_COL32(0x38, 0x98, 0xF8, 255));
-    dl->AddText(ImVec2(p.x + 8.0f, p.y + 3.0f), IM_COL32(0xD8, 0xE6, 0xF5, 255), title);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(0x25, 0x2A, 0x33, 255), 1.0f);
+    dl->AddRectFilled(p, ImVec2(p.x + 3.0f, p.y + h), IM_COL32(0x3B, 0x74, 0xAB, 255));
+    dl->AddText(ImVec2(p.x + 8.0f, p.y + 3.0f), IM_COL32(0xDC, 0xE2, 0xEA, 255), title);
     ImGui::Dummy(ImVec2(w, h + 2.0f));
 }
 
@@ -521,6 +535,12 @@ bool CassApp::run_calculation() {
         }
 
         result_ = std::move(res);
+        depth_hist_ = compute_depth_histogram(*result_);
+        if (canvas_.layers.runoff) {
+            runoff_result_ = compute_surface_runoff(*result_);
+        } else {
+            runoff_result_.reset();
+        }
         if (selected_tri_id_ >= result_->triangle_count) {
             selected_tri_id_ = -1;
         }
@@ -1152,6 +1172,187 @@ bool CassApp::run_pit_action() {
     }
 }
 
+bool CassApp::run_runoff_action() {
+    if (!result_) {
+        if (!run_calculation()) return false;
+    }
+    runoff_result_ = compute_surface_runoff(*result_);
+    canvas_.layers.runoff = true;
+    status_text_ = runoff_result_->summary;
+    log_cmd("命令: _RUNOFF -> " + runoff_result_->summary);
+    return true;
+}
+
+bool CassApp::run_wall_compare_action() {
+    wall_result_ = compute_retaining_wall_comparison(wall_params_);
+    status_text_ = wall_result_->summary;
+    log_cmd("命令: _WALL -> " + wall_result_->summary);
+    return true;
+}
+
+bool CassApp::apply_coord_transform(double dx, double dy, double dz, bool swap_xy) {
+    if (project_.points.empty()) {
+        status_text_ = "无测点可变换";
+        return false;
+    }
+    push_undo_snapshot();
+    for (auto& pt : project_.points) {
+        if (swap_xy) std::swap(pt.x, pt.y);
+        pt.x += dx;
+        pt.y += dy;
+        pt.z += dz;
+    }
+    for (auto& b : project_.boundary) {
+        if (swap_xy) std::swap(b.x, b.y);
+        b.x += dx;
+        b.y += dy;
+    }
+    for (auto& h : project_.holes) {
+        for (auto& p : h) {
+            if (swap_xy) std::swap(p.x, p.y);
+            p.x += dx;
+            p.y += dy;
+        }
+    }
+    for (auto& bl : project_.breaklines) {
+        for (auto& p : bl.points) {
+            if (swap_xy) std::swap(p.x, p.y);
+            p.x += dx;
+            p.y += dy;
+        }
+    }
+    project_.settings.design_elevation += dz;
+    update_point_stats();
+    canvas_.clear_queries();
+    zoom_extents();
+    bool ok = run_calculation();
+    status_text_ = swap_xy ? "已执行全工程坐标 X/Y 互换并重算" : "已执行坐标批量平移并重算 (可Ctrl+Z撤销)";
+    log_cmd("命令: _TRANSFORM -> " + status_text_);
+    return ok;
+}
+
+bool CassApp::load_preset_scenario(int scenario_idx) {
+    push_undo_snapshot();
+    project_ = ProjectData{};
+    result_.reset();
+    profile_result_.reset();
+    profile_line_.reset();
+    strata_result_.reset();
+    haul_result_.reset();
+    slope_result_.reset();
+    grade_opt_result_.reset();
+    health_report_.reset();
+    uncertainty_report_.reset();
+    significance_report_.reset();
+    thinning_result_.reset();
+    drainage_report_.reset();
+    sensitivity_result_.reset();
+    pareto_result_.reset();
+    stepped_result_.reset();
+    multi_bench_result_.reset();
+    fleet_result_.reset();
+    corridor_result_.reset();
+    pit_result_.reset();
+    depth_hist_.reset();
+    runoff_result_.reset();
+    canvas_.clear_queries();
+
+    auto make_grid = [&](int nx, int ny, double sx, double sy, auto z_fn) {
+        int idx = 1;
+        for (int iy = 0; iy < ny; ++iy) {
+            for (int ix = 0; ix < nx; ++ix) {
+                double x = ix * sx;
+                double y = iy * sy;
+                project_.points.push_back(SurveyPoint{
+                    "P" + std::to_string(idx++), x, y, z_fn(x, y), 0.0, 0.0, false});
+            }
+        }
+    };
+
+    if (scenario_idx == 1) {
+        project_.project_name = "45度陡坡多级台阶示范场";
+        make_grid(21, 21, 10.0, 10.0, [](double x, double y) {
+            return 20.0 + 0.14 * x + 0.14 * y + 0.6 * std::sin(x * 0.05) * std::cos(y * 0.05);
+        });
+        project_.settings.design_elevation = 48.0;
+        project_.settings.grid_enabled = true;
+        project_.settings.grid_spacing = 20.0;
+        project_.settings.contours_enabled = true;
+        update_point_stats();
+        generate_rect_boundary(0.0);
+        run_calculation();
+        run_multi_bench_action(3);
+        set_inspector_tab(6);
+    } else if (scenario_idx == 2) {
+        project_.project_name = "含水塘禁区避障调配场";
+        make_grid(17, 13, 12.0, 12.0, [](double x, double y) {
+            return 35.0 + 0.045 * (x - 96.0) + 0.025 * (y - 72.0) + 0.9 * std::sin(x * 0.06);
+        });
+        project_.holes.push_back({XY{78.0, 32.0}, XY{114.0, 32.0}, XY{114.0, 112.0}, XY{78.0, 112.0}});
+        project_.settings.design_elevation = 35.0;
+        project_.settings.grid_enabled = true;
+        project_.settings.grid_spacing = 24.0;
+        project_.settings.contours_enabled = true;
+        update_point_stats();
+        generate_rect_boundary(0.0);
+        run_calculation();
+        compute_haul_action();
+        set_inspector_tab(5);
+    } else if (scenario_idx == 3) {
+        project_.project_name = "丘陵道路廊道纵坡优化";
+        make_grid(25, 13, 15.0, 15.0, [](double x, double y) {
+            return 42.0 + 0.022 * x + 2.8 * std::sin(x * 0.025) + 0.4 * std::cos(y * 0.05);
+        });
+        project_.settings.design_elevation = 46.5;
+        project_.settings.grid_enabled = false;
+        project_.settings.contours_enabled = true;
+        update_point_stats();
+        generate_rect_boundary(0.0);
+        run_calculation();
+        profile_line_ = Segment{XY{18.0, 90.0}, XY{342.0, 90.0}};
+        run_corridor_action();
+        set_inspector_tab(6);
+    } else if (scenario_idx == 4) {
+        project_.project_name = "深基坑多级放坡工程";
+        make_grid(17, 17, 6.0, 6.0, [](double x, double y) {
+            return 28.0 + 0.015 * x + 0.35 * std::sin((x + y) * 0.08);
+        });
+        project_.settings.design_elevation = 28.0;
+        project_.settings.grid_enabled = true;
+        project_.settings.grid_spacing = 12.0;
+        project_.settings.contours_enabled = true;
+        update_point_stats();
+        generate_rect_boundary(0.0);
+        pit_params_.bottom_elevation = 19.5;
+        pit_params_.bench_height_m = 4.0;
+        pit_params_.slope_ratio = 0.6;
+        run_calculation();
+        run_pit_action();
+        set_inspector_tab(6);
+    } else {
+        project_.project_name = "合成波浪形平场示范区";
+        make_grid(21, 21, 10.0, 10.0, [](double x, double y) {
+            return 50.0 + 1.8 * std::sin(x * 0.04) + 1.4 * std::cos(y * 0.045) + 0.01 * (x - y);
+        });
+        project_.settings.design_elevation = 50.0;
+        project_.settings.grid_enabled = true;
+        project_.settings.grid_spacing = 20.0;
+        project_.settings.contours_enabled = true;
+        update_point_stats();
+        generate_rect_boundary(0.0);
+        run_calculation();
+        compute_haul_action();
+        run_runoff_action();
+        set_inspector_tab(2);
+    }
+    sync_project_name_buffer();
+    canvas_.layers.contours = project_.settings.contours_enabled;
+    canvas_.layers.grid = project_.settings.grid_enabled;
+    zoom_extents();
+    log_cmd("命令: SCENARIO -> 已加载示例工程: " + project_.project_name);
+    return true;
+}
+
 bool CassApp::run_ai_full_workflow_action() {
     if (project_.points.size() < 4) {
         status_text_ = "请先导入不少于 4 个测点再运行一键 AI 全流程诊断";
@@ -1384,6 +1585,22 @@ void CassApp::execute_command(const std::string& raw_cmd) {
         run_pit_action();
         set_inspector_tab(6);
         break;
+    case AssistantAction::RunRunoff:
+        run_runoff_action();
+        set_inspector_tab(5);
+        break;
+    case AssistantAction::RunWallCompare:
+        run_wall_compare_action();
+        set_inspector_tab(5);
+        break;
+    case AssistantAction::ToggleBoxQuery:
+        canvas_.tool = CadToolMode::BoxQuery;
+        status_text_ = "框选局部算量: 在画布上按住左键拖框统计任意区域面积与挖填方量";
+        break;
+    case AssistantAction::ToggleQueryPoint:
+        canvas_.tool = CadToolMode::QueryPoint;
+        status_text_ = "点查高程: 左键点击画布放置高程/高差标注图钉，右键撤回";
+        break;
     case AssistantAction::ComputeStrata:
         compute_strata_action();
         set_inspector_tab(5);
@@ -1545,6 +1762,11 @@ std::optional<std::string> CassApp::open_file_dialog(const wchar_t* title, const
     if (GetOpenFileNameW(&ofn)) {
         return wide_to_utf8(buf);
     }
+#elif defined(__APPLE__)
+    (void)filter;
+    if (hwnd_ != nullptr) {
+        return macos_open_file_dialog(title ? wide_to_utf8(title) : std::string{});
+    }
 #else
     (void)title;
     (void)filter;
@@ -1572,6 +1794,12 @@ std::optional<std::string> CassApp::save_file_dialog(const wchar_t* title, const
     ofn.Flags = OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     if (GetSaveFileNameW(&ofn)) {
         return wide_to_utf8(buf);
+    }
+#elif defined(__APPLE__)
+    (void)filter;
+    (void)default_ext;
+    if (hwnd_ != nullptr) {
+        return macos_save_file_dialog(title ? wide_to_utf8(title) : std::string{}, default_name);
     }
 #else
     (void)title;
@@ -2047,6 +2275,15 @@ void CassApp::render_menu_bar() {
         ImGui::EndMenu();
     }
 
+    if (ImGui::BeginMenu("示例场景(S)")) {
+        if (ImGui::MenuItem("1. 波浪平场示范区 (含径流与方格网)")) load_preset_scenario(0);
+        if (ImGui::MenuItem("2. 45°陡坡山地多级台阶优化")) load_preset_scenario(1);
+        if (ImGui::MenuItem("3. 含水塘禁区 A* 避障土方调配")) load_preset_scenario(2);
+        if (ImGui::MenuItem("4. 丘陵道路线性廊道与 Bruckner 曲线")) load_preset_scenario(3);
+        if (ImGui::MenuItem("5. 深基坑多级安全马道放坡开挖")) load_preset_scenario(4);
+        ImGui::EndMenu();
+    }
+
     if (ImGui::BeginMenu("帮助(H)")) {
         if (ImGui::MenuItem("CAD 命令与快捷键速查")) show_help_modal_ = true;
         if (ImGui::MenuItem("关于 TIN 土方自动算量工作站")) show_about_modal_ = true;
@@ -2081,10 +2318,10 @@ void CassApp::render_quick_toolbar() {
     ImGui::TextDisabled("|");
     ImGui::SameLine();
 
-    auto tool_btn = [&](const char* label, CadToolMode mode) {
+    auto tool_btn = [&](const char* label, CadToolMode mode, const char* tip) {
         bool active = (canvas_.tool == mode);
         if (active) {
-            if (colored_button(label, rgba(0x23, 0x5C, 0x9F), rgba(0x2E, 0x73, 0xC4), rgba(0x1C, 0x4B, 0x82))) {
+            if (colored_button(label, rgba(0x2D, 0x5D, 0x8C), rgba(0x3B, 0x74, 0xAB), rgba(0x23, 0x4A, 0x70))) {
                 canvas_.tool = CadToolMode::Select;
             }
         } else if (ImGui::Button(label)) {
@@ -2092,25 +2329,30 @@ void CassApp::render_quick_toolbar() {
             canvas_.tool = mode;
             status_text_ = std::string("已切换到工具: ") + tool_name_cn(mode);
         }
+        cad_tooltip(tip);
     };
 
-    tool_btn("选择", CadToolMode::Select);
+    tool_btn("选择", CadToolMode::Select, "选择三角形/平移缩放视图（双击复位全图）");
     ImGui::SameLine();
-    tool_btn("绘边界", CadToolMode::DrawBoundary);
+    tool_btn("框选", CadToolMode::BoxQuery, "按住左键拖拽矩形框，实时统计框内面积/挖方/填方/高差");
     ImGui::SameLine();
-    tool_btn("绘挖空", CadToolMode::DrawHole);
+    tool_btn("点查", CadToolMode::QueryPoint, "左键在图上任意点放置实测高程与挖填高差标注图钉");
     ImGui::SameLine();
-    tool_btn("特征线", CadToolMode::DrawBreakline);
+    tool_btn("绘边界", CadToolMode::DrawBoundary, "在画布上逐点左键绘制计算边界多边形");
     ImGui::SameLine();
-    tool_btn("切断面", CadToolMode::PickProfile);
+    tool_btn("绘挖空", CadToolMode::DrawHole, "绘制不参与算量的岛屿/水塘/建筑挖空区");
     ImGui::SameLine();
-    tool_btn("测距", CadToolMode::MeasureDist);
+    tool_btn("特征线", CadToolMode::DrawBreakline, "绘制坎脚、路脊等强制约束三角网边界线");
     ImGui::SameLine();
-    tool_btn("测面积", CadToolMode::MeasureArea);
+    tool_btn("切断面", CadToolMode::PickProfile, "依次点击起点 A 与终点 A' 生成纵断面图");
+    ImGui::SameLine();
+    tool_btn("测距", CadToolMode::MeasureDist, "交互量测水平距离、两点高差与坡度");
+    ImGui::SameLine();
+    tool_btn("测面积", CadToolMode::MeasureArea, "围合多边形实时统计面积、周长与圈内土方");
 
     if (!canvas_.draft_points().empty()) {
         ImGui::SameLine();
-        if (colored_button("确认闭合", rgba(0x1E, 0x6B, 0x4E), rgba(0x26, 0x85, 0x62), rgba(0x17, 0x54, 0x3D))) {
+        if (colored_button("确认闭合", rgba(0x26, 0x62, 0x4D), rgba(0x31, 0x7A, 0x60), rgba(0x1D, 0x4E, 0x3D))) {
             CadCanvasCallbacks cbs;
             cbs.on_draft_committed = [this](const std::vector<XY>& pts, CadToolMode t) {
                 handle_draft_committed(pts, t);
@@ -2128,29 +2370,34 @@ void CassApp::render_quick_toolbar() {
     ImGui::TextDisabled("|");
     ImGui::SameLine();
 
-    if (colored_button("开始计算 (F5)", rgba(0x16, 0x7A, 0x55), rgba(0x1D, 0x99, 0x6B), rgba(0x12, 0x63, 0x45))) {
+    if (colored_button("开始计算 (F5)", rgba(0x2D, 0x5D, 0x8C), rgba(0x3B, 0x74, 0xAB), rgba(0x23, 0x4A, 0x70))) {
         run_calculation();
     }
+    cad_tooltip("执行 Delaunay 三角构网、方格网校核、等高线追踪与挖填方量汇总");
     ImGui::SameLine();
-    if (colored_button("平衡H0", rgba(0x2D, 0x4C, 0x73), rgba(0x3A, 0x62, 0x94), rgba(0x23, 0x3C, 0x5B))) {
+    if (ImGui::Button("平衡H0")) {
         solve_balance_h0();
     }
+    cad_tooltip("自动搜索使净土方量 (挖方-填方) 趋近于零的最佳设计标高 H0");
     ImGui::SameLine();
-    if (colored_button("AI优化", rgba(0x6D, 0x28, 0xD9), rgba(0x7C, 0x3A, 0xED), rgba(0x5B, 0x21, 0xB6))) {
+    if (ImGui::Button("全流程诊断")) {
         run_ai_full_workflow_action();
     }
+    cad_tooltip("一键执行测点粗差体检、费用联合优化与高价值补测点推荐");
     ImGui::SameLine();
     if (ImGui::Button("ZE全图")) zoom_extents();
+    cad_tooltip("缩放并居中显示全部测点与边界");
     ImGui::SameLine();
     if (show_3d_view_) {
-        if (colored_button("2D平面", rgba(0x23, 0x5C, 0x9F), rgba(0x2E, 0x73, 0xC4), rgba(0x1C, 0x4B, 0x82))) {
+        if (colored_button("2D平面", rgba(0x2D, 0x5D, 0x8C), rgba(0x3B, 0x74, 0xAB), rgba(0x23, 0x4A, 0x70))) {
             set_3d_view(false);
         }
     } else {
-        if (colored_button("3D地形", rgba(0x4C, 0x2F, 0x7A), rgba(0x63, 0x3E, 0x9E), rgba(0x3B, 0x24, 0x60))) {
+        if (ImGui::Button("3D地形")) {
             set_3d_view(true);
         }
     }
+    cad_tooltip("在 2D 南方CASS平面图与 3D 立体三维地形视口之间切换");
     ImGui::SameLine();
     if (ImGui::Button(canvas_.dark_mode ? "白底布局" : "黑底模型")) {
         set_dark_mode(!canvas_.dark_mode);
@@ -2179,53 +2426,73 @@ void CassApp::render_quick_toolbar() {
 }
 
 void CassApp::render_left_screen_menu(float width, float height) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0x19, 0x1E, 0x26));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0x1D, 0x1F, 0x23));
     ImGui::BeginChild("##screen_menu", ImVec2(width, height), ImGuiChildFlags_Borders);
 
-    // CASS 顶部蓝灰标志条
+    // CASS 顶部石墨标志条
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     float cw = ImGui::GetContentRegionAvail().x;
-    dl->AddRectFilled(p, ImVec2(p.x + cw, p.y + 24.0f), IM_COL32(0x1F, 0x3A, 0x58, 255), 2.0f);
-    dl->AddText(ImVec2(p.x + 8.0f, p.y + 4.0f), IM_COL32(0xEA, 0xF2, 0xFB, 255), "南方CASS 屏幕菜单");
+    dl->AddRectFilled(p, ImVec2(p.x + cw, p.y + 24.0f), IM_COL32(0x27, 0x33, 0x42, 255), 1.0f);
+    dl->AddText(ImVec2(p.x + 8.0f, p.y + 4.0f), IM_COL32(0xDC, 0xE2, 0xEA, 255), "南方CASS 屏幕菜单");
     ImGui::Dummy(ImVec2(cw, 28.0f));
 
     const float bw = -1.0f;
 
     draw_section_bar("文件与数据");
     if (ImGui::Button("导入高程测点", ImVec2(bw, 0))) action_import_points();
+    cad_tooltip("导入 Excel (.xlsx/.xls)、CSV、TXT、CASS .dat 或 LAS 点云高程数据");
     if (ImGui::Button("导入对比期数据", ImVec2(bw, 0))) action_import_compare();
+    cad_tooltip("导入第二期开挖/回填地形，按两期曲面差值计算精准方量");
     if (ImGui::Button("打开 TIN 工程", ImVec2(bw, 0))) action_open_project();
+    cad_tooltip("打开保存的 .tinproj.json 工程文件");
     if (ImGui::Button("保存工程 (.json)", ImVec2(bw, 0))) action_save_project(false);
+    cad_tooltip("保存当前测点、边界、设计标高与参数配置");
 
     ImGui::Spacing();
     draw_section_bar("边界与特征");
     if (ImGui::Button("外接矩形边界", ImVec2(bw, 0))) generate_rect_boundary();
+    cad_tooltip("按当前所有测点的最小/最大 X、Y 外接包络自动闭合矩形边界");
     if (ImGui::Button("自动轮廓边界", ImVec2(bw, 0))) generate_auto_outline();
+    cad_tooltip("使用 Alpha-Shape 自动提取贴合测点边缘的凹凸外轮廓");
     if (ImGui::Button("手绘边界区域", ImVec2(bw, 0))) { canvas_.clear_draft(); canvas_.tool = CadToolMode::DrawBoundary; }
+    cad_tooltip("在图形区依次左键点击绘出任意计算范围多边形");
     if (ImGui::Button("手绘挖空岛屿", ImVec2(bw, 0))) { canvas_.clear_draft(); canvas_.tool = CadToolMode::DrawHole; }
+    cad_tooltip("绘出建筑物/水塘/保护区等禁区挖空岛屿");
     if (ImGui::Button("绘制地形特征线", ImVec2(bw, 0))) { canvas_.clear_draft(); canvas_.tool = CadToolMode::DrawBreakline; }
+    cad_tooltip("添加坎脚、挡墙线等强制约束三角网断线");
     if (ImGui::Button("导入 DXF 特征线", ImVec2(bw, 0))) action_import_breaklines_dxf();
+    cad_tooltip("从 AutoCAD DXF 图层读取多段线作为算量边界或特征线");
 
     ImGui::Spacing();
     draw_section_bar("方量与分析");
-    if (colored_button("构网与土方算量", rgba(0x16, 0x7A, 0x55), rgba(0x1D, 0x99, 0x6B), rgba(0x12, 0x63, 0x45), ImVec2(bw, 0))) {
+    if (colored_button("构网与土方算量", rgba(0x2D, 0x5D, 0x8C), rgba(0x3B, 0x74, 0xAB), rgba(0x23, 0x4A, 0x70), ImVec2(bw, 0))) {
         run_calculation();
     }
+    cad_tooltip("核心 TIN 算量引擎 (快捷键 F5)");
     if (ImGui::Button("求解平衡标高 H0", ImVec2(bw, 0))) solve_balance_h0();
+    cad_tooltip("数值二分查找使总挖方量 = 总填方量的理想平场高程");
     if (ImGui::Button("方格网法同步校核", ImVec2(bw, 0))) {
         enable_grid_check(true, project_.settings.grid_spacing);
         run_calculation();
     }
+    cad_tooltip("按设定网格间距输出方格网角点高差及每小块挖填方量");
     if (ImGui::Button("自动追踪等高线", ImVec2(bw, 0))) {
         enable_contours(true, project_.settings.contour_interval);
         run_calculation();
     }
+    cad_tooltip("按等高距追踪首曲线与计曲线并标注高程");
+    if (ImGui::Button("地表径流汇水分析", ImVec2(bw, 0))) {
+        run_runoff_action();
+        set_inspector_tab(5);
+    }
+    cad_tooltip("计算自然坡面最速汇水流向矢与低洼积水汇点");
     if (ImGui::Button("交互拾取纵断面", ImVec2(bw, 0))) {
         canvas_.clear_draft();
         canvas_.tool = CadToolMode::PickProfile;
         set_inspector_tab(3);
     }
+    cad_tooltip("图上拾取 A-A' 剖切线查看原地面/设计标高对比纵断面");
     if (ImGui::Button("水平中线纵断面", ImVec2(bw, 0))) {
         generate_quick_profile(true);
         set_inspector_tab(3);
@@ -2254,9 +2521,10 @@ void CassApp::render_kpi_strip() {
 
     if (ImGui::BeginTable("##kpi_strip", 4, ImGuiTableFlags_SizingStretchSame)) {
         auto draw_card = [&](int idx, const char* title, const std::string& val_str,
-                             const std::string& sub_str, ImU32 accent_col, ImVec4 val_col) {
+                             const std::string& sub_str, ImU32 accent_col, ImVec4 val_col,
+                             const char* hover_hint) {
             ImGui::TableSetColumnIndex(idx);
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0x16, 0x1B, 0x22));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0x1B, 0x1E, 0x23));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
             std::string cid = "##kpi_card_" + std::to_string(idx);
             ImGui::BeginChild(cid.c_str(), ImVec2(0.0f, 64.0f), ImGuiChildFlags_Borders,
@@ -2267,18 +2535,45 @@ void CassApp::render_kpi_strip() {
             ImVec2 ws = ImGui::GetWindowSize();
             dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + 3.0f), accent_col);
 
-            ImGui::TextColored(rgba(0x9A, 0xA8, 0xBC), "%s", title);
+            ImGui::TextColored(rgba(0x9A, 0xA2, 0xAE), "%s", title);
             if (fonts_.kpi) ImGui::PushFont(fonts_.kpi);
             ImGui::TextColored(val_col, "%s", val_str.c_str());
             if (fonts_.kpi) ImGui::PopFont();
             ImGui::SameLine();
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
-            ImGui::TextColored(rgba(0x7D, 0x8B, 0x9E), "%s", sub_str.c_str());
+            ImGui::TextColored(rgba(0x7D, 0x85, 0x91), "%s", sub_str.c_str());
 
+            bool card_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);
             ImGui::EndChild();
             ImGui::PopStyleVar();
             ImGui::PopStyleColor();
+            if (card_hovered && hover_hint && hover_hint[0] != '\0') {
+                ImGui::SetTooltip("%s", hover_hint);
+            }
         };
+
+        std::string cut_tip = has_res
+            ? ("总挖方: " + format_num(cut_v, 2) + " m³\n单位面积挖方强度: " +
+               format_num(cut_v / std::max(area_v, 1.0), 3) + " m³/m²" +
+               (depth_hist_ ? ("\n最大挖深: " + format_num(depth_hist_->max_cut_depth, 2) + " m") : ""))
+            : "点击「开始计算 (F5)」生成总挖方量与深度极值";
+        std::string fill_tip = has_res
+            ? ("总填方: " + format_num(fill_v, 2) + " m³\n单位面积填方强度: " +
+               format_num(fill_v / std::max(area_v, 1.0), 3) + " m³/m²" +
+               (depth_hist_ ? ("\n最大填高: " + format_num(depth_hist_->max_fill_depth, 2) + " m") : ""))
+            : "点击「开始计算 (F5)」生成总填方量与深度极值";
+        std::string net_tip = has_res
+            ? ("挖填净方 = 挖方 - 填方 = " + format_num(net_v, 2) + " m³\n挖填总动土方: " +
+               format_num(cut_v + fill_v, 1) + " m³\n平均高差 = " +
+               format_num(net_v / std::max(area_v, 1.0), 3) + " m")
+            : "点击「平衡H0」可自动求解净方为零的平场设计标高";
+        std::string area_tip = has_res
+            ? ("有效面积: " + format_num(area_v, 2) + " m² (" + format_num(area_v / 10000.0, 3) + " 公顷)\n" +
+               "实测点总数: " + std::to_string(project_.points.size()) + " 个\n" +
+               "三角面总数: " + std::to_string(result_->triangle_count) + " 个 (混合 " +
+               std::to_string(result_->mixed_triangle_count) + " / 裁剪 " +
+               std::to_string(result_->clipped_triangle_count) + ")")
+            : ("当前已加载测点 " + std::to_string(project_.points.size()) + " 个");
 
         ImGui::TableNextRow();
         draw_card(0, "总挖方量 (Cut)",
@@ -2286,66 +2581,88 @@ void CassApp::render_kpi_strip() {
                   has_res && !result_->soil_balance.factors.is_default()
                       ? ("松散 " + format_num(result_->soil_balance.cut_loose(), 1))
                       : "高差 ΔZ > 0",
-                  IM_COL32(0xE0, 0x62, 0x52, 255),
-                  rgba(0xF4, 0x83, 0x74));
+                  IM_COL32(0xC4, 0x57, 0x46, 255),
+                  rgba(0xDE, 0x7A, 0x6A),
+                  cut_tip.c_str());
 
         draw_card(1, "总填方量 (Fill)",
                   has_res ? (format_num(fill_v, 2) + " m³") : "--",
                   has_res && !result_->soil_balance.factors.is_default()
                       ? ("天然需土 " + format_num(result_->soil_balance.fill_natural(), 1))
                       : "高差 ΔZ < 0",
-                  IM_COL32(0x3B, 0x9A, 0xEC, 255),
-                  rgba(0x63, 0xB8, 0xFF));
+                  IM_COL32(0x37, 0x8B, 0x89, 255),
+                  rgba(0x63, 0xA4, 0xD8),
+                  fill_tip.c_str());
 
         const char* net_tag = !has_res ? "等待计算" : (net_v >= 0.0 ? "余土外运" : "缺土外借");
         ImU32 net_accent = !has_res ? IM_COL32(0x64, 0x74, 0x8B, 255)
-                         : (std::abs(net_v) < 1e-2 ? IM_COL32(0x2E, 0xCC, 0x71, 255)
-                         : (net_v >= 0.0 ? IM_COL32(0xF5, 0x9E, 0x0B, 255) : IM_COL32(0x38, 0xBD, 0xF8, 255)));
+                         : (std::abs(net_v) < 1e-2 ? IM_COL32(0x49, 0x9C, 0x6F, 255)
+                         : (net_v >= 0.0 ? IM_COL32(0xCC, 0x96, 0x3E, 255) : IM_COL32(0x4E, 0x8E, 0xC2, 255)));
         draw_card(2, "挖填净方 (Net = Cut - Fill)",
                   has_res ? (format_num(net_v, 2) + " m³") : "--",
                   net_tag,
                   net_accent,
                   !has_res ? rgba(0xC0, 0xCA, 0xD8)
-                           : (std::abs(net_v) < 1e-2 ? rgba(0x4A, 0xDE, 0x80) : rgba(0xFB, 0xBF, 0x24)));
+                           : (std::abs(net_v) < 1e-2 ? rgba(0x6F, 0xBF, 0x8F) : rgba(0xDB, 0xB0, 0x56)),
+                  net_tip.c_str());
 
         draw_card(3, "有效算量面积 (Area)",
                   has_res ? (format_num(area_v, 2) + " m²") : "--",
                   has_res ? (std::to_string(result_->triangle_count) + " 三角形 | " + format_num(area_v / 666.6667, 2) + " 亩")
                           : ("测点 " + std::to_string(project_.points.size()) + " 个"),
-                  IM_COL32(0x26, 0xA6, 0x7A, 255),
-                  rgba(0xE2, 0xEA, 0xF2));
+                  IM_COL32(0x49, 0x9C, 0x6F, 255),
+                  rgba(0xE2, 0xE7, 0xEC),
+                  area_tip.c_str());
 
         ImGui::EndTable();
     }
 }
 
 void CassApp::render_layer_strip() {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0x18, 0x1D, 0x25));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0x1B, 0x1D, 0x21));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5.0f, 2.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 2.0f));
     ImGui::BeginChild("##layer_strip", ImVec2(0.0f, 26.0f), ImGuiChildFlags_Borders,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(rgba(0x88, 0x99, 0xAD), "图层:");
-    ImGui::SameLine(); ImGui::Checkbox("挖填填色", &canvas_.layers.cut_fill);
-    ImGui::SameLine(); ImGui::Checkbox("TIN网", &canvas_.layers.tin);
-    ImGui::SameLine(); ImGui::Checkbox("零线", &canvas_.layers.zero_contour);
-    ImGui::SameLine(); ImGui::Checkbox("等高线", &canvas_.layers.contours);
-    ImGui::SameLine(); ImGui::Checkbox("方格网", &canvas_.layers.grid);
-    ImGui::SameLine(); ImGui::Checkbox("测点", &canvas_.layers.points);
-    ImGui::SameLine(); ImGui::Checkbox("点号", &canvas_.layers.point_labels);
-    ImGui::SameLine(); ImGui::Checkbox("边界", &canvas_.layers.boundary);
-    ImGui::SameLine(); ImGui::Checkbox("挖空", &canvas_.layers.holes);
-    ImGui::SameLine(); ImGui::Checkbox("特征线", &canvas_.layers.breaklines);
-    ImGui::SameLine(); ImGui::Checkbox("断面", &canvas_.layers.profile);
-    ImGui::SameLine(); ImGui::Checkbox("断面网", &canvas_.layers.sections);
-    ImGui::SameLine(); ImGui::Checkbox("调配", &canvas_.layers.haul);
-    ImGui::SameLine(); ImGui::Checkbox("放坡", &canvas_.layers.slope);
-    ImGui::SameLine(); ImGui::Checkbox("异常点", &canvas_.layers.anomalies);
-    ImGui::SameLine(); ImGui::Checkbox("补测点", &canvas_.layers.survey_recs);
-    ImGui::SameLine(); ImGui::Checkbox("台阶", &canvas_.layers.stepped);
-    ImGui::SameLine(); ImGui::Checkbox("捕捉", &canvas_.osnap_enabled);
+    const char* shade_modes[] = {"挖填分区", "深度热力", "高程设色", "坡度分级"};
+    int sm_idx = static_cast<int>(canvas_.shading_mode);
+    ImGui::SetNextItemWidth(86.0f);
+    if (ImGui::Combo("##shading_mode", &sm_idx, shade_modes, IM_ARRAYSIZE(shade_modes))) {
+        canvas_.shading_mode = static_cast<MapShadingMode>(sm_idx);
+    }
+    cad_tooltip("切换 2D CAD 底图填色专题模式（挖填/深度热力/高程/坡度）");
+
+    auto lchk = [&](const char* lbl, bool* v, const char* tip) {
+        ImGui::SameLine();
+        bool ch = ImGui::Checkbox(lbl, v);
+        cad_tooltip(tip);
+        return ch;
+    };
+    lchk("填色", &canvas_.layers.cut_fill, "显示或隐藏底图专题三角网填充");
+    lchk("TIN网", &canvas_.layers.tin, "显示 Delaunay 不规则三角网网格线");
+    lchk("零线", &canvas_.layers.zero_contour, "显示挖方与填方的零填挖交界线");
+    lchk("等高线", &canvas_.layers.contours, "显示自动追踪的首曲线与计曲线");
+    lchk("方格网", &canvas_.layers.grid, "显示工程方格网校核网格（鼠标悬浮每小块看方量）");
+    lchk("测点", &canvas_.layers.points, "显示原始高程测量控制点");
+    lchk("点号", &canvas_.layers.point_labels, "在图上按稀疏规则标注测点高程值");
+    lchk("边界", &canvas_.layers.boundary, "显示计算范围封闭多边形");
+    lchk("挖空", &canvas_.layers.holes, "显示禁止开挖/不计入方量的挖空岛屿");
+    lchk("特征线", &canvas_.layers.breaklines, "显示地形约束断线");
+    lchk("断面", &canvas_.layers.profile, "显示 A-A' 纵断面剖切线");
+    lchk("断面网", &canvas_.layers.sections, "显示平行横断面批算布置线");
+    lchk("调配", &canvas_.layers.haul, "显示最小费用土方调配流向与避障路线");
+    lchk("放坡", &canvas_.layers.slope, "显示场地周边放坡坡脚线与示坡线");
+    if (lchk("径流", &canvas_.layers.runoff, "叠加显示地表最速汇水箭矢与低洼积水汇点")) {
+        if (canvas_.layers.runoff && !runoff_result_ && result_) {
+            runoff_result_ = compute_surface_runoff(*result_);
+        }
+    }
+    lchk("异常", &canvas_.layers.anomalies, "高亮显示空间邻域 Z-score 异常测点");
+    lchk("补测", &canvas_.layers.survey_recs, "显示高不确定度自适应补测建议点位");
+    lchk("台阶", &canvas_.layers.stepped, "显示多级台阶分界线与级差标高徽标");
+    lchk("捕捉", &canvas_.osnap_enabled, "自动吸附距离光标最近的实测点 (OSNAP)");
 
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
@@ -2395,16 +2712,17 @@ void CassApp::render_center_viewport(float width, float height) {
         const SteppedPlatformResult* stepped_ptr = stepped_result_ ? &(*stepped_result_) : nullptr;
         const CorridorResult* corridor_ptr = corridor_result_ ? &(*corridor_result_) : nullptr;
         const PitResult* pit_ptr = pit_result_ ? &(*pit_result_) : nullptr;
+        const RunoffAnalysisResult* runoff_ptr = runoff_result_ ? &(*runoff_result_) : nullptr;
         canvas_.render(project_, res_ptr, profile_line_, selected_tri_id_, callbacks,
                        haul_ptr, slope_ptr, health_ptr, uncert_ptr, stepped_ptr, mb_ptr,
-                       corridor_ptr, pit_ptr);
+                       corridor_ptr, pit_ptr, runoff_ptr);
     }
 
     ImGui::EndChild();
 }
 
 void CassApp::render_right_inspector(float width, float height) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0x1B, 0x20, 0x28));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0x1F, 0x21, 0x25));
     ImGui::BeginChild("##right_inspector", ImVec2(width, height), ImGuiChildFlags_Borders);
 
     if (ImGui::BeginTabBar("##inspector_tabs", ImGuiTabBarFlags_None)) {
@@ -2436,7 +2754,7 @@ void CassApp::render_right_inspector(float width, float height) {
             render_tab_engineering();
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("AI智能", nullptr, tab_flags(6))) {
+        if (ImGui::BeginTabItem("方案优化", nullptr, tab_flags(6))) {
             render_tab_ai();
             ImGui::EndTabItem();
         }
@@ -2564,9 +2882,29 @@ void CassApp::render_tab_points() {
                        issues_.duplicate_ids.size(),
                        issues_.elevation_outliers.size());
     if (!project_.points.empty()) {
-        ImGui::TextColored(rgba(0x94, 0xA3, 0xB8),
+        ImGui::TextColored(rgba(0x94, 0x9E, 0xAB),
                            "坐标范围 X:[%.2f, %.2f]  Y:[%.2f, %.2f]  Z:[%.2f, %.2f]",
                            min_x_, max_x_, min_y_, max_y_, min_nat_z_, max_nat_z_);
+    }
+
+    ImGui::Spacing();
+    if (ImGui::CollapsingHeader("坐标批量变换 (平移 / X-Y 互换)")) {
+        ImGui::SetNextItemWidth(85.0f);
+        ImGui::InputDouble("ΔX(m)##tx", &tx_dx_, 0.0, 0.0, "%.2f");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(85.0f);
+        ImGui::InputDouble("ΔY(m)##ty", &tx_dy_, 0.0, 0.0, "%.2f");
+        ImGui::SetNextItemWidth(85.0f);
+        ImGui::InputDouble("ΔZ(m)##tz", &tx_dz_, 0.0, 0.0, "%.2f");
+        ImGui::SameLine();
+        if (ImGui::Button("执行平移")) {
+            apply_coord_transform(tx_dx_, tx_dy_, tx_dz_, false);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("X/Y互换")) {
+            apply_coord_transform(0.0, 0.0, 0.0, true);
+        }
+        cad_tooltip("测量坐标 N/E 与数学坐标 X/Y 互换或工程整体高程/平面平移，支持 Ctrl+Z 撤销");
     }
 
     ImGui::Spacing();
@@ -2646,6 +2984,47 @@ void CassApp::render_tab_summary() {
             kv("格网与TIN挖方偏差", format_num(diff_pct, 2) + " %");
         }
         ImGui::EndTable();
+    }
+
+    if (depth_hist_ && !depth_hist_->bands.empty()) {
+        ImGui::Spacing();
+        draw_section_bar("挖填深度分级分布直方图 (悬停查看各档方量)");
+        ImGui::TextColored(rgba(0x9A, 0xA2, 0xAE), "%s", depth_hist_->summary.c_str());
+        double max_pct = 1.0;
+        for (const auto& b : depth_hist_->bands) {
+            max_pct = std::max(max_pct, b.area_pct);
+        }
+        ImDrawList* hdl = ImGui::GetWindowDrawList();
+        float avail_w = std::max(160.0f, ImGui::GetContentRegionAvail().x);
+        for (size_t i = 0; i < depth_hist_->bands.size(); ++i) {
+            const auto& b = depth_hist_->bands[i];
+            ImVec2 rp = ImGui::GetCursorScreenPos();
+            float row_h = 18.0f;
+            ImGui::InvisibleButton(("##dh_band_" + std::to_string(i)).c_str(), ImVec2(avail_w, row_h));
+            bool b_hov = ImGui::IsItemHovered();
+            if (b_hov) {
+                hdl->AddRectFilled(rp, ImVec2(rp.x + avail_w, rp.y + row_h), IM_COL32(0x2E, 0x34, 0x3E, 200), 1.0f);
+            }
+            hdl->AddText(ImVec2(rp.x + 2.0f, rp.y + 1.0f), IM_COL32(0xD5, 0xDA, 0xE2, 235), b.label.c_str());
+            float bar_x0 = rp.x + 114.0f;
+            float bar_w = std::max(30.0f, avail_w - 178.0f);
+            float fill_w = static_cast<float>(b.area_pct / max_pct) * bar_w;
+            hdl->AddRectFilled(ImVec2(bar_x0, rp.y + 3.0f), ImVec2(bar_x0 + bar_w, rp.y + row_h - 3.0f),
+                               IM_COL32(0x16, 0x18, 0x1C, 255), 1.0f);
+            if (fill_w > 1.0f) {
+                ImU32 bcol = b.is_cut ? IM_COL32(0xC4, 0x57, 0x46, b_hov ? 255 : 210)
+                                      : IM_COL32(0x37, 0x8B, 0x89, b_hov ? 255 : 210);
+                hdl->AddRectFilled(ImVec2(bar_x0, rp.y + 3.0f), ImVec2(bar_x0 + fill_w, rp.y + row_h - 3.0f), bcol, 1.0f);
+            }
+            char pctb[32];
+            std::snprintf(pctb, sizeof(pctb), "%.1f%%", b.area_pct);
+            hdl->AddText(ImVec2(bar_x0 + bar_w + 6.0f, rp.y + 1.0f), IM_COL32(0xB8, 0xC0, 0xCA, 235), pctb);
+            if (b_hov) {
+                ImGui::SetTooltip("%s\n三角面: %d 个\n占地面积: %.2f m² (%.1f%%)\n累计%s方量: %.2f m³",
+                                  b.label.c_str(), b.tri_count, b.area, b.area_pct,
+                                  b.is_cut ? "挖" : "填", b.volume);
+            }
+        }
     }
 
     ImGui::Spacing();
@@ -2841,7 +3220,7 @@ void CassApp::render_tab_engineering() {
     ImGui::SameLine();
     ImGui::RadioButton("按开挖深度", &strata_mode_idx_, 1);
     ImGui::InputText("分界值(逗号分隔)", strata_bounds_buf_, sizeof(strata_bounds_buf_));
-    if (colored_button("计算分层土方", rgba(0x2B, 0x4E, 0x7A), rgba(0x36, 0x62, 0x99), rgba(0x21, 0x3D, 0x60), ImVec2(-1, 0))) {
+    if (colored_button("计算分层土方", rgba(0x2D, 0x5D, 0x8C), rgba(0x3B, 0x74, 0xAB), rgba(0x23, 0x4A, 0x70), ImVec2(-1, 0))) {
         compute_strata_action();
     }
     if (strata_result_) {
@@ -2857,7 +3236,7 @@ void CassApp::render_tab_engineering() {
     draw_section_bar("土方调配优化 (Haul)");
     ImGui::SliderInt("横向分区数", &haul_cols_, 2, 8);
     ImGui::SliderInt("纵向分区数", &haul_rows_, 2, 8);
-    if (colored_button("计算最优土方调配", rgba(0x16, 0x7A, 0x55), rgba(0x1D, 0x99, 0x6B), rgba(0x12, 0x63, 0x45), ImVec2(-1, 0))) {
+    if (colored_button("计算最优土方调配", rgba(0x2D, 0x5D, 0x8C), rgba(0x3B, 0x74, 0xAB), rgba(0x23, 0x4A, 0x70), ImVec2(-1, 0))) {
         compute_haul_action();
     }
     if (haul_result_) {
@@ -2873,7 +3252,7 @@ void CassApp::render_tab_engineering() {
     draw_section_bar("场地周边放坡设计 (Slope)");
     ImGui::InputDouble("挖方坡比 1:m", &slope_cut_ratio_, 0.1, 0.5, "%.2f");
     ImGui::InputDouble("填方坡比 1:m", &slope_fill_ratio_, 0.1, 0.5, "%.2f");
-    if (colored_button("生成周边放坡与示坡线", rgba(0x4C, 0x2F, 0x7A), rgba(0x63, 0x3E, 0x9E), rgba(0x3B, 0x24, 0x60), ImVec2(-1, 0))) {
+    if (ImGui::Button("生成周边放坡与示坡线", ImVec2(-1, 0))) {
         compute_slope_action();
     }
     if (slope_result_) {
@@ -2883,14 +3262,45 @@ void CassApp::render_tab_engineering() {
                     format_num(slope_result_->slope_fill_volume, 1).c_str());
     }
 
+    ImGui::Spacing();
+    draw_section_bar("地表汇水径流与积水检查 (Runoff)");
+    if (ImGui::Button("分析地表汇水流向与积水坑", ImVec2(-1, 0))) {
+        run_runoff_action();
+    }
+    cad_tooltip("按自然三角面最速下降方向生成流向箭矢，并自动标出天然封闭积水洼地");
+    if (runoff_result_) {
+        ImGui::TextWrapped("%s", runoff_result_->summary.c_str());
+        if (!runoff_result_->sinks.empty()) {
+            size_t show_n = std::min<size_t>(runoff_result_->sinks.size(), 5);
+            for (size_t i = 0; i < show_n; ++i) {
+                const auto& sk = runoff_result_->sinks[i];
+                ImGui::BulletText("积水点#%zu (%.1f, %.1f): Z=%.2fm, 洼深 %.2fm",
+                                  i + 1, sk.x, sk.y, sk.z, sk.depression_depth);
+            }
+        }
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("重力式挡土墙 vs 自然放坡比选 (Wall)");
+    ImGui::InputDouble("边坡长度(m)", &wall_params_.length_m, 5.0, 10.0, "%.1f");
+    ImGui::InputDouble("支护高差(m)", &wall_params_.height_m, 0.5, 1.0, "%.2f");
+    ImGui::InputDouble("放坡系数 1:m##wall", &wall_params_.slope_ratio, 0.1, 0.25, "%.2f");
+    ImGui::InputDouble("占地单价(元/m²)", &wall_params_.land_cost_per_m2, 50.0, 100.0, "%.0f");
+    if (ImGui::Button("执行经济与占地比选", ImVec2(-1, 0))) {
+        run_wall_compare_action();
+    }
+    if (wall_result_) {
+        ImGui::TextWrapped("%s", wall_result_->summary.c_str());
+    }
+
     ImGui::EndChild();
 }
 
 void CassApp::render_tab_ai() {
     ImGui::BeginChild("##tab_ai_scroll", ImVec2(0, 0), ImGuiChildFlags_None);
 
-    if (colored_button("一键 AI 全流程诊断与优化",
-                       rgba(0x6D, 0x28, 0xD9), rgba(0x7C, 0x3A, 0xED), rgba(0x5B, 0x21, 0xB6),
+    if (colored_button("一键工程诊断与方案优化",
+                       rgba(0x2D, 0x5D, 0x8C), rgba(0x3B, 0x74, 0xAB), rgba(0x23, 0x4A, 0x70),
                        ImVec2(-1, 30.0f))) {
         run_ai_full_workflow_action();
     }
@@ -3160,7 +3570,30 @@ void CassApp::render_tab_ai() {
         dl->AddText(ImVec2(p0.x + 8, p0.y + 4), IM_COL32(0xF8, 0x71, 0x71, 240), "挖方");
         dl->AddText(ImVec2(p0.x + 42, p0.y + 4), IM_COL32(0x38, 0xBD, 0xF8, 240), "填方");
         dl->AddText(ImVec2(p0.x + 76, p0.y + 4), IM_COL32(0x4A, 0xDE, 0x80, 240), "总费用");
-        ImGui::Dummy(ImVec2(cw, ch + 4.0f));
+        ImGui::SetCursorScreenPos(p0);
+        ImGui::InvisibleButton("##sens_hover", ImVec2(cw, ch));
+        if (ImGui::IsItemHovered()) {
+            ImVec2 mp = ImGui::GetIO().MousePos;
+            double frac = std::clamp((mp.x - p0.x - 8.0) / std::max<double>(cw - 16.0, 1.0), 0.0, 1.0);
+            double hq = h0 + frac * (h1 - h0);
+            size_t bi = 0;
+            double bd = 1e30;
+            for (size_t i = 0; i < pts.size(); ++i) {
+                double d = std::abs(pts[i].elevation - hq);
+                if (d < bd) { bd = d; bi = i; }
+            }
+            const auto& sp = pts[bi];
+            float sx = map_x(sp.elevation);
+            dl->AddLine(ImVec2(sx, p0.y + 4), ImVec2(sx, p1.y - 4), IM_COL32(0xE4, 0xE7, 0xEC, 175), 1.0f);
+            dl->AddCircleFilled(ImVec2(sx, map_yc(sp.total_cost)), 3.8f, IM_COL32(0x6F, 0xBF, 0x8F, 255));
+            ImGui::BeginTooltip();
+            ImGui::Text("设计标高 H=%.2f m", sp.elevation);
+            ImGui::Text("挖方: %.1f m³  |  填方: %.1f m³  |  净方: %+.1f m³",
+                        sp.cut_volume, sp.fill_volume, sp.cut_volume - sp.fill_volume);
+            ImGui::Text("估算综合总费用: ¥%.0f 元", sp.total_cost);
+            ImGui::EndTooltip();
+        }
+        ImGui::Dummy(ImVec2(cw, 4.0f));
     }
 
     ImGui::Spacing();
@@ -3180,7 +3613,7 @@ void CassApp::render_tab_ai() {
     if (multi_bench_result_) {
         ImGui::TextWrapped("%s", multi_bench_result_->summary.c_str());
         if (multi_bench_result_->bench_count >= 2 &&
-            colored_button("一键应用多级台阶到当前工程(可Ctrl+Z)", rgba(0x23, 0x5C, 0x9F), rgba(0x2E, 0x73, 0xC4), rgba(0x1C, 0x4B, 0x82), ImVec2(-1, 0))) {
+            colored_button("一键应用多级台阶到当前工程(可Ctrl+Z)", rgba(0x2D, 0x5D, 0x8C), rgba(0x3B, 0x74, 0xAB), rgba(0x23, 0x4A, 0x70), ImVec2(-1, 0))) {
             apply_multi_bench_action();
         }
     }
@@ -3194,10 +3627,11 @@ void CassApp::render_tab_ai() {
         ImGui::TextWrapped("%s", fleet_result_->summary.c_str());
     }
 
-    ImGui::SeparatorText("9. 线性廊道 / Bruckner曲线与多级基坑 (v5)");
+    ImGui::Spacing();
+    draw_section_bar("9. 线性廊道 / Bruckner曲线与多级基坑");
     ImGui::InputDouble("路基宽(m)", &corridor_params_.road_width, 1.0, 2.0, "%.1f");
     ImGui::InputDouble("最大纵坡(%)", &corridor_params_.max_grade_pct, 0.5, 1.0, "%.1f");
-    if (colored_button("廊道算量与纵坡AI", rgba(0x1E, 0x62, 0x7A), rgba(0x27, 0x80, 0x9F), rgba(0x16, 0x4D, 0x61), ImVec2(-1, 0))) {
+    if (colored_button("计算廊道土方与最优纵坡", rgba(0x2D, 0x5D, 0x8C), rgba(0x3B, 0x74, 0xAB), rgba(0x23, 0x4A, 0x70), ImVec2(-1, 0))) {
         run_corridor_action();
     }
     if (ImGui::Button("导出廊道 CSV", ImVec2(-1, 0))) {
@@ -3212,8 +3646,8 @@ void CassApp::render_tab_ai() {
             ImVec2 cp1(cp0.x + cw, cp0.y + ch);
             ImGui::InvisibleButton("##bruckner_chart", ImVec2(cw, ch));
             ImDrawList* cdl = ImGui::GetWindowDrawList();
-            cdl->AddRectFilled(cp0, cp1, IM_COL32(0x12, 0x16, 0x1D, 255), 4.0f);
-            cdl->AddRect(cp0, cp1, IM_COL32(0x30, 0x39, 0x47, 255), 4.0f);
+            cdl->AddRectFilled(cp0, cp1, IM_COL32(0x16, 0x18, 0x1C, 255), 1.0f);
+            cdl->AddRect(cp0, cp1, IM_COL32(0x38, 0x3C, 0x43, 255), 1.0f);
 
             double min_m = 0.0, max_m = 0.0;
             for (const auto& st : corridor_result_->stations) {
@@ -3233,26 +3667,47 @@ void CassApp::render_tab_ai() {
             };
             float zy = to_pt(0.0, 0.0).y;
             cdl->AddLine(ImVec2(cp0.x + pad_x, zy), ImVec2(cp1.x - pad_x, zy),
-                         IM_COL32(0x64, 0x74, 0x8B, 170), 1.0f);
+                         IM_COL32(0x6E, 0x76, 0x82, 170), 1.0f);
             for (size_t i = 0; i + 1 < corridor_result_->stations.size(); ++i) {
                 const auto& a = corridor_result_->stations[i];
                 const auto& b = corridor_result_->stations[i + 1];
                 ImVec2 pa = to_pt(a.chainage, a.cum_mass);
                 ImVec2 pb = to_pt(b.chainage, b.cum_mass);
                 ImU32 seg_col = (0.5 * (a.cum_mass + b.cum_mass) >= 0.0)
-                                    ? IM_COL32(0x34, 0xD3, 0x99, 240)
-                                    : IM_COL32(0x60, 0xA5, 0xFA, 240);
+                                    ? IM_COL32(0x49, 0x9C, 0x6F, 240)
+                                    : IM_COL32(0x4E, 0x8E, 0xC2, 240);
                 cdl->AddLine(pa, pb, seg_col, 2.2f);
             }
+            if (ImGui::IsItemHovered()) {
+                ImVec2 mp = ImGui::GetIO().MousePos;
+                double frac = std::clamp((mp.x - cp0.x - pad_x) / static_cast<double>(plot_w), 0.0, 1.0);
+                double cq = frac * total_len;
+                size_t bi = 0;
+                double bd = 1e30;
+                for (size_t i = 0; i < corridor_result_->stations.size(); ++i) {
+                    double d = std::abs(corridor_result_->stations[i].chainage - cq);
+                    if (d < bd) { bd = d; bi = i; }
+                }
+                const auto& st = corridor_result_->stations[bi];
+                ImVec2 hp = to_pt(st.chainage, st.cum_mass);
+                cdl->AddLine(ImVec2(hp.x, cp0.y + 4), ImVec2(hp.x, cp1.y - 4), IM_COL32(0xE4, 0xE7, 0xEC, 175), 1.0f);
+                cdl->AddCircleFilled(hp, 4.0f, IM_COL32(0xCC, 0x96, 0x3E, 255));
+                ImGui::BeginTooltip();
+                ImGui::Text("桩号 %s (K0+%03d)", st.name.c_str(), static_cast<int>(std::round(st.chainage)));
+                ImGui::Text("原地面 Z=%.2fm  设计 H=%.2fm", st.ground_z, st.design_z);
+                ImGui::Text("横断面挖 %.2fm² / 填 %.2fm²", st.cut_area, st.fill_area);
+                ImGui::Text("Bruckner 累积质量: %+.1f m³", st.cum_mass);
+                ImGui::EndTooltip();
+            }
             cdl->AddText(ImVec2(cp0.x + 8.0f, cp0.y + 4.0f),
-                         IM_COL32(0xE2, 0xE8, 0xF0, 235), "Bruckner 累积质量曲线 (m³)");
+                         IM_COL32(0xDC, 0xE2, 0xEA, 235), "Bruckner 累积质量曲线 (m³)");
         }
     }
 
     ImGui::InputDouble("坑底标高(m)", &pit_params_.bottom_elevation, 0.5, 1.0, "%.2f");
     ImGui::InputDouble("放坡系数 1:m", &pit_params_.slope_ratio, 0.1, 0.2, "%.2f");
     ImGui::InputDouble("分级高(m)", &pit_params_.bench_height_m, 0.5, 1.0, "%.1f");
-    if (colored_button("基坑多级放坡算量", rgba(0x88, 0x2F, 0x45), rgba(0xAE, 0x3D, 0x59), rgba(0x6D, 0x23, 0x36), ImVec2(-1, 0))) {
+    if (colored_button("基坑多级放坡算量", rgba(0x31, 0x3A, 0x45), rgba(0x3E, 0x49, 0x57), rgba(0x27, 0x2F, 0x38), ImVec2(-1, 0))) {
         run_pit_action();
     }
     if (ImGui::Button("导出 GIS GeoJSON", ImVec2(-1, 0))) {
@@ -3266,7 +3721,7 @@ void CassApp::render_tab_ai() {
 }
 
 void CassApp::render_command_console(float height) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0x11, 0x15, 0x1B));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0x18, 0x1A, 0x1E));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 5.0f));
     ImGui::BeginChild("##cmd_console", ImVec2(0.0f, height), ImGuiChildFlags_Borders,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);

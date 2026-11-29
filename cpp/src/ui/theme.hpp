@@ -32,8 +32,8 @@ void apply_cass_style(bool dark_mode = true, float dpi_scale = 1.0f);
 // 计算 WCAG 2.1 相对亮度对比度（>= 4.5 满足正文 AA 级标准）
 double contrast_ratio(const ImVec4& fg, const ImVec4& bg);
 
-// 加载系统清晰中文字体与工程符号，配置南方CASS深色CAD样式
-ThemeFonts setup_imgui_fonts_and_style(float dpi_scale = 1.0f);
+// 加载系统清晰中文字体与工程符号，配置南方CASS深灰工业制图样式
+ThemeFonts setup_imgui_fonts_and_style(float dpi_scale = 1.0f, float raster_density = 1.0f);
 
 // 工程语义色（ImU32 ABGR / ImVec4）
 inline ImVec4 rgba(unsigned char r, unsigned char g, unsigned char b, unsigned char a = 255) {

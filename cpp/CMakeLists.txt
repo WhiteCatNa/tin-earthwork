@@ -130,6 +130,37 @@ if (WIN32)
     elseif (MSVC)
         target_compile_options(tin_earthwork_cass PRIVATE /utf-8 /O2 /W3)
     endif()
+elseif (APPLE)
+    target_sources(tin_earthwork_ui_lib PRIVATE src/ui/file_dialog_macos.mm)
+    set_source_files_properties(src/ui/file_dialog_macos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-O2;-Wall;-Wextra")
+    target_link_libraries(tin_earthwork_ui_lib PRIVATE "-framework Cocoa")
+
+    set(IMGUI_MACOS_BACKENDS
+        third_party/imgui/backends/imgui_impl_osx.mm
+        third_party/imgui/backends/imgui_impl_metal.mm
+    )
+
+    add_executable(tin_earthwork_cass
+        src/main_macos.mm
+        ${IMGUI_MACOS_BACKENDS}
+    )
+
+    set_source_files_properties(${IMGUI_MACOS_BACKENDS} PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-O2;-w")
+    set_source_files_properties(src/main_macos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-O2;-Wall;-Wextra")
+
+    target_include_directories(tin_earthwork_cass PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/backends
+    )
+
+    target_link_libraries(tin_earthwork_cass PRIVATE
+        tin_earthwork_ui_lib
+        tin_earthwork_core
+        "-framework Cocoa"
+        "-framework Metal"
+        "-framework MetalKit"
+        "-framework QuartzCore"
+        "-framework GameController"
+    )
 endif()
 
 # ---------- 核心单元测试 ----------

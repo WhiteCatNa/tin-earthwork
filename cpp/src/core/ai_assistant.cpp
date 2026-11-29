@@ -148,6 +148,22 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::RunPit;
         return out;
     }
+    if (up == "RUNOFF" || up == "_RUNOFF" || up == "HYDRO") {
+        out.action = AssistantAction::RunRunoff;
+        return out;
+    }
+    if (up == "WALL" || up == "_WALL") {
+        out.action = AssistantAction::RunWallCompare;
+        return out;
+    }
+    if (up == "BOXQUERY" || up == "BOX" || up == "_BOX") {
+        out.action = AssistantAction::ToggleBoxQuery;
+        return out;
+    }
+    if (up == "QUERYPT" || up == "QPT" || up == "_QPT") {
+        out.action = AssistantAction::ToggleQueryPoint;
+        return out;
+    }
     if (up == "DIAG" || up == "ANOMALY" || up == "CHECK" || up == "AI") {
         out.action = AssistantAction::RunDiagnostics;
         return out;
@@ -525,6 +541,22 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::ToggleGrid;
         return out;
     }
+    if (contains_any(lo, {"径流", "汇水", "水流", "runoff", "watershed"})) {
+        out.action = AssistantAction::RunRunoff;
+        return out;
+    }
+    if (contains_any(lo, {"挡墙", "挡土墙", "retaining wall"})) {
+        out.action = AssistantAction::RunWallCompare;
+        return out;
+    }
+    if (contains_any(lo, {"框选", "局部算量", "box query"})) {
+        out.action = AssistantAction::ToggleBoxQuery;
+        return out;
+    }
+    if (contains_any(lo, {"查高程", "点查", "query point"})) {
+        out.action = AssistantAction::ToggleQueryPoint;
+        return out;
+    }
     if (contains_any(lo, {"等高线", "contour"})) {
         out.action = AssistantAction::ToggleContours;
         return out;
@@ -566,12 +598,12 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
 
 std::vector<std::string> suggest_command_completions(const std::string& prefix) {
     static const char* kCommands[] = {
-        "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH",
+        "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH", "BOXQUERY",
         "CALC", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "CORRIDOR", "DARK", "DAT",
         "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_GEOJSON", "EXP_REC", "FITPLANE", "FLEET", "GEOJSON", "GRID", "H0", "HAUL",
         "HELP", "HTMLRPT", "LIGHT", "MEASURE", "MULTIBENCH", "OPT", "OUTLINE", "PARETO", "PIT", "PROFILE",
-        "REDO", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "STRATA", "SWAP", "THIN", "UNCERT",
-        "UNDO", "ZE", "2D", "3D"
+        "QUERYPT", "REDO", "RUNOFF", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "STRATA", "SWAP", "THIN", "UNCERT",
+        "UNDO", "WALL", "ZE", "2D", "3D"
     };
     std::string up = upper_str(trim_str(prefix));
     std::vector<std::string> matches;

@@ -38,6 +38,32 @@ ImU32 elevation_ramp_color(double t, bool dark_mode) {
     return IM_COL32(r, g, b, 240);
 }
 
+ImU32 depth_heatmap_color(double dz, double max_abs, bool dark_mode) {
+    double s = std::clamp(dz / std::max(max_abs, 0.5), -1.0, 1.0);
+    unsigned char alpha = dark_mode ? 155 : 175;
+    if (s >= 0.0) {
+        double u = s;
+        unsigned char r = static_cast<unsigned char>(165 + 48 * u);
+        unsigned char g = static_cast<unsigned char>(160 - 95 * u);
+        unsigned char b = static_cast<unsigned char>(138 - 78 * u);
+        return IM_COL32(r, g, b, alpha);
+    }
+    double u = -s;
+    unsigned char r = static_cast<unsigned char>(140 - 92 * u);
+    unsigned char g = static_cast<unsigned char>(165 - 40 * u);
+    unsigned char b = static_cast<unsigned char>(158 + 38 * u);
+    return IM_COL32(r, g, b, alpha);
+}
+
+ImU32 slope_band_color(double slope_pct, bool dark_mode) {
+    unsigned char a = dark_mode ? 145 : 165;
+    if (slope_pct < 3.0)  return IM_COL32(0x4E, 0x7A, 0x8F, a); // 平缓 <3%
+    if (slope_pct < 8.0)  return IM_COL32(0x4F, 0x8F, 0x72, a); // 缓坡 3-8%
+    if (slope_pct < 15.0) return IM_COL32(0xB8, 0x98, 0x42, a); // 中坡 8-15%
+    if (slope_pct < 25.0) return IM_COL32(0xC9, 0x73, 0x3D, a); // 陡坡 15-25%
+    return IM_COL32(0xB8, 0x46, 0x42, a);                       // 极陡 >25%
+}
+
 // 简单耳切法支持任意凸/凹多边形填充（解决凹边界裁剪后单个多边形为凹的问题）
 void draw_polygon_filled(ImDrawList* dl, std::vector<ImVec2> pts, ImU32 color) {
     if (pts.size() < 3) return;
@@ -232,7 +258,8 @@ void CadCanvas::render(const ProjectData& project,
                        const SteppedPlatformResult* stepped,
                        const MultiBenchResult* multi_bench,
                        const CorridorResult* corridor,
-                       const PitResult* pit) {
+                       const PitResult* pit,
+                       const RunoffAnalysisResult* runoff_res) {
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::BeginChild("CadViewportHost", ImVec2(-1, -1), true,
@@ -337,11 +364,51 @@ void CadCanvas::render(const ProjectData& project,
         }
     }
 
-    // 绘图/剖面拾取/量测左右键事件
+    // 绘图/剖面拾取/量测/框选/点查左右键事件
     if (hovered && mouse.x >= view_origin.x && mouse.y >= view_origin.y && tool != CadToolMode::Select) {
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (tool == CadToolMode::BoxQuery) {
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                box_dragging_ = true;
+                box_start_world_ = screen_to_world(mouse, view_origin, view_size);
+                if (result != nullptr) {
+                    box_query_result = compute_region_earthwork(
+                        *result, box_start_world_.x, box_start_world_.y,
+                        box_start_world_.x, box_start_world_.y);
+                }
+            } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                box_dragging_ = false;
+                box_query_result.reset();
+            }
+        } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             XY pt = snapped.has_value() ? XY{snapped->x, snapped->y} : screen_to_world(mouse, view_origin, view_size);
-            if (tool == CadToolMode::PickProfile) {
+            if (tool == CadToolMode::QueryPoint) {
+                if (result != nullptr) {
+                    for (const auto& t : result->triangles) {
+                        if (t.is_boundary || t.area <= 1e-12) continue;
+                        if (!point_in_tri_xy(pt.x, pt.y, t)) continue;
+                        double det = (t.p1.y - t.p2.y) * (t.p0.x - t.p2.x) +
+                                     (t.p2.x - t.p1.x) * (t.p0.y - t.p2.y);
+                        if (std::abs(det) <= 1e-18) continue;
+                        double u = ((t.p1.y - t.p2.y) * (pt.x - t.p2.x) + (t.p2.x - t.p1.x) * (pt.y - t.p2.y)) / det;
+                        double v = ((t.p2.y - t.p0.y) * (pt.x - t.p2.x) + (t.p0.x - t.p2.x) * (pt.y - t.p2.y)) / det;
+                        double w = 1.0 - u - v;
+                        double nat_z = u * t.p0.z + v * t.p1.z + w * t.p2.z;
+                        double des_z = u * t.p0.design_z + v * t.p1.design_z + w * t.p2.design_z;
+                        double dx1 = t.p1.x - t.p0.x, dy1 = t.p1.y - t.p0.y, dz1 = t.p1.z - t.p0.z;
+                        double dx2 = t.p2.x - t.p0.x, dy2 = t.p2.y - t.p0.y, dz2 = t.p2.z - t.p0.z;
+                        double gx = (dz1 * dy2 - dz2 * dy1) / det;
+                        double gy = (dx1 * dz2 - dx2 * dz1) / det;
+                        query_pins.push_back(ElevationPin{pt, nat_z, des_z, std::hypot(gx, gy) * 100.0});
+                        if (callbacks.on_status_hint) {
+                            char msg[128];
+                            std::snprintf(msg, sizeof(msg), "点查高程: Z=%.2fm, 设计=%.2fm (%+.2fm)",
+                                          nat_z, des_z, nat_z - des_z);
+                            callbacks.on_status_hint(msg);
+                        }
+                        break;
+                    }
+                }
+            } else if (tool == CadToolMode::PickProfile) {
                 if (!profile_first_.has_value()) {
                     profile_first_ = pt;
                     if (callbacks.on_status_hint) {
@@ -366,7 +433,9 @@ void CadCanvas::render(const ProjectData& project,
                 draft_.push_back(pt);
             }
         } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-            if (tool == CadToolMode::PickProfile) {
+            if (tool == CadToolMode::QueryPoint) {
+                if (!query_pins.empty()) query_pins.pop_back();
+            } else if (tool == CadToolMode::PickProfile) {
                 profile_first_.reset();
             } else if (tool == CadToolMode::MeasureDist || tool == CadToolMode::MeasureArea) {
                 if (!measure_pts_.empty()) measure_pts_.pop_back();
@@ -375,28 +444,46 @@ void CadCanvas::render(const ProjectData& project,
             }
         }
     }
+    if (box_dragging_) {
+        XY cur_w = screen_to_world(mouse, view_origin, view_size);
+        if (result != nullptr) {
+            box_query_result = compute_region_earthwork(
+                *result, box_start_world_.x, box_start_world_.y, cur_w.x, cur_w.y);
+        }
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            box_dragging_ = false;
+            if (box_query_result && callbacks.on_status_hint) {
+                char msg[160];
+                std::snprintf(msg, sizeof(msg),
+                              "框选算量: 面积 %.1f m² | 挖 %.1f m³ | 填 %.1f m³ | 净方 %+.1f m³",
+                              box_query_result->area, box_query_result->cut_volume,
+                              box_query_result->fill_volume, box_query_result->net_volume);
+                callbacks.on_status_hint(msg);
+            }
+        }
+    }
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
-    // 配色板：黑底模型空间 vs 白底打印图纸
-    ImU32 bg_col = dark_mode ? col32(0x0E, 0x12, 0x17) : col32(0xF8, 0xFA, 0xFC);
-    ImU32 ruler_bg = dark_mode ? col32(0x16, 0x1A, 0x20) : col32(0xE2, 0xE8, 0xF0);
-    ImU32 ruler_txt = dark_mode ? col32(0x8B, 0x96, 0xA5) : col32(0x33, 0x41, 0x55);
-    ImU32 grid_col = dark_mode ? col32(0x1E, 0x29, 0x38) : col32(0xCB, 0xD5, 0xE1);
-    ImU32 tin_col = dark_mode ? col32(0x4C, 0x6B, 0x84, 150) : col32(0x94, 0xA3, 0xB8, 170);
-    ImU32 cut_fill_col = dark_mode ? col32(0xF0, 0x5A, 0x50, 130) : col32(0xDC, 0x38, 0x30, 155);
-    ImU32 fill_fill_col = dark_mode ? col32(0x26, 0xB5, 0xA8, 130) : col32(0x0D, 0x94, 0x88, 155);
-    ImU32 zero_col = dark_mode ? col32(0xF5, 0xB8, 0x2E, 255) : col32(0xD9, 0x77, 0x06, 255);
-    ImU32 c_minor_col = dark_mode ? col32(0x9C, 0x72, 0x35, 195) : col32(0xB4, 0x7B, 0x2B, 175);
-    ImU32 c_major_col = dark_mode ? col32(0xE8, 0xA8, 0x38, 240) : col32(0x85, 0x4D, 0x0E, 235);
-    ImU32 grid_line_col = dark_mode ? col32(0x38, 0xBD, 0xF8, 175) : col32(0x02, 0x84, 0xC7, 175);
-    ImU32 grid_txt_col = dark_mode ? col32(0xBA, 0xE6, 0xFD, 230) : col32(0x03, 0x69, 0xA1, 240);
-    ImU32 bnd_col = dark_mode ? col32(0x38, 0xBD, 0xF8, 255) : col32(0x1E, 0x29, 0x3B, 255);
-    ImU32 hole_col = col32(0xF0, 0x5A, 0x50, 235);
-    ImU32 bl_col = dark_mode ? col32(0x81, 0x8C, 0xF8, 240) : col32(0x4F, 0x46, 0xE5, 240);
-    ImU32 pt_label_col = dark_mode ? col32(0xFD, 0xE6, 0x8A, 225) : col32(0x0F, 0x17, 0x2A, 225);
-    ImU32 prof_col = dark_mode ? col32(0xF4, 0x72, 0xB6, 255) : col32(0xDB, 0x27, 0x77, 255);
-    ImU32 sel_col = col32(0xFF, 0x4D, 0x6D, 255);
+    // 配色板：哑光工程 CAD 炭底制图空间 vs 白底蓝图出图空间
+    ImU32 bg_col = dark_mode ? col32(0x13, 0x16, 0x1A) : col32(0xF9, 0xFA, 0xF7);
+    ImU32 ruler_bg = dark_mode ? col32(0x1B, 0x1E, 0x23) : col32(0xE6, 0xEA, 0xEF);
+    ImU32 ruler_txt = dark_mode ? col32(0x90, 0x98, 0xA4) : col32(0x38, 0x42, 0x4F);
+    ImU32 grid_col = dark_mode ? col32(0x22, 0x27, 0x2E) : col32(0xD3, 0xDA, 0xE2);
+    ImU32 tin_col = dark_mode ? col32(0x52, 0x62, 0x73, 130) : col32(0x98, 0xA4, 0xB3, 155);
+    ImU32 cut_fill_col = dark_mode ? col32(0xC4, 0x57, 0x46, 128) : col32(0xC8, 0x42, 0x36, 145);
+    ImU32 fill_fill_col = dark_mode ? col32(0x37, 0x8B, 0x89, 128) : col32(0x1D, 0x82, 0x7A, 145);
+    ImU32 zero_col = dark_mode ? col32(0xD8, 0xA2, 0x36, 250) : col32(0xB8, 0x6B, 0x0B, 250);
+    ImU32 c_minor_col = dark_mode ? col32(0x8E, 0x6C, 0x3A, 185) : col32(0xA3, 0x72, 0x2F, 165);
+    ImU32 c_major_col = dark_mode ? col32(0xCC, 0x96, 0x3E, 235) : col32(0x78, 0x4B, 0x12, 235);
+    ImU32 grid_line_col = dark_mode ? col32(0x4E, 0x8E, 0xC2, 165) : col32(0x1E, 0x67, 0x9B, 175);
+    ImU32 grid_txt_col = dark_mode ? col32(0xB8, 0xD4, 0xEB, 230) : col32(0x16, 0x50, 0x7A, 240);
+    ImU32 bnd_col = dark_mode ? col32(0x5E, 0xA3, 0xD6, 245) : col32(0x1F, 0x29, 0x37, 255);
+    ImU32 hole_col = col32(0xCC, 0x56, 0x49, 235);
+    ImU32 bl_col = dark_mode ? col32(0x6C, 0x92, 0xC4, 240) : col32(0x37, 0x5B, 0x91, 240);
+    ImU32 pt_label_col = dark_mode ? col32(0xD9, 0xC9, 0x8B, 225) : col32(0x1E, 0x29, 0x3B, 225);
+    ImU32 prof_col = dark_mode ? col32(0xD6, 0x9E, 0x36, 250) : col32(0xB4, 0x53, 0x09, 250);
+    ImU32 sel_col = col32(0xE0, 0x6C, 0x4F, 255);
 
     // 填充视口与标尺底色
     dl->AddRectFilled(view_origin, view_end, bg_col);
@@ -421,32 +508,75 @@ void CadCanvas::render(const ProjectData& project,
         dl->AddLine(ImVec2(view_origin.x, s0.y), ImVec2(view_end.x, s0.y), grid_col, 1.0f);
     }
 
-    // 1. 挖填多边形填色
+    // 1. 专题底图填色（挖填分区 / 深度热力 / 高程设色 / 坡度分级）
     if (result && layers.cut_fill) {
+        double z_lo = 1e30, z_hi = -1e30, max_dz = 0.5;
+        if (shading_mode == MapShadingMode::ElevationHypso || shading_mode == MapShadingMode::DepthHeatmap) {
+            for (const auto& tri : result->triangles) {
+                if (tri.is_boundary || tri.area <= 1e-12) continue;
+                for (const auto& vp : {tri.p0, tri.p1, tri.p2}) {
+                    z_lo = std::min(z_lo, vp.z);
+                    z_hi = std::max(z_hi, vp.z);
+                    max_dz = std::max(max_dz, std::abs(vp.z - vp.design_z));
+                }
+            }
+        }
+        double z_span = std::max(z_hi - z_lo, 1e-3);
+
         for (const auto& tri : result->triangles) {
             if (tri.is_boundary) continue;
-            if (!tri.cut_polygon.empty() || !tri.fill_polygon.empty()) {
-                if (tri.cut_polygon.size() >= 3) {
-                    std::vector<ImVec2> spts;
-                    spts.reserve(tri.cut_polygon.size());
-                    for (const auto& p : tri.cut_polygon) {
-                        spts.push_back(world_to_screen(p.x, p.y, view_origin, view_size));
+            if (shading_mode == MapShadingMode::CutFill) {
+                if (!tri.cut_polygon.empty() || !tri.fill_polygon.empty()) {
+                    if (tri.cut_polygon.size() >= 3) {
+                        std::vector<ImVec2> spts;
+                        spts.reserve(tri.cut_polygon.size());
+                        for (const auto& p : tri.cut_polygon) {
+                            spts.push_back(world_to_screen(p.x, p.y, view_origin, view_size));
+                        }
+                        draw_polygon_filled(dl, std::move(spts), cut_fill_col);
                     }
-                    draw_polygon_filled(dl, std::move(spts), cut_fill_col);
-                }
-                if (tri.fill_polygon.size() >= 3) {
-                    std::vector<ImVec2> spts;
-                    spts.reserve(tri.fill_polygon.size());
-                    for (const auto& p : tri.fill_polygon) {
-                        spts.push_back(world_to_screen(p.x, p.y, view_origin, view_size));
+                    if (tri.fill_polygon.size() >= 3) {
+                        std::vector<ImVec2> spts;
+                        spts.reserve(tri.fill_polygon.size());
+                        for (const auto& p : tri.fill_polygon) {
+                            spts.push_back(world_to_screen(p.x, p.y, view_origin, view_size));
+                        }
+                        draw_polygon_filled(dl, std::move(spts), fill_fill_col);
                     }
-                    draw_polygon_filled(dl, std::move(spts), fill_fill_col);
+                } else {
+                    ImVec2 a = world_to_screen(tri.p0.x, tri.p0.y, view_origin, view_size);
+                    ImVec2 b = world_to_screen(tri.p1.x, tri.p1.y, view_origin, view_size);
+                    ImVec2 c = world_to_screen(tri.p2.x, tri.p2.y, view_origin, view_size);
+                    dl->AddTriangleFilled(a, b, c, tri.volume >= 0.0 ? cut_fill_col : fill_fill_col);
                 }
             } else {
+                ImU32 tcol = cut_fill_col;
+                if (shading_mode == MapShadingMode::DepthHeatmap) {
+                    double mean_dz = ((tri.p0.z - tri.p0.design_z) +
+                                      (tri.p1.z - tri.p1.design_z) +
+                                      (tri.p2.z - tri.p2.design_z)) / 3.0;
+                    tcol = depth_heatmap_color(mean_dz, max_dz, dark_mode);
+                } else if (shading_mode == MapShadingMode::ElevationHypso) {
+                    double mean_z = (tri.p0.z + tri.p1.z + tri.p2.z) / 3.0;
+                    ImU32 base_c = elevation_ramp_color((mean_z - z_lo) / z_span, dark_mode);
+                    tcol = (base_c & 0x00FFFFFFU) | (static_cast<ImU32>(dark_mode ? 135 : 155) << 24);
+                } else {
+                    double denom = (tri.p1.y - tri.p2.y) * (tri.p0.x - tri.p2.x) +
+                                   (tri.p2.x - tri.p1.x) * (tri.p0.y - tri.p2.y);
+                    double spct = 0.0;
+                    if (std::abs(denom) > 1e-18) {
+                        double dx1 = tri.p1.x - tri.p0.x, dy1 = tri.p1.y - tri.p0.y, dz1 = tri.p1.z - tri.p0.z;
+                        double dx2 = tri.p2.x - tri.p0.x, dy2 = tri.p2.y - tri.p0.y, dz2 = tri.p2.z - tri.p0.z;
+                        double gx = (dz1 * dy2 - dz2 * dy1) / denom;
+                        double gy = (dx1 * dz2 - dx2 * dz1) / denom;
+                        spct = std::hypot(gx, gy) * 100.0;
+                    }
+                    tcol = slope_band_color(spct, dark_mode);
+                }
                 ImVec2 a = world_to_screen(tri.p0.x, tri.p0.y, view_origin, view_size);
                 ImVec2 b = world_to_screen(tri.p1.x, tri.p1.y, view_origin, view_size);
                 ImVec2 c = world_to_screen(tri.p2.x, tri.p2.y, view_origin, view_size);
-                dl->AddTriangleFilled(a, b, c, tri.volume >= 0.0 ? cut_fill_col : fill_fill_col);
+                dl->AddTriangleFilled(a, b, c, tcol);
             }
         }
     }
@@ -671,8 +801,8 @@ void CadCanvas::render(const ProjectData& project,
 
     // 10c. 土方调配流向箭头与方量注记
     if (layers.haul && haul && !haul->flows.empty()) {
-        ImU32 arr_col = dark_mode ? col32(0xFB, 0xBF, 0x24, 235) : col32(0xD9, 0x77, 0x06, 235);
-        ImU32 tag_bg = dark_mode ? col32(0x12, 0x17, 0x20, 225) : col32(0xFF, 0xFB, 0xEB, 235);
+        ImU32 arr_col = dark_mode ? col32(0xCC, 0xA0, 0x3E, 235) : col32(0xA8, 0x67, 0x11, 235);
+        ImU32 tag_bg = dark_mode ? col32(0x16, 0x19, 0x1E, 225) : col32(0xFF, 0xFC, 0xF2, 235);
         double max_vol = haul->flows.front().volume;
         size_t draw_cnt = std::min<size_t>(haul->flows.size(), 16);
         for (size_t i = 0; i < draw_cnt; ++i) {
@@ -862,10 +992,10 @@ void CadCanvas::render(const ProjectData& project,
 
     // 10g. 线性廊道中心线与左右坡脚放坡线 (Corridor)
     if (corridor != nullptr && corridor->stations.size() >= 2) {
-        ImU32 cor_center_col = dark_mode ? col32(0xF4, 0x72, 0xB6, 245) : col32(0xDB, 0x27, 0x77, 245);
-        ImU32 cor_day_col = dark_mode ? col32(0x22, 0xD3, 0xEE, 225) : col32(0x08, 0x91, 0xB2, 225);
-        ImU32 cor_tick_col = dark_mode ? col32(0x22, 0xD3, 0xEE, 95) : col32(0x08, 0x91, 0xB2, 95);
-        ImU32 badge_bg = dark_mode ? col32(0x14, 0x18, 0x1F, 225) : col32(0xFF, 0xFF, 0xFF, 235);
+        ImU32 cor_center_col = dark_mode ? col32(0xD6, 0x9E, 0x36, 240) : col32(0xB4, 0x62, 0x0F, 240);
+        ImU32 cor_day_col = dark_mode ? col32(0x5D, 0xA6, 0x9D, 220) : col32(0x1F, 0x7A, 0x72, 220);
+        ImU32 cor_tick_col = dark_mode ? col32(0x5D, 0xA6, 0x9D, 90) : col32(0x1F, 0x7A, 0x72, 90);
+        ImU32 badge_bg = dark_mode ? col32(0x16, 0x19, 0x1E, 225) : col32(0xFF, 0xFF, 0xFF, 235);
 
         const size_t nst = corridor->stations.size();
         const size_t tick_stride = std::max<size_t>(1, nst / 12);
@@ -880,7 +1010,7 @@ void CadCanvas::render(const ProjectData& project,
             ImVec2 r1 = world_to_screen(s1.right_daylight.x, s1.right_daylight.y, view_origin, view_size);
             dl->AddLine(l0, l1, cor_day_col, 1.7f);
             dl->AddLine(r0, r1, cor_day_col, 1.7f);
-            dl->AddLine(c0, c1, cor_center_col, 2.5f);
+            dl->AddLine(c0, c1, cor_center_col, 2.4f);
             if (i % tick_stride == 0) {
                 dl->AddLine(l0, r0, cor_tick_col, 1.1f);
             }
@@ -903,9 +1033,9 @@ void CadCanvas::render(const ProjectData& project,
 
     // 10h. 多级放坡基坑底环/顶环叠层 (Pit)
     if (pit != nullptr && pit->bottom_ring.size() >= 3) {
-        ImU32 pit_bot_col = dark_mode ? col32(0xFB, 0x71, 0x85, 245) : col32(0xE1, 0x1D, 0x48, 245);
-        ImU32 pit_top_col = dark_mode ? col32(0xFB, 0x92, 0x3C, 225) : col32(0xEA, 0x58, 0x0C, 225);
-        ImU32 badge_bg = dark_mode ? col32(0x14, 0x18, 0x1F, 225) : col32(0xFF, 0xFF, 0xFF, 235);
+        ImU32 pit_bot_col = dark_mode ? col32(0xCF, 0x6E, 0x45, 240) : col32(0xBD, 0x49, 0x24, 240);
+        ImU32 pit_top_col = dark_mode ? col32(0xD6, 0x9E, 0x36, 225) : col32(0xC2, 0x6B, 0x16, 225);
+        ImU32 badge_bg = dark_mode ? col32(0x16, 0x19, 0x1E, 225) : col32(0xFF, 0xFF, 0xFF, 235);
 
         double cx = 0.0, cy = 0.0;
         const size_t nb = pit->bottom_ring.size();
@@ -933,7 +1063,7 @@ void CadCanvas::render(const ProjectData& project,
                 if (nt == nb) {
                     dl->AddLine(world_to_screen(pit->bottom_ring[i].x, pit->bottom_ring[i].y, view_origin, view_size),
                                 world_to_screen(a.x, a.y, view_origin, view_size),
-                                col32(0xFB, 0x92, 0x3C, 130), 1.1f);
+                                col32(0xD6, 0x9E, 0x36, 130), 1.1f);
                 }
             }
         }
@@ -942,10 +1072,86 @@ void CadCanvas::render(const ProjectData& project,
         std::snprintf(pbuf, sizeof(pbuf), "基坑 V=%.0fm³ (%d级)", pit->excavation_volume, pit->stage_count);
         ImVec2 tsp = ImGui::CalcTextSize(pbuf);
         dl->AddRectFilled(ImVec2(pc.x - tsp.x * 0.5f - 4, pc.y - 10),
-                          ImVec2(pc.x + tsp.x * 0.5f + 4, pc.y + 8), badge_bg, 3.0f);
+                          ImVec2(pc.x + tsp.x * 0.5f + 4, pc.y + 8), badge_bg, 2.0f);
         dl->AddRect(ImVec2(pc.x - tsp.x * 0.5f - 4, pc.y - 10),
-                    ImVec2(pc.x + tsp.x * 0.5f + 4, pc.y + 8), pit_bot_col, 3.0f);
+                    ImVec2(pc.x + tsp.x * 0.5f + 4, pc.y + 8), pit_bot_col, 2.0f);
         dl->AddText(ImVec2(pc.x - tsp.x * 0.5f, pc.y - 8), pit_bot_col, pbuf);
+    }
+
+    // 10i. 地表汇水径流箭矢与低洼积水汇点 (Runoff)
+    if (layers.runoff && runoff_res != nullptr) {
+        ImU32 flow_col = dark_mode ? col32(0x4E, 0x8E, 0xC2, 220) : col32(0x1E, 0x67, 0x9B, 220);
+        ImU32 sink_col = col32(0xD9, 0x4E, 0x4E, 240);
+        for (const auto& ar : runoff_res->arrows) {
+            ImVec2 a = world_to_screen(ar.from.x, ar.from.y, view_origin, view_size);
+            ImVec2 b = world_to_screen(ar.to.x, ar.to.y, view_origin, view_size);
+            float dx = b.x - a.x, dy = b.y - a.y;
+            float len = std::hypot(dx, dy);
+            if (len < 6.0f) continue;
+            dl->AddLine(a, b, flow_col, 1.5f);
+            float ux = dx / len, uy = dy / len;
+            dl->AddTriangleFilled(b,
+                                  ImVec2(b.x - ux * 6.0f - uy * 3.0f, b.y - uy * 6.0f + ux * 3.0f),
+                                  ImVec2(b.x - ux * 6.0f + uy * 3.0f, b.y - uy * 6.0f - ux * 3.0f),
+                                  flow_col);
+        }
+        for (size_t i = 0; i < runoff_res->sinks.size(); ++i) {
+            const auto& sk = runoff_res->sinks[i];
+            ImVec2 sp = world_to_screen(sk.x, sk.y, view_origin, view_size);
+            dl->AddCircleFilled(sp, 5.0f, col32(0xD9, 0x4E, 0x4E, 90));
+            dl->AddCircle(sp, 7.5f, sink_col, 14, 1.8f);
+            char sb[32];
+            std::snprintf(sb, sizeof(sb), "汇水坑 -%.2fm", sk.depression_depth);
+            dl->AddText(ImVec2(sp.x + 9.0f, sp.y - 7.0f), sink_col, sb);
+        }
+    }
+
+    // 10j. 框选区域局部算量矩形与统计浮窗 (BoxQuery)
+    if (box_query_result.has_value()) {
+        const auto& bq = *box_query_result;
+        ImU32 qcol = dark_mode ? col32(0xD8, 0xA2, 0x36, 245) : col32(0xB4, 0x53, 0x09, 245);
+        ImVec2 s0 = world_to_screen(bq.x0, bq.y1, view_origin, view_size);
+        ImVec2 s1 = world_to_screen(bq.x1, bq.y0, view_origin, view_size);
+        dl->AddRectFilled(s0, s1, dark_mode ? col32(0xD8, 0xA2, 0x36, 26) : col32(0xB4, 0x53, 0x09, 26));
+        draw_dashed_line(dl, ImVec2(s0.x, s0.y), ImVec2(s1.x, s0.y), qcol, 1.8f, 7.0f, 4.0f);
+        draw_dashed_line(dl, ImVec2(s1.x, s0.y), ImVec2(s1.x, s1.y), qcol, 1.8f, 7.0f, 4.0f);
+        draw_dashed_line(dl, ImVec2(s1.x, s1.y), ImVec2(s0.x, s1.y), qcol, 1.8f, 7.0f, 4.0f);
+        draw_dashed_line(dl, ImVec2(s0.x, s1.y), ImVec2(s0.x, s0.y), qcol, 1.8f, 7.0f, 4.0f);
+
+        char qbuf[200];
+        std::snprintf(qbuf, sizeof(qbuf),
+                      "框选局域 (%.1fx%.1fm)\n面积:%.1fm² (%d面)\n挖:%.1fm³ | 填:%.1fm³ | 净:%+.1fm³\nZ均值:%.2fm (挖深%.2f/填高%.2f)",
+                      std::abs(bq.x1 - bq.x0), std::abs(bq.y1 - bq.y0),
+                      bq.area, bq.tri_count, bq.cut_volume, bq.fill_volume, bq.net_volume,
+                      bq.avg_nat_z, bq.max_cut_depth, bq.max_fill_depth);
+        ImVec2 tsz = ImGui::CalcTextSize(qbuf);
+        ImVec2 bx0(s1.x + 10.0f, s0.y);
+        if (bx0.x + tsz.x + 18.0f > view_end.x) bx0.x = std::max(view_origin.x + 8.0f, s0.x);
+        if (bx0.y + tsz.y + 12.0f > view_end.y) bx0.y = view_end.y - tsz.y - 16.0f;
+        ImVec2 bx1(bx0.x + tsz.x + 14.0f, bx0.y + tsz.y + 10.0f);
+        dl->AddRectFilled(bx0, bx1, dark_mode ? col32(0x18, 0x1B, 0x20, 238) : col32(0xFF, 0xFF, 0xFF, 240), 2.0f);
+        dl->AddRect(bx0, bx1, qcol, 2.0f, 0, 1.3f);
+        dl->AddText(ImVec2(bx0.x + 7.0f, bx0.y + 5.0f),
+                    dark_mode ? col32(0xE4, 0xE7, 0xEC) : col32(0x1E, 0x29, 0x3B), qbuf);
+    }
+
+    // 10k. 点查高程标注图钉 (QueryPoint)
+    for (size_t i = 0; i < query_pins.size(); ++i) {
+        const auto& pin = query_pins[i];
+        ImVec2 sp = world_to_screen(pin.pos.x, pin.pos.y, view_origin, view_size);
+        ImU32 pcol = dark_mode ? col32(0x63, 0xA4, 0xD8, 245) : col32(0x1E, 0x56, 0x8C, 245);
+        dl->AddCircleFilled(sp, 4.0f, pcol);
+        dl->AddCircle(sp, 7.0f, pcol, 12, 1.5f);
+        char pbuf[96];
+        double dz = pin.nat_z - pin.des_z;
+        std::snprintf(pbuf, sizeof(pbuf), "Z=%.2f / H=%.2f (%+.2f)", pin.nat_z, pin.des_z, dz);
+        ImVec2 ts = ImGui::CalcTextSize(pbuf);
+        ImVec2 bx0(sp.x + 10.0f, sp.y - ts.y * 0.5f - 3.0f);
+        ImVec2 bx1(bx0.x + ts.x + 10.0f, bx0.y + ts.y + 6.0f);
+        dl->AddRectFilled(bx0, bx1, dark_mode ? col32(0x18, 0x1B, 0x20, 230) : col32(0xFF, 0xFF, 0xFF, 235), 2.0f);
+        dl->AddRect(bx0, bx1, pcol, 2.0f);
+        dl->AddText(ImVec2(bx0.x + 5.0f, bx0.y + 3.0f),
+                    dark_mode ? col32(0xE4, 0xE7, 0xEC) : col32(0x0F, 0x17, 0x2A), pbuf);
     }
 
     // 11b. 交互式 CAD 测距 / 测面积叠层
@@ -1117,13 +1323,14 @@ void CadCanvas::render(const ProjectData& project,
             {"等高线", c_major_col, layers.contours && result != nullptr},
             {"方格网", grid_line_col, layers.grid && result != nullptr && result->grid_check.has_value()},
             {"计算边界", bnd_col, layers.boundary && !project.boundary.empty()},
-            {"异常测点", col32(0xEF, 0x44, 0x44), layers.anomalies && health != nullptr && !health->anomalies.empty()},
-            {"补测推荐", col32(0xE8, 0x79, 0xF9), layers.survey_recs && uncertainty != nullptr && !uncertainty->recommendations.empty()},
-            {"台阶分界", col32(0xFA, 0xCC, 0x15),
+            {"异常测点", col32(0xD9, 0x4E, 0x4E), layers.anomalies && health != nullptr && !health->anomalies.empty()},
+            {"补测推荐", col32(0x7C, 0x96, 0xC4), layers.survey_recs && uncertainty != nullptr && !uncertainty->recommendations.empty()},
+            {"台阶分界", col32(0xD8, 0xA2, 0x36),
              layers.stepped && ((multi_bench != nullptr && multi_bench->bench_count >= 2) ||
                                 (stepped != nullptr && stepped->step_height > 1e-3))},
-            {"廊道放坡", col32(0xF4, 0x72, 0xB6), corridor != nullptr && corridor->stations.size() >= 2},
-            {"多级基坑", col32(0xFB, 0x71, 0x85), pit != nullptr && pit->bottom_ring.size() >= 3},
+            {"廊道放坡", col32(0xD6, 0x9E, 0x36), corridor != nullptr && corridor->stations.size() >= 2},
+            {"多级基坑", col32(0xCF, 0x6E, 0x45), pit != nullptr && pit->bottom_ring.size() >= 3},
+            {"汇水径流", col32(0x4E, 0x8E, 0xC2), layers.runoff && runoff_res != nullptr},
         };
         int active_cnt = 0;
         for (const auto& it : items) if (it.show) ++active_cnt;
@@ -1214,11 +1421,183 @@ void CadCanvas::render(const ProjectData& project,
                 ImVec2 hp(view_end.x - ts.x - 18.0f, view_end.y - ts.y - 16.0f);
                 ImU32 hbg = dark_mode ? col32(0x14, 0x18, 0x1F, 225) : col32(0xFF, 0xFF, 0xFF, 235);
                 ImU32 hbd = (dz >= 0.0) ? col32(0xF8, 0x71, 0x71, 220) : col32(0x38, 0xBD, 0xF8, 220);
-                dl->AddRectFilled(ImVec2(hp.x - 7, hp.y - 4), ImVec2(hp.x + ts.x + 7, hp.y + ts.y + 4), hbg, 3.0f);
-                dl->AddRect(ImVec2(hp.x - 7, hp.y - 4), ImVec2(hp.x + ts.x + 7, hp.y + ts.y + 4), hbd, 3.0f);
-                dl->AddText(hp, dark_mode ? col32(0xE6, 0xED, 0xF3) : col32(0x0F, 0x17, 0x2A), hbuf);
+                dl->AddRectFilled(ImVec2(hp.x - 7, hp.y - 4), ImVec2(hp.x + ts.x + 7, hp.y + ts.y + 4), hbg, 2.0f);
+                dl->AddRect(ImVec2(hp.x - 7, hp.y - 4), ImVec2(hp.x + ts.x + 7, hp.y + ts.y + 4), hbd, 2.0f);
+                dl->AddText(hp, dark_mode ? col32(0xE4, 0xE7, 0xEC) : col32(0x0F, 0x17, 0x2A), hbuf);
                 break;
             }
+        }
+    }
+
+    // 14b. 全图元悬停高亮相框 + 随鼠标浮动的详细工程 Tooltip（方格网小块/三角面/测点/调配/廊道/基坑/汇水点）
+    if (hovered && hover_valid_ && !panning_) {
+        const double hx = hover_world_.x;
+        const double hy = hover_world_.y;
+
+        const GridCell* hover_cell = nullptr;
+        if (result && layers.grid && result->grid_check.has_value()) {
+            for (const auto& cell : result->grid_check->cells) {
+                if (hx >= cell.x0 && hx <= cell.x1 && hy >= cell.y0 && hy <= cell.y1) {
+                    hover_cell = &cell;
+                    break;
+                }
+            }
+            if (hover_cell) {
+                ImVec2 c0 = world_to_screen(hover_cell->x0, hover_cell->y1, view_origin, view_size);
+                ImVec2 c1 = world_to_screen(hover_cell->x1, hover_cell->y0, view_origin, view_size);
+                dl->AddRectFilled(c0, c1, dark_mode ? col32(0x63, 0xA4, 0xD8, 36) : col32(0x1E, 0x67, 0x9B, 34));
+                dl->AddRect(c0, c1, col32(0xE6, 0xB8, 0x4C, 245), 0.0f, 0, 2.4f);
+            }
+        }
+
+        const Triangle* hover_tri = nullptr;
+        double tri_nat_z = 0.0, tri_des_z = 0.0, tri_slope_pct = 0.0, tri_aspect = 0.0;
+        if (result && !result->triangles.empty()) {
+            for (const auto& t : result->triangles) {
+                if (t.is_boundary || t.area <= 1e-12) continue;
+                double xmin_t = std::min({t.p0.x, t.p1.x, t.p2.x});
+                double xmax_t = std::max({t.p0.x, t.p1.x, t.p2.x});
+                if (hx < xmin_t - 1e-6 || hx > xmax_t + 1e-6) continue;
+                double ymin_t = std::min({t.p0.y, t.p1.y, t.p2.y});
+                double ymax_t = std::max({t.p0.y, t.p1.y, t.p2.y});
+                if (hy < ymin_t - 1e-6 || hy > ymax_t + 1e-6) continue;
+                double denom = (t.p1.y - t.p2.y) * (t.p0.x - t.p2.x) +
+                               (t.p2.x - t.p1.x) * (t.p0.y - t.p2.y);
+                if (std::abs(denom) <= 1e-18) continue;
+                double u = ((t.p1.y - t.p2.y) * (hx - t.p2.x) + (t.p2.x - t.p1.x) * (hy - t.p2.y)) / denom;
+                double v = ((t.p2.y - t.p0.y) * (hx - t.p2.x) + (t.p0.x - t.p2.x) * (hy - t.p2.y)) / denom;
+                double w = 1.0 - u - v;
+                if (u < -1e-4 || v < -1e-4 || w < -1e-4) continue;
+                hover_tri = &t;
+                tri_nat_z = u * t.p0.z + v * t.p1.z + w * t.p2.z;
+                tri_des_z = u * t.p0.design_z + v * t.p1.design_z + w * t.p2.design_z;
+                double dx1 = t.p1.x - t.p0.x, dy1 = t.p1.y - t.p0.y, dz1 = t.p1.z - t.p0.z;
+                double dx2 = t.p2.x - t.p0.x, dy2 = t.p2.y - t.p0.y, dz2 = t.p2.z - t.p0.z;
+                double gx = (dz1 * dy2 - dz2 * dy1) / denom;
+                double gy = (dx1 * dz2 - dx2 * dz1) / denom;
+                tri_slope_pct = std::hypot(gx, gy) * 100.0;
+                tri_aspect = std::atan2(-gx, -gy) * (180.0 / 3.14159265358979323846);
+                if (tri_aspect < 0.0) tri_aspect += 360.0;
+                break;
+            }
+            if (hover_tri && hover_tri->id != selected_tri_id) {
+                ImVec2 ta = world_to_screen(hover_tri->p0.x, hover_tri->p0.y, view_origin, view_size);
+                ImVec2 tb = world_to_screen(hover_tri->p1.x, hover_tri->p1.y, view_origin, view_size);
+                ImVec2 tc = world_to_screen(hover_tri->p2.x, hover_tri->p2.y, view_origin, view_size);
+                dl->AddTriangleFilled(ta, tb, tc, col32(0xFF, 0xFF, 0xFF, 28));
+                dl->AddTriangle(ta, tb, tc, col32(0xE4, 0xE7, 0xEC, 230), 2.0f);
+            }
+        }
+
+        const HaulFlow* hover_flow = nullptr;
+        if (layers.haul && haul && !haul->flows.empty()) {
+            double best_d = 10.0;
+            for (size_t i = 0; i < std::min<size_t>(haul->flows.size(), 16); ++i) {
+                const auto& fl = haul->flows[i];
+                std::vector<XY> wpts = (fl.path.size() >= 2) ? fl.path : std::vector<XY>{fl.from_xy, fl.to_xy};
+                for (size_t k = 0; k + 1 < wpts.size(); ++k) {
+                    ImVec2 a = world_to_screen(wpts[k].x, wpts[k].y, view_origin, view_size);
+                    ImVec2 b = world_to_screen(wpts[k + 1].x, wpts[k + 1].y, view_origin, view_size);
+                    float vx = b.x - a.x, vy = b.y - a.y;
+                    float l2 = vx * vx + vy * vy;
+                    float t = (l2 > 1e-4f) ? std::clamp(((mouse.x - a.x) * vx + (mouse.y - a.y) * vy) / l2, 0.0f, 1.0f) : 0.0f;
+                    double d = std::hypot(mouse.x - (a.x + t * vx), mouse.y - (a.y + t * vy));
+                    if (d < best_d) {
+                        best_d = d;
+                        hover_flow = &fl;
+                    }
+                }
+            }
+        }
+
+        const CorridorStation* hover_cor = nullptr;
+        if (corridor != nullptr && !corridor->stations.empty()) {
+            double best_d = 14.0;
+            for (const auto& st : corridor->stations) {
+                ImVec2 sp = world_to_screen(st.center.x, st.center.y, view_origin, view_size);
+                double d = std::hypot(mouse.x - sp.x, mouse.y - sp.y);
+                if (d < best_d) {
+                    best_d = d;
+                    hover_cor = &st;
+                }
+            }
+            if (hover_cor) {
+                ImVec2 sp = world_to_screen(hover_cor->center.x, hover_cor->center.y, view_origin, view_size);
+                dl->AddCircle(sp, 7.0f, col32(0xE6, 0xB8, 0x4C, 250), 14, 2.0f);
+            }
+        }
+
+        bool hover_pit = false;
+        if (pit != nullptr && pit->bottom_ring.size() >= 3) {
+            hover_pit = point_in_ring(hover_world_, pit->bottom_ring) ||
+                        (pit->top_ring.size() >= 3 && point_in_ring(hover_world_, pit->top_ring));
+        }
+
+        const RunoffSink* hover_sink = nullptr;
+        if (layers.runoff && runoff_res != nullptr) {
+            double best_d = 12.0;
+            for (const auto& sk : runoff_res->sinks) {
+                ImVec2 sp = world_to_screen(sk.x, sk.y, view_origin, view_size);
+                double d = std::hypot(mouse.x - sp.x, mouse.y - sp.y);
+                if (d < best_d) {
+                    best_d = d;
+                    hover_sink = &sk;
+                }
+            }
+        }
+
+        if (hover_cell || hover_tri || snapped.has_value() || hover_flow || hover_cor || hover_pit || hover_sink) {
+            ImGui::BeginTooltip();
+            ImGui::TextColored(rgba(0x9C, 0xB6, 0xCE), "X: %.2f m   Y: %.2f m", hx, hy);
+            if (snapped.has_value()) {
+                ImGui::Separator();
+                ImGui::Text("测点 #%s  实测高程 Z=%.3f m  (X=%.2f, Y=%.2f)",
+                            snapped->id.c_str(), snapped->z, snapped->x, snapped->y);
+            }
+            if (hover_cell) {
+                ImGui::Separator();
+                ImGui::TextColored(rgba(0xE6, 0xB8, 0x4C), "方格网小块 %s%s",
+                                   hover_cell->name.c_str(), hover_cell->clipped ? " (边界裁剪)" : "");
+                ImGui::Text("面积: %.2f m²  |  挖: %.2f m³  |  填: %.2f m³  |  净: %+.2f m³",
+                            hover_cell->area, hover_cell->cut, hover_cell->fill, hover_cell->net());
+            }
+            if (hover_tri) {
+                double dz = tri_nat_z - tri_des_z;
+                ImGui::Separator();
+                ImGui::Text("TIN 三角面 Δ#%d%s  面积: %.2f m²",
+                            hover_tri->id, hover_tri->is_mixed ? " [挖填混合]" : "", hover_tri->area);
+                ImGui::Text("原地面 Z=%.2fm  设计 H=%.2fm  高差 %+.2fm (%s)",
+                            tri_nat_z, tri_des_z, dz, dz >= 0.0 ? "挖方" : "填方");
+                ImGui::Text("块挖: %.2f m³  块填: %.2f m³  局部坡度 %.1f%% (%.0f°)",
+                            hover_tri->cut_volume, hover_tri->fill_volume, tri_slope_pct, tri_aspect);
+            }
+            if (hover_flow) {
+                ImGui::Separator();
+                ImGui::TextColored(rgba(0xE6, 0xB8, 0x4C), "土方调配流向 %s -> %s",
+                                   hover_flow->from_name.c_str(), hover_flow->to_name.c_str());
+                ImGui::Text("调配量: %.1f m³  运距: %.1f m  调配功: %.0f m³·m",
+                            hover_flow->volume, hover_flow->distance,
+                            hover_flow->volume * hover_flow->distance);
+            }
+            if (hover_cor) {
+                ImGui::Separator();
+                ImGui::Text("廊道桩号 %s (K0+%03d)", hover_cor->name.c_str(),
+                            static_cast<int>(std::round(hover_cor->chainage)));
+                ImGui::Text("地面Z=%.2fm 设计H=%.2fm | 挖面%.2fm² 填面%.2fm² | 累积质量%+.1fm³",
+                            hover_cor->ground_z, hover_cor->design_z,
+                            hover_cor->cut_area, hover_cor->fill_area, hover_cor->cum_mass);
+            }
+            if (hover_pit) {
+                ImGui::Separator();
+                ImGui::Text("多级基坑 (%d 级放坡) 总开挖 %.1f m³  平均挖深 %.2f m",
+                            pit->stage_count, pit->excavation_volume, pit->avg_depth);
+            }
+            if (hover_sink) {
+                ImGui::Separator();
+                ImGui::TextColored(rgba(0xEB, 0x7A, 0x73), "低洼积水汇点 (Z=%.2f m)", hover_sink->z);
+                ImGui::Text("洼深 %.2f m  周边汇入面数 %d", hover_sink->depression_depth, hover_sink->inflow_count);
+            }
+            ImGui::EndTooltip();
         }
     }
 
@@ -1355,6 +1734,39 @@ void render_profile_chart(const ProfileResult* profile, bool dark_mode, float he
     dl->AddText(ImVec2(c0.x + 28, p0.y + 4), txt_c, profile->is_compare ? "前期高程" : "原地面线");
     dl->AddLine(ImVec2(c0.x + 100, p0.y + 12), ImVec2(c0.x + 120, p0.y + 12), des_col, 2.0f);
     dl->AddText(ImVec2(c0.x + 124, p0.y + 4), txt_c, profile->is_compare ? "后期高程" : "设计高程");
+
+    // 悬停纵断面十字线与实时桩号高差 Tooltip
+    ImGui::SetCursorScreenPos(c0);
+    ImGui::InvisibleButton("##prof_hover", ImVec2(cw, ch));
+    if (ImGui::IsItemHovered() && profile->distances.size() >= 2) {
+        ImVec2 mp = ImGui::GetIO().MousePos;
+        double frac = std::clamp((mp.x - c0.x) / static_cast<double>(cw), 0.0, 1.0);
+        double dist_q = frac * profile->length;
+        size_t best_idx = 0;
+        double best_diff = 1e30;
+        for (size_t i = 0; i < profile->distances.size(); ++i) {
+            double d = std::abs(profile->distances[i] - dist_q);
+            if (d < best_diff) {
+                best_diff = d;
+                best_idx = i;
+            }
+        }
+        double n_z = profile->natural_z[best_idx];
+        double d_z = profile->design_z[best_idx];
+        float sx = map_pt(profile->distances[best_idx], zmin).x;
+        dl->AddLine(ImVec2(sx, c0.y), ImVec2(sx, c1.y), col32(0xE4, 0xE7, 0xEC, 170), 1.0f);
+        if (std::isfinite(n_z)) dl->AddCircleFilled(map_pt(profile->distances[best_idx], n_z), 4.0f, nat_col);
+        if (std::isfinite(d_z)) dl->AddCircleFilled(map_pt(profile->distances[best_idx], d_z), 4.0f, des_col);
+        ImGui::BeginTooltip();
+        ImGui::Text("断面里程: %.2f m", profile->distances[best_idx]);
+        if (std::isfinite(n_z)) ImGui::Text("原地面高程: %.3f m", n_z);
+        if (std::isfinite(d_z)) ImGui::Text("设计/对比高程: %.3f m", d_z);
+        if (std::isfinite(n_z) && std::isfinite(d_z)) {
+            double dz = n_z - d_z;
+            ImGui::Text("高差 ΔZ: %+.3f m (%s)", dz, dz >= 0.0 ? "挖方" : "填方");
+        }
+        ImGui::EndTooltip();
+    }
 
     ImGui::EndChild();
 }

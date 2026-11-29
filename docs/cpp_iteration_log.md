@@ -405,3 +405,26 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
 | `v5.3.0` | Iteration 20 | 原生二进制 LAS 点云、RFC-7946 GeoJSON 与 CLI | 100.00 | 100.00 | 88.00 |
 | `v5.4.0` | Iteration 21 | 2D CAD 避障折线/廊道/基坑叠加与 Bruckner UI | 100.00 | 100.00 | 100.00 |
 | `v5.5.0` | Iteration 22 | 全栈 ASan+UBSan 审计（4/4 PASS）与文档定稿 | **100.00** | **100.00** | **100.00** |
+
+---
+
+## Iteration 23 — macOS 原生 Metal 桌面端、Retina 字体与工业制图风格、全图元悬停检视及工程功能扩展 (v6.0.0)
+
+- **用户核心诉求响应**：「每个小块悬浮上去要能看见东西，优化字体，然后风格换掉 AI 味，再开发新功能」。
+- **核心改动**：
+  1. **macOS 原生 Cocoa + Metal 桌面端**（`cpp/src/main_macos.mm`、`cpp/src/ui/file_dialog_macos.mm`、`cpp/CMakeLists.txt`、`imgui_impl_osx/metal`）：跨平台原生支持 Apple Metal 硬件渲染与 macOS `NSOpenPanel` / `NSSavePanel` 系统文件对话框。
+  2. **Retina 清晰字体混排与工业 CAD 石墨制图主题**（`cpp/src/ui/theme.hpp` / `cpp/src/ui/theme.cpp`）：
+     - 引入 `RasterizerDensity`（按窗口 `backingScaleFactor` 2x 栅格化）+ `OversampleH/V=2` + `PixelSnapH`；macOS 上实现 `SFNS.ttf` / `SFNSMono.ttf` 与 `Hiragino Sans GB.ttc` 混排，汉字、数字、上下标锐利清晰。
+     - 彻底去除了高饱和霓虹蓝紫圆角“AI 感”，换用 **哑光石墨工程制图色板**（`WindowBg #25272B`、`ChildBg #1F2125`、1px 硬朗直角、克制钢蓝 `#2D5D8C` 交互强调色，WCAG 正文对比度 `12.07:1`）。
+  3. **全图元悬停高亮相框 + 随鼠标详细 Tooltip**（`cpp/src/ui/cad_canvas.cpp` / `cpp/src/ui/app.cpp`）：
+     - 鼠标悬停任意 **方格网小块**、**TIN 三角面**、**高程测点**、**土方调配流向**、**廊道桩号**、**多级基坑** 或 **汇水积水点**，立即高亮外框并弹出结构化工程参数浮窗；
+     - 同步覆盖顶部 **4 个 KPI 卡片**、**工具栏按钮**、**图层开关**、**纵断面图**、**挖填深度直方图**、**标高敏感性曲线** 与 **Bruckner 曲线** 的悬停交互与十字线追踪。
+  4. **四大全新土木实用功能与 4 种底图专题模式**（`cpp/src/core/engineering.hpp/.cpp`、`ai_assistant.hpp/.cpp`、`cad_canvas.hpp/.cpp`、`app.hpp/.cpp`）：
+     - **挖填深度分级直方图**（`compute_depth_histogram`，8 档深度面积/方量分布与悬停检视）；
+     - **矩形框选局部算量工具**（`BoxQuery` + Sutherland–Hodgman 精确多边形裁剪算量）与 **图上任意点高程标注图钉**（`QueryPoint`）；
+     - **地表汇水径流箭矢与天然积水坑诊断**（`compute_surface_runoff` / `RUNOFF`）；
+     - **朗肯重力式挡土墙 vs 自然放坡经济占比选器**（`compute_retaining_wall_comparison` / `WALL`）；
+     - 新增 **4 种专题底图填色**（挖填分区 / 深度热力 / 高程设色 / 坡度分级）、**5 个内置一键工程示例场景**（`示例场景(S)` 菜单）及 **坐标批量平移与 X/Y 互换**（Tab 2）。
+  5. **测试验证**（`tests/test_core.cpp`、`tests/test_ui_headless.cpp`）：新增第 41 项核心单测 `41_v6_depth_hist_region_runoff_and_wall` 与全套 UI 回归验证。
+- **验证结果**：
+  - `python3 tools/eval_cpp_goal.py`：0 个项目源码与测试编译警告，CTest **4/4** 全部通过，`v3.0 = 100.00 / 100.00`，`v4.0 = 100.00 / 100.00`，`v5.0 = 100.00 / 100.00`。

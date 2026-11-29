@@ -1272,6 +1272,46 @@ int main(int argc, char** argv) {
                    "GeoJSON FeatureCollection contains boundary and pit layers");
     });
 
+    run_test("41_v6_depth_hist_region_runoff_and_wall", [&]() {
+        auto pts = make_grid_points(5, 5, 10.0, [](double x, double y) {
+            if (std::abs(x - 20.0) < 1e-6 && std::abs(y - 20.0) < 1e-6) return 7.2;
+            return 10.0 + 0.12 * (x - 20.0) + 0.06 * (y - 20.0);
+        });
+        tin::TINEarthworkCalculator calc(10.0);
+        calc.add_points(pts);
+        calc.set_boundary({{0.0, 0.0}, {40.0, 0.0}, {40.0, 40.0}, {0.0, 40.0}});
+        auto res = calc.run_full_calculation();
+
+        auto hist = tin::compute_depth_histogram(res);
+        check_true(hist.bands.size() == 8, "Depth histogram has 8 bands");
+        check_near(hist.total_area, res.computed_area, 1e-6, "Depth histogram total area");
+        double pct_sum = 0.0;
+        for (const auto& b : hist.bands) pct_sum += b.area_pct;
+        check_near(pct_sum, 100.0, 1e-4, "Depth histogram percentages sum to 100");
+
+        auto rq = tin::compute_region_earthwork(res, 0.0, 0.0, 40.0, 40.0);
+        check_near(rq.area, res.computed_area, 1e-3, "Full-bounds BoxQuery area");
+        check_near(rq.cut_volume, res.total_cut, 1e-2, "Full-bounds BoxQuery cut");
+        check_near(rq.fill_volume, res.total_fill, 1e-2, "Full-bounds BoxQuery fill");
+        auto rq_sub = tin::compute_region_earthwork(res, 10.0, 10.0, 30.0, 30.0);
+        check_near(rq_sub.area, 400.0, 1e-2, "Sub-region BoxQuery area");
+        check_true(rq_sub.tri_count > 0, "Sub-region BoxQuery has intersecting triangles");
+
+        auto runoff = tin::compute_surface_runoff(res);
+        check_true(!runoff.arrows.empty() && !runoff.sinks.empty() &&
+                   runoff.sinks[0].depression_depth > 1.0,
+                   "Surface runoff generates flow arrows and detects interior sink");
+
+        tin::WallCompareParams wp;
+        wp.length_m = 60.0;
+        wp.height_m = 5.0;
+        wp.slope_ratio = 1.5;
+        wp.land_cost_per_m2 = 1200.0;
+        auto wr = tin::compute_retaining_wall_comparison(wp);
+        check_true(wr.ka > 0.2 && wr.wall_volume_m3 > 0.0 && wr.recommend_wall,
+                   "Retaining wall comparison computes Rankine geometry and recommends wall on high land cost");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }
