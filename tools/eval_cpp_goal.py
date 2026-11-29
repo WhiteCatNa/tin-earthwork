@@ -191,6 +191,65 @@ def compute_scores_v4(m: dict, ctest_ok: bool, warnings: int) -> dict:
     }
 
 
+def compute_scores_v5(m: dict, ctest_ok: bool, warnings: int) -> dict:
+    # 1. Linear Corridor Earthwork & Longitudinal Grade AI (25 pts)
+    s_cor = 0.0
+    if m.get("has_corridor_ai"):
+        s_cor += 10.0
+        sav = float(m.get("corridor_savings_pct", 0.0))
+        cms = float(m.get("corridor_ms", 999.0))
+        if sav >= 20.0:
+            s_cor += 10.0
+        else:
+            s_cor += round(10.0 * max(0.0, sav) / 20.0, 2)
+        if cms <= 30.0:
+            s_cor += 5.0
+    dim1 = round(s_cor, 2)
+
+    # 2. Obstacle-Aware Haul & Multi-Stage Foundation Pit (25 pts)
+    s_obs = 0.0
+    if m.get("has_obstacle_haul"):
+        s_obs += 5.0
+        if m.get("obstacle_haul_ok"):
+            s_obs += 10.0
+    s_pit = 0.0
+    if m.get("has_pit_calc"):
+        s_pit += 4.0
+        if m.get("pit_accuracy_ok"):
+            s_pit += 6.0
+    dim2 = round(s_obs + s_pit, 2)
+
+    # 3. Batch CLI, Native LAS Point Cloud & GeoJSON I/O (20 pts)
+    s_cli = 8.0 if (m.get("has_cli_bin") and (BUILD_DIR / "tin_earthwork_cli").exists()) else 0.0
+    s_las = 6.0 if m.get("has_las_io") else 0.0
+    s_geo = 6.0 if m.get("has_geojson_io") else 0.0
+    dim3 = round(s_cli + s_las + s_geo, 2)
+
+    # 4. Southern CASS v5 CAD/UI Integration (20 pts)
+    s_ui4 = 8.0 if (m.get("ui_ok") and m.get("ui_has_v4_features") and ctest_ok) else 0.0
+    s_ui5 = 12.0 if m.get("ui_has_v5_features") else 0.0
+    dim4 = round(s_ui4 + s_ui5, 2)
+
+    # 5. Engineering & v5 Recursive Iteration Proof (10 pts)
+    s_warn = 4.0 if warnings == 0 else max(0.0, 4.0 - 0.5 * warnings)
+    s_cross = 3.0 if ((CPP_DIR / "ITERATION_GOAL_V5.md").exists() and (CPP_DIR / "CMakeLists.txt").exists()) else 0.0
+    iter_rounds = 0
+    if ITER_LOG.exists():
+        txt = ITER_LOG.read_text(encoding="utf-8", errors="ignore")
+        iter_rounds = min(3, len(re.findall(r"v5\.\d+\.\d+", txt)))
+    dim5 = round(s_warn + s_cross + float(iter_rounds), 2)
+
+    total = round(dim1 + dim2 + dim3 + dim4 + dim5, 2)
+    return {
+        "corridor_ai": dim1,
+        "obstacle_haul_pit": dim2,
+        "cli_las_gis": dim3,
+        "cad_v5_ux": dim4,
+        "engineering_iteration": dim5,
+        "total": total,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-build", action="store_true")
@@ -222,6 +281,7 @@ def main():
     metrics = json.loads(out_b)
     scores = compute_scores(metrics, ctest_ok, warnings)
     scores_v4 = compute_scores_v4(metrics, ctest_ok, warnings)
+    scores_v5 = compute_scores_v5(metrics, ctest_ok, warnings)
 
     print("=" * 68)
     print("TIN-CASS-AI-UI v3.0 — Regression Guard Scorecard")
@@ -234,7 +294,7 @@ def main():
     print("-" * 68)
     print(f"TOTAL SCORE (v3.0)          : {scores['total']:5.2f} / 100.00 (TARGET >= 95.00)")
     print("=" * 68)
-    print("TIN-CASS-AI-UI v4.0 — Next-Gen North-Star Scorecard")
+    print("TIN-CASS-AI-UI v4.0 — Regression Guard Scorecard")
     print("=" * 68)
     print(f"1. Core & 10k-Pt Perf       : {scores_v4['core_scale_perf']:5.2f} / 25.00  (target >= 24.0)")
     print(f"2. Constrained Pareto AI    : {scores_v4['constrained_multiobj_ai']:5.2f} / 25.00  (target >= 24.0)")
@@ -243,12 +303,22 @@ def main():
     print(f"5. Engineering & Iteration  : {scores_v4['engineering_iteration']:5.2f} / 10.00  (target >=  9.0)")
     print("-" * 68)
     print(f"TOTAL SCORE (v4.0)          : {scores_v4['total']:5.2f} / 100.00 (TARGET >= 96.00)")
+    print("=" * 68)
+    print("TIN-CASS-AI-UI v5.0 — All-Terrain Engineering Scorecard")
+    print("=" * 68)
+    print(f"1. Corridor & Grade AI      : {scores_v5['corridor_ai']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"2. Obstacle Haul & Pit Eng  : {scores_v5['obstacle_haul_pit']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"3. Batch CLI, LAS & GeoJSON : {scores_v5['cli_las_gis']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"4. Southern CASS v5 CAD/UI  : {scores_v5['cad_v5_ux']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"5. Engineering & Iteration  : {scores_v5['engineering_iteration']:5.2f} / 10.00  (target >=  9.0)")
+    print("-" * 68)
+    print(f"TOTAL SCORE (v5.0)          : {scores_v5['total']:5.2f} / 100.00 (TARGET >= 96.00)")
     print(f"Warnings (project src/tests): {warnings} | CTest: {'PASS' if ctest_ok else 'FAIL'}")
     print("Raw metrics:", json.dumps(metrics, ensure_ascii=False))
     print("=" * 68)
 
     if args.json_out:
-        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4}, indent=2), encoding="utf-8")
+        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5}, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

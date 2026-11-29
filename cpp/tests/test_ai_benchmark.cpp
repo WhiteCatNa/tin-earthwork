@@ -516,7 +516,18 @@ int main(int argc, char** argv) {
                   << "  \"multi_bench_vs_flat_pct\": " << mb_vs_flat_pct << ",\n"
                   << "  \"multi_bench_vs_2axis_pct\": " << mb_vs_2ax_pct << ",\n"
                   << "  \"multi_bench_ms\": " << mb_ms << ",\n"
-                  << "  \"ui_has_v4_features\": " << (ui_has_v4_features ? "true" : "false") << "\n"
+                  << "  \"ui_has_v4_features\": " << (ui_has_v4_features ? "true" : "false") << ",\n"
+                  << "  \"has_corridor_ai\": false,\n"
+                  << "  \"corridor_savings_pct\": 0.0,\n"
+                  << "  \"corridor_ms\": 999.0,\n"
+                  << "  \"has_obstacle_haul\": false,\n"
+                  << "  \"obstacle_haul_ok\": false,\n"
+                  << "  \"has_pit_calc\": false,\n"
+                  << "  \"pit_accuracy_ok\": false,\n"
+                  << "  \"has_las_io\": false,\n"
+                  << "  \"has_geojson_io\": false,\n"
+                  << "  \"has_cli_bin\": false,\n"
+                  << "  \"ui_has_v5_features\": false\n"
                   << "}\n";
     } else {
         std::cout << "[BENCH] parity=" << (parity_ok ? "OK" : "FAIL")
