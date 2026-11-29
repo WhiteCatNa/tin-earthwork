@@ -1907,12 +1907,12 @@ void export_landxml_12(const ProjectData& project, const CalculationResult& resu
     struct Vtx { double x, y, z; };
     std::vector<Vtx> verts;
     std::vector<std::array<int, 3>> faces;
-    std::unordered_map<long long, int> vmap;
+    std::map<std::pair<long long, long long>, int> vmap;
 
     auto get_idx = [&](const SurveyPoint& p) -> int {
         long long kx = static_cast<long long>(std::llround(p.x * 1000.0));
         long long ky = static_cast<long long>(std::llround(p.y * 1000.0));
-        long long key = (kx * 73856093LL) ^ (ky * 19349663LL);
+        std::pair<long long, long long> key{kx, ky};
         auto it = vmap.find(key);
         if (it != vmap.end()) return it->second;
         int id = static_cast<int>(verts.size()) + 1;
@@ -1963,12 +1963,12 @@ void export_obj_mesh(const CalculationResult& result, const std::string& utf8_pa
     struct Vtx { double x, y, z; };
     std::vector<Vtx> verts;
     std::vector<std::array<int, 3>> faces;
-    std::unordered_map<long long, int> vmap;
+    std::map<std::pair<long long, long long>, int> vmap;
 
     auto get_idx = [&](const SurveyPoint& p) -> int {
         long long kx = static_cast<long long>(std::llround(p.x * 1000.0));
         long long ky = static_cast<long long>(std::llround(p.y * 1000.0));
-        long long key = (kx * 73856093LL) ^ (ky * 19349663LL);
+        std::pair<long long, long long> key{kx, ky};
         auto it = vmap.find(key);
         if (it != vmap.end()) return it->second;
         int id = static_cast<int>(verts.size()) + 1;
@@ -2046,6 +2046,390 @@ void export_stl_binary(const CalculationResult& result, const std::string& utf8_
     }
 
     write_file_bytes(utf8_path, buf.data(), buf.size());
+}
+
+LandXmlSurfaceImport import_landxml_12(const std::string& utf8_path) {
+    std::string text = decode_text_auto(read_file_bytes(utf8_path));
+    LandXmlSurfaceImport out;
+
+    auto extract_attr = [](const std::string& tag, const std::string& attr) -> std::string {
+        std::string needle = attr + "=\"";
+        size_t pos = tag.find(needle);
+        if (pos == std::string::npos) return {};
+        pos += needle.size();
+        size_t end = tag.find('"', pos);
+        if (end == std::string::npos) return {};
+        return tag.substr(pos, end - pos);
+    };
+
+    size_t surf_pos = text.find("<Surface");
+    if (surf_pos != std::string::npos) {
+        size_t surf_end = text.find('>', surf_pos);
+        if (surf_end != std::string::npos) {
+            out.surface_name = extract_attr(text.substr(surf_pos, surf_end - surf_pos + 1), "name");
+        }
+    }
+
+    std::map<std::string, int> id_to_idx;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t p_start = text.find("<P", pos);
+        if (p_start == std::string::npos) break;
+        if (p_start + 2 < text.size() && !std::isspace(static_cast<unsigned char>(text[p_start + 2])) && text[p_start + 2] != '>') {
+            pos = p_start + 2;
+            continue;
+        }
+        size_t tag_end = text.find('>', p_start);
+        size_t close_pos = text.find("</P>", p_start);
+        if (tag_end == std::string::npos || close_pos == std::string::npos || close_pos < tag_end) {
+            pos = p_start + 2;
+            continue;
+        }
+        std::string pid = extract_attr(text.substr(p_start, tag_end - p_start + 1), "id");
+        if (pid.empty()) pid = std::to_string(out.points.size() + 1);
+        std::string inner = text.substr(tag_end + 1, close_pos - tag_end - 1);
+        std::istringstream iss(inner);
+        double n_val = 0.0, e_val = 0.0, z_val = 0.0;
+        if (iss >> n_val >> e_val >> z_val) {
+            int idx = static_cast<int>(out.points.size());
+            out.points.push_back(SurveyPoint{pid, e_val, n_val, z_val, z_val, 0.0, false});
+            id_to_idx[pid] = idx;
+        }
+        pos = close_pos + 4;
+    }
+
+    pos = 0;
+    while (pos < text.size()) {
+        size_t f_start = text.find("<F", pos);
+        if (f_start == std::string::npos) break;
+        if (f_start + 2 < text.size() && !std::isspace(static_cast<unsigned char>(text[f_start + 2])) && text[f_start + 2] != '>') {
+            pos = f_start + 2;
+            continue;
+        }
+        size_t tag_end = text.find('>', f_start);
+        size_t close_pos = text.find("</F>", f_start);
+        if (tag_end == std::string::npos || close_pos == std::string::npos || close_pos < tag_end) {
+            pos = f_start + 2;
+            continue;
+        }
+        std::string inner = text.substr(tag_end + 1, close_pos - tag_end - 1);
+        std::istringstream iss(inner);
+        std::string s0, s1, s2;
+        if (iss >> s0 >> s1 >> s2) {
+            auto i0 = id_to_idx.find(s0);
+            auto i1 = id_to_idx.find(s1);
+            auto i2 = id_to_idx.find(s2);
+            if (i0 != id_to_idx.end() && i1 != id_to_idx.end() && i2 != id_to_idx.end()) {
+                out.faces.push_back({i0->second, i1->second, i2->second});
+            }
+        }
+        pos = close_pos + 4;
+    }
+
+    if (out.points.size() < 3) {
+        throw std::runtime_error("LandXML 1.2 文件中未解析到足够的三维地形点 (<P>)");
+    }
+    return out;
+}
+
+void export_dem_asc(const CalculationResult& result, const std::string& utf8_path,
+                    double cell_size, bool delta_mode) {
+    double xmin = 1e30, ymin = 1e30, xmax = -1e30, ymax = -1e30;
+    size_t valid_cnt = 0;
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        ++valid_cnt;
+        xmin = std::min({xmin, t.p0.x, t.p1.x, t.p2.x});
+        xmax = std::max({xmax, t.p0.x, t.p1.x, t.p2.x});
+        ymin = std::min({ymin, t.p0.y, t.p1.y, t.p2.y});
+        ymax = std::max({ymax, t.p0.y, t.p1.y, t.p2.y});
+    }
+    if (valid_cnt == 0 || xmax <= xmin || ymax <= ymin) {
+        throw std::runtime_error("无有效构网三角面，无法导出 Esri ASCII DEM");
+    }
+
+    double span = std::max(xmax - xmin, ymax - ymin);
+    double cs = (cell_size > 1e-6) ? cell_size : std::max(span / 80.0, 0.5);
+    int ncols = std::clamp(static_cast<int>(std::ceil((xmax - xmin) / cs)), 1, 2048);
+    int nrows = std::clamp(static_cast<int>(std::ceil((ymax - ymin) / cs)), 1, 2048);
+
+    TriangleSpatialIndex idx;
+    idx.build(result);
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(4)
+        << "ncols         " << ncols << "\n"
+        << "nrows         " << nrows << "\n"
+        << "xllcorner     " << xmin << "\n"
+        << "yllcorner     " << ymin << "\n"
+        << "cellsize      " << cs << "\n"
+        << "NODATA_value  -9999\n";
+
+    oss << std::setprecision(4);
+    for (int r = 0; r < nrows; ++r) {
+        double y = ymin + (static_cast<double>(nrows - r) - 0.5) * cs;
+        for (int c = 0; c < ncols; ++c) {
+            double x = xmin + (static_cast<double>(c) + 0.5) * cs;
+            auto hit = idx.locate(x, y);
+            if (c > 0) oss << ' ';
+            if (hit.has_value()) {
+                double val = delta_mode ? (hit->nat_z - hit->des_z) : hit->nat_z;
+                oss << val;
+            } else {
+                oss << "-9999";
+            }
+        }
+        oss << '\n';
+    }
+    write_utf8_text(utf8_path, oss.str(), false);
+}
+
+ImportPointsResult import_dem_asc(const std::string& utf8_path, int stride) {
+    std::string text = decode_text_auto(read_file_bytes(utf8_path));
+    std::istringstream iss(text);
+
+    int ncols = 0, nrows = 0;
+    double xll = 0.0, yll = 0.0, cs = 0.0, nodata = -9999.0;
+    bool x_center = false, y_center = false;
+    bool got_cols = false, got_rows = false, got_cs = false;
+
+    auto lower_copy = [](std::string s) {
+        for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return s;
+    };
+
+    std::string tok;
+    while (iss >> tok) {
+        std::string lo = lower_copy(tok);
+        if (lo == "ncols") {
+            iss >> ncols;
+            got_cols = true;
+        } else if (lo == "nrows") {
+            iss >> nrows;
+            got_rows = true;
+        } else if (lo == "xllcorner") {
+            iss >> xll;
+            x_center = false;
+        } else if (lo == "xllcenter") {
+            iss >> xll;
+            x_center = true;
+        } else if (lo == "yllcorner") {
+            iss >> yll;
+            y_center = false;
+        } else if (lo == "yllcenter") {
+            iss >> yll;
+            y_center = true;
+        } else if (lo == "cellsize") {
+            iss >> cs;
+            got_cs = true;
+        } else if (lo == "nodata_value") {
+            iss >> nodata;
+        } else {
+            // 回退该首个数据值，进入栅格读取
+            iss.clear();
+            iss.seekg(-static_cast<std::streamoff>(tok.size()), std::ios_base::cur);
+            break;
+        }
+        if (got_cols && got_rows && got_cs) {
+            // 继续查看下一词是否为 nodata_value
+            std::streampos saved = iss.tellg();
+            std::string peek_tok;
+            if (iss >> peek_tok && lower_copy(peek_tok) == "nodata_value") {
+                iss >> nodata;
+            } else {
+                iss.clear();
+                if (saved != std::streampos(-1)) iss.seekg(saved);
+            }
+            break;
+        }
+    }
+
+    if (!got_cols || !got_rows || !got_cs || ncols <= 0 || nrows <= 0 || cs <= 0.0) {
+        throw std::runtime_error("Esri ASCII DEM 头部格式无效（缺少 ncols/nrows/cellsize）");
+    }
+
+    int step = std::max(1, stride);
+    ImportPointsResult res;
+    res.detected_format = "Esri ASCII DEM (.asc)";
+    res.points.reserve(static_cast<size_t>((nrows / step + 1) * (ncols / step + 1)));
+
+    for (int r = 0; r < nrows; ++r) {
+        double y = y_center
+            ? (yll + static_cast<double>(nrows - 1 - r) * cs)
+            : (yll + (static_cast<double>(nrows - r) - 0.5) * cs);
+        for (int c = 0; c < ncols; ++c) {
+            double val = nodata;
+            if (!(iss >> val)) break;
+            if ((r % step) != 0 || (c % step) != 0) continue;
+            if (!std::isfinite(val) || std::abs(val - nodata) <= 1e-6) continue;
+            double x = x_center
+                ? (xll + static_cast<double>(c) * cs)
+                : (xll + (static_cast<double>(c) + 0.5) * cs);
+            std::string pid = "DEM_" + std::to_string(r) + "_" + std::to_string(c);
+            res.points.push_back(SurveyPoint{pid, x, y, val, val, 0.0, false});
+        }
+    }
+
+    if (res.points.size() < 3) {
+        throw std::runtime_error("DEM 栅格有效高程像元不足 3 个");
+    }
+    res.issues = validate_points(res.points);
+    return res;
+}
+
+void export_glb_mesh(const CalculationResult& result, const std::string& utf8_path,
+                     double z_scale, bool color_by_cut_fill) {
+    std::vector<const Triangle*> tris;
+    double xmin = 1e30, ymin = 1e30, zmin = 1e30;
+    double xmax = -1e30, ymax = -1e30, zmax = -1e30;
+
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        tris.push_back(&t);
+        xmin = std::min({xmin, t.p0.x, t.p1.x, t.p2.x});
+        xmax = std::max({xmax, t.p0.x, t.p1.x, t.p2.x});
+        ymin = std::min({ymin, t.p0.y, t.p1.y, t.p2.y});
+        ymax = std::max({ymax, t.p0.y, t.p1.y, t.p2.y});
+        zmin = std::min({zmin, t.p0.z, t.p1.z, t.p2.z});
+        zmax = std::max({zmax, t.p0.z, t.p1.z, t.p2.z});
+    }
+    if (tris.empty()) {
+        throw std::runtime_error("无有效构网三角面，无法导出 Binary glTF 2.0 (.glb)");
+    }
+
+    const double cx = 0.5 * (xmin + xmax);
+    const double cy = 0.5 * (ymin + ymax);
+    const double z_span = std::max(zmax - zmin, 1e-6);
+    const size_t nv = tris.size() * 3;
+
+    std::vector<float> pos_data;
+    std::vector<float> norm_data;
+    std::vector<float> col_data;
+    pos_data.reserve(nv * 3);
+    norm_data.reserve(nv * 3);
+    col_data.reserve(nv * 3);
+
+    float pmin[3] = {1e30f, 1e30f, 1e30f};
+    float pmax[3] = {-1e30f, -1e30f, -1e30f};
+
+    auto push_v = [&](const SurveyPoint& p, float nx, float ny, float nz, float r, float g, float b) {
+        float px = static_cast<float>(p.x - cx);
+        float py = static_cast<float>((p.z - zmin) * z_scale);
+        float pz = static_cast<float>(-(p.y - cy));
+        pmin[0] = std::min(pmin[0], px); pmin[1] = std::min(pmin[1], py); pmin[2] = std::min(pmin[2], pz);
+        pmax[0] = std::max(pmax[0], px); pmax[1] = std::max(pmax[1], py); pmax[2] = std::max(pmax[2], pz);
+        pos_data.push_back(px); pos_data.push_back(py); pos_data.push_back(pz);
+        norm_data.push_back(nx); norm_data.push_back(ny); norm_data.push_back(nz);
+        col_data.push_back(r); col_data.push_back(g); col_data.push_back(b);
+    };
+
+    for (const Triangle* t : tris) {
+        double ax = t->p0.x - cx, ay = (t->p0.z - zmin) * z_scale, az = -(t->p0.y - cy);
+        double bx = t->p1.x - cx, by = (t->p1.z - zmin) * z_scale, bz = -(t->p1.y - cy);
+        double dx = t->p2.x - cx, dy = (t->p2.z - zmin) * z_scale, dz = -(t->p2.y - cy);
+        double ux = bx - ax, uy = by - ay, uz = bz - az;
+        double vx = dx - ax, vy = dy - ay, vz = dz - az;
+        double nx = uy * vz - uz * vy;
+        double ny = uz * vx - ux * vz;
+        double nz = ux * vy - uy * vx;
+        double nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (nlen > 1e-12) {
+            nx /= nlen; ny /= nlen; nz /= nlen;
+        } else {
+            nx = 0.0; ny = 1.0; nz = 0.0;
+        }
+        float fnx = static_cast<float>(nx), fny = static_cast<float>(ny), fnz = static_cast<float>(nz);
+
+        float cr = 0.58f, cg = 0.62f, cb = 0.66f;
+        if (color_by_cut_fill) {
+            double mean_dz = (t->p0.delta_z + t->p1.delta_z + t->p2.delta_z) / 3.0;
+            if (mean_dz > 0.02) {
+                cr = 0.86f; cg = 0.34f; cb = 0.26f;
+            } else if (mean_dz < -0.02) {
+                cr = 0.18f; cg = 0.68f; cb = 0.78f;
+            } else {
+                cr = 0.48f; cg = 0.74f; cb = 0.48f;
+            }
+        } else {
+            double z_mean = (t->p0.z + t->p1.z + t->p2.z) / 3.0;
+            float u = static_cast<float>(std::clamp((z_mean - zmin) / z_span, 0.0, 1.0));
+            cr = 0.18f + 0.68f * u;
+            cg = 0.52f + 0.30f * (1.0f - std::abs(2.0f * u - 1.0f));
+            cb = 0.78f - 0.54f * u;
+        }
+
+        push_v(t->p0, fnx, fny, fnz, cr, cg, cb);
+        push_v(t->p1, fnx, fny, fnz, cr, cg, cb);
+        push_v(t->p2, fnx, fny, fnz, cr, cg, cb);
+    }
+
+    const std::uint32_t part_bytes = static_cast<std::uint32_t>(nv * 3 * sizeof(float));
+    const std::uint32_t bin_len = part_bytes * 3;
+
+    json gltf = {
+        {"asset", {{"version", "2.0"}, {"generator", "TIN-CASS-BIM v7.2"}}},
+        {"scene", 0},
+        {"scenes", json::array({{{"nodes", json::array({0})}}})},
+        {"nodes", json::array({{{"mesh", 0}, {"name", "TerrainSurface"}}})},
+        {"meshes", json::array({
+            {
+                {"name", "TerrainSurface"},
+                {"primitives", json::array({
+                    {
+                        {"attributes", {
+                            {"POSITION", 0},
+                            {"NORMAL", 1},
+                            {"COLOR_0", 2}
+                        }},
+                        {"mode", 4}
+                    }
+                })}
+            }
+        })},
+        {"buffers", json::array({{{"byteLength", bin_len}}})},
+        {"bufferViews", json::array({
+            {{"buffer", 0}, {"byteOffset", 0}, {"byteLength", part_bytes}, {"target", 34962}},
+            {{"buffer", 0}, {"byteOffset", part_bytes}, {"byteLength", part_bytes}, {"target", 34962}},
+            {{"buffer", 0}, {"byteOffset", part_bytes * 2}, {"byteLength", part_bytes}, {"target", 34962}}
+        })},
+        {"accessors", json::array({
+            {
+                {"bufferView", 0}, {"componentType", 5126}, {"count", nv}, {"type", "VEC3"},
+                {"min", {pmin[0], pmin[1], pmin[2]}}, {"max", {pmax[0], pmax[1], pmax[2]}}
+            },
+            {{"bufferView", 1}, {"componentType", 5126}, {"count", nv}, {"type", "VEC3"}},
+            {{"bufferView", 2}, {"componentType", 5126}, {"count", nv}, {"type", "VEC3"}}
+        })}
+    };
+
+    std::string json_str = gltf.dump();
+    while ((json_str.size() % 4) != 0) json_str.push_back(' ');
+
+    const std::uint32_t json_len = static_cast<std::uint32_t>(json_str.size());
+    const std::uint32_t total_len = 12U + 8U + json_len + 8U + bin_len;
+
+    std::vector<std::uint8_t> out(total_len, 0);
+    auto write_u32 = [&](size_t off, std::uint32_t v) {
+        std::memcpy(out.data() + off, &v, 4);
+    };
+
+    write_u32(0, 0x46546C67U);  // "glTF"
+    write_u32(4, 2U);           // version 2
+    write_u32(8, total_len);
+    write_u32(12, json_len);
+    write_u32(16, 0x4E4F534AU); // "JSON"
+    std::memcpy(out.data() + 20, json_str.data(), json_len);
+
+    const size_t bin_hdr_off = 20 + json_len;
+    write_u32(bin_hdr_off, bin_len);
+    write_u32(bin_hdr_off + 4, 0x004E4942U); // "BIN\0"
+
+    std::uint8_t* bin_ptr = out.data() + bin_hdr_off + 8;
+    std::memcpy(bin_ptr, pos_data.data(), part_bytes);
+    std::memcpy(bin_ptr + part_bytes, norm_data.data(), part_bytes);
+    std::memcpy(bin_ptr + part_bytes * 2, col_data.data(), part_bytes);
+
+    write_file_bytes(utf8_path, out.data(), out.size());
 }
 
 } // namespace tin

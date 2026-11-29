@@ -1496,6 +1496,69 @@ int main(int argc, char** argv) {
         check_true(cb_int.action == tin::AssistantAction::RunCarbonBalance, "Chinese carbon intent");
     });
 
+    run_test("46_v7_landxml_dem_asc_and_glb_interchange", [&]() {
+        auto pts = make_grid_points(10, 10, 10.0, [](double x, double y) {
+            return 22.0 + 0.04 * x - 0.025 * y;
+        });
+        tin::TINEarthworkCalculator calc(22.5);
+        calc.add_points(pts);
+        auto res = calc.run_full_calculation();
+
+        tin::ProjectData proj;
+        proj.project_name = "BIM_Roundtrip_v7";
+        proj.points = pts;
+
+        auto tmp = std::filesystem::temp_directory_path() / L"tin_earthwork_cpp_tests";
+        std::filesystem::create_directories(tmp);
+        std::string xml_p = tin::wide_to_utf8((tmp / L"v7_roundtrip.xml").wstring());
+        std::string asc_p = tin::wide_to_utf8((tmp / L"v7_dem.asc").wstring());
+        std::string glb_p = tin::wide_to_utf8((tmp / L"v7_terrain.glb").wstring());
+
+        // 1) LandXML 1.2 bidirectional roundtrip
+        tin::export_landxml_12(proj, res, xml_p);
+        auto xml_in = tin::import_landxml_12(xml_p);
+        check_true(xml_in.points.size() == pts.size(), "LandXML roundtrip preserves point count");
+        check_true(static_cast<int>(xml_in.faces.size()) == res.triangle_count,
+                   "LandXML roundtrip preserves triangle face count");
+        double max_z_err = 0.0;
+        for (const auto& rp : xml_in.points) {
+            double expected = 22.0 + 0.04 * rp.x - 0.025 * rp.y;
+            max_z_err = std::max(max_z_err, std::abs(rp.z - expected));
+        }
+        check_true(max_z_err < 1e-3, "LandXML roundtrip elevation/XY accuracy < 1e-3 m");
+
+        // 2) Esri ASCII DEM (.asc) export + import roundtrip
+        tin::export_dem_asc(res, asc_p, 5.0, false);
+        auto asc_in = tin::import_dem_asc(asc_p, 1);
+        check_true(asc_in.points.size() >= 250, "DEM ASCII exports dense raster samples");
+        double max_dem_err = 0.0;
+        for (const auto& dp : asc_in.points) {
+            double expected = 22.0 + 0.04 * dp.x - 0.025 * dp.y;
+            max_dem_err = std::max(max_dem_err, std::abs(dp.z - expected));
+        }
+        check_true(max_dem_err < 1e-2, "DEM ASCII roundtrip elevation accuracy < 1e-2 m");
+
+        // 3) Binary glTF 2.0 (.glb) structure verification
+        tin::export_glb_mesh(res, glb_p, 1.0, true);
+        std::ifstream ifs(std::filesystem::path(tin::utf8_to_wide(glb_p)), std::ios::binary);
+        std::vector<char> glb_bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        check_true(glb_bytes.size() > 64, "GLB binary file non-empty");
+        std::uint32_t magic = 0, version = 0, total_len = 0, json_len = 0, json_type = 0;
+        std::memcpy(&magic, glb_bytes.data(), 4);
+        std::memcpy(&version, glb_bytes.data() + 4, 4);
+        std::memcpy(&total_len, glb_bytes.data() + 8, 4);
+        std::memcpy(&json_len, glb_bytes.data() + 12, 4);
+        std::memcpy(&json_type, glb_bytes.data() + 16, 4);
+        check_true(magic == 0x46546C67U && version == 2U, "GLB header magic=glTF and version=2");
+        check_true(total_len == glb_bytes.size() && json_type == 0x4E4F534AU,
+                   "GLB total length and JSON chunk header valid");
+        std::string json_chunk(glb_bytes.data() + 20, glb_bytes.data() + 20 + json_len);
+        check_true(json_chunk.find("POSITION") != std::string::npos &&
+                   json_chunk.find("NORMAL") != std::string::npos &&
+                   json_chunk.find("COLOR_0") != std::string::npos,
+                   "GLB JSON declares POSITION, NORMAL and COLOR_0 attributes");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

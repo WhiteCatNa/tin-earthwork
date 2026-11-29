@@ -542,3 +542,22 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - `Warnings (project src/tests): 0 | CTest: PASS`（45/45 核心单测 + UI + 基准 + CLI 冒烟全过）；
   - `stormwater_ms = 0.37 ms`（远优于 `<= 20 ms` 目标），`v7.0` 第 2 维直接取得 **25.00 / 25.00**，五榜评分：`v3.0 = 100.00`、`v4.0 = 96.50`、`v5.0 = 100.00`、`v6.0 = 100.00`、`v7.0 = 40.00`。
 - **下一步持续迭代方向**：进入 `v7.2.0`（LandXML 1.2 导入、Esri ASCII DEM `.asc` 双向栅格读写、Binary glTF 2.0 `.glb` 三维彩色网格导出）。
+
+---
+
+## Iteration 30 — LandXML 1.2 / Esri DEM 双向互通与 Binary glTF 2.0 三维导出 (v7.2.0)
+
+- **改进与新增内容**：
+  - **LandXML 1.2 无依赖反向导入与顶点无碰撞去重（`cpp/src/io/io.hpp`、`cpp/src/io/io.cpp`）**：
+    - 新增 `import_landxml_12` 解析 `<Surface>`、`<P id>`（东/北/高程精确回映射）与 `<F>` 拓扑面片，同步将 `export_landxml_12` / `export_obj_mesh` 顶点去重由 XOR 哈希升级为精确 `std::map<std::pair<long long, long long>, int>` 避免大网格碰撞。
+  - **Esri ASCII DEM (`.asc`) 双向栅格高程读写（`cpp/src/io/io.hpp`、`cpp/src/io/io.cpp`）**：
+    - 新增 `export_dem_asc`：借助 `TriangleSpatialIndex` 将 TIN 地形或挖填高差曲面规则重采样输出 `ncols` / `nrows` / `xllcorner` / `yllcorner` / `cellsize` / `NODATA_value -9999`；
+    - 新增 `import_dem_asc`：大小写无关兼容 `xllcorner` / `xllcenter` 及采样步长 `stride` 重构测点并执行质量体检。
+  - **Binary glTF 2.0 (`.glb`) 标准工业 3D 网格导出（`cpp/src/io/io.hpp`、`cpp/src/io/io.cpp`）**：
+    - 新增 `export_glb_mesh`：中心化并转换 Y-up 右手坐标系，打包 4 字节对齐 `POSITION`（含精确 `min`/`max` 包围盒）、平面法线 `NORMAL` 与挖填/高程分级顶点色 `COLOR_0`，输出符合 `0x46546C67` v2 规范的单文件二进制 `.glb`。
+  - **单测与基准校验（`cpp/tests/test_core.cpp`、`cpp/tests/test_ai_benchmark.cpp`）**：
+    - 新增 Test `46_v7_landxml_dem_asc_and_glb_interchange`，验证 LandXML 往返点面全匹配及坐标误差 `< 1e-3 m`、DEM 往返高程误差 `< 1e-2 m`、GLB v2 魔数与三属性齐全。
+- **实测效果**：
+  - `Warnings (project src/tests): 0 | CTest: PASS`（46/46 核心单测 + UI + 基准 + CLI 冒烟全过）；
+  - **`v3.0 = 100.00`、`v4.0 = 100.00`、`v5.0 = 100.00`、`v6.0 = 100.00`** 四旧榜重回全满分，`v7.0` 升至 **67.00 / 100.00**（第 1 维 + 第 2 维双 **25.00 / 25.00** 满分，`tin_ms = 1.18 ms`、`tin_10k_ms = 8.72 ms`、`tin_50k_ms = 6.26 ms`、`stormwater_ms = 0.36 ms`）。
+- **下一步持续迭代方向**：进入 `v7.3.0`（`O(1)` CSR `PointSpatialIndex` OSNAP 捕捉加速 + 2D 视锥裁剪 + `100,489` 测点 `317×317` ~20 万三角面真全流程提速与压测）。

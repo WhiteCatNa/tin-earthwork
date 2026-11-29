@@ -88,10 +88,23 @@ void export_boq_csv(
 // 高清 PNG 保存（用于成果图导出与实机截图）
 void save_rgba_png(const std::uint8_t* rgba, int width, int height, const std::string& utf8_path);
 
-// BIM / 3D 工业模型互通导出 (v6.2)
+// BIM / 3D 工业模型互通导出 (v6.2) & v7.0 双向互通
 void export_landxml_12(const ProjectData& project, const CalculationResult& result, const std::string& utf8_path);
 void export_obj_mesh(const CalculationResult& result, const std::string& utf8_path, double z_scale = 1.0);
 void export_stl_binary(const CalculationResult& result, const std::string& utf8_path,
                        double z_scale = 1.0, double base_thickness_m = 1.0);
+
+struct LandXmlSurfaceImport {
+    std::vector<SurveyPoint> points;
+    std::vector<std::array<int, 3>> faces;
+    std::string surface_name;
+};
+
+LandXmlSurfaceImport import_landxml_12(const std::string& utf8_path);
+void export_dem_asc(const CalculationResult& result, const std::string& utf8_path,
+                    double cell_size = 0.0, bool delta_mode = false);
+ImportPointsResult import_dem_asc(const std::string& utf8_path, int stride = 1);
+void export_glb_mesh(const CalculationResult& result, const std::string& utf8_path,
+                     double z_scale = 1.0, bool color_by_cut_fill = true);
 
 } // namespace tin

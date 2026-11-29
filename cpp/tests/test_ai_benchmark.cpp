@@ -352,15 +352,27 @@ int main(int argc, char** argv) {
     std::string xml_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v6.xml").wstring());
     std::string obj_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v6.obj").wstring());
     std::string stl_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v6.stl").wstring());
+    std::string glb_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v7.glb").wstring());
+    std::string asc_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v7.asc").wstring());
     tin::export_landxml_12(gj_proj, res, xml_tmp);
     tin::export_obj_mesh(res, obj_tmp, 1.0);
     tin::export_stl_binary(res, stl_tmp, 1.0, 1.0);
+    tin::export_dem_asc(res, asc_tmp, 5.0, false);
+    tin::export_glb_mesh(res, glb_tmp, 1.0, true);
+    auto xml_imp = tin::import_landxml_12(xml_tmp);
+    auto asc_imp = tin::import_dem_asc(asc_tmp, 1);
     bool has_landxml_io = std::filesystem::exists(tin::utf8_to_wide(xml_tmp)) &&
                           std::filesystem::file_size(tin::utf8_to_wide(xml_tmp)) > 200;
     bool has_3d_mesh_io = std::filesystem::exists(tin::utf8_to_wide(obj_tmp)) &&
                           std::filesystem::file_size(tin::utf8_to_wide(obj_tmp)) > 200 &&
                           std::filesystem::exists(tin::utf8_to_wide(stl_tmp)) &&
                           std::filesystem::file_size(tin::utf8_to_wide(stl_tmp)) > 84;
+    bool has_landxml_roundtrip = has_landxml_io &&
+                                 static_cast<int>(xml_imp.faces.size()) == res.triangle_count &&
+                                 !xml_imp.points.empty();
+    bool has_dem_asc_roundtrip = !asc_imp.points.empty();
+    bool has_glb_export = std::filesystem::exists(tin::utf8_to_wide(glb_tmp)) &&
+                          std::filesystem::file_size(tin::utf8_to_wide(glb_tmp)) > 64;
 
     // v6.3 O(1) 空间索引加速比 & 50,176 点 (224x224) 大规模算量吞吐压测
     auto pts_50k = make_grid_points(224, 224, 1.0, [](double x, double y) {
@@ -766,9 +778,9 @@ int main(int argc, char** argv) {
                   << "  \"spatial_speedup\": " << spatial_speedup << ",\n"
                   << "  \"tin_50k_ms\": " << tin_50k_ms << ",\n"
                   << "  \"ui_has_v6_features\": " << (ui_has_v6_features ? "true" : "false") << ",\n"
-                  << "  \"has_landxml_roundtrip\": false,\n"
-                  << "  \"has_dem_asc_roundtrip\": false,\n"
-                  << "  \"has_glb_export\": false,\n"
+                  << "  \"has_landxml_roundtrip\": " << (has_landxml_roundtrip ? "true" : "false") << ",\n"
+                  << "  \"has_dem_asc_roundtrip\": " << (has_dem_asc_roundtrip ? "true" : "false") << ",\n"
+                  << "  \"has_glb_export\": " << (has_glb_export ? "true" : "false") << ",\n"
                   << "  \"has_stormwater\": true,\n"
                   << "  \"stormwater_ok\": " << (stormwater_ok ? "true" : "false") << ",\n"
                   << "  \"stormwater_ms\": " << stormwater_ms << ",\n"
