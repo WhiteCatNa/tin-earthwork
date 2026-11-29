@@ -605,3 +605,25 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - `tin_ms = 1.06 ms`、`tin_10k_ms = 5.75 ms`、`tin_50k_ms = 5.76 ms`、`tin_100k_total_ms = 58.68 ms`、`stormwater_ms = 0.33 ms`、`spatial_speedup = 2,071.33×`、`point_index_speedup = 733.48×`；
   - **v3.0 / v4.0 / v5.0 / v6.0 / v7.0 五大北极星榜单全部达到 100.00 / 100.00 满分！**
 - **下一步持续迭代方向**：进入 `v7.5.0`（ASan+UBSan 全栈安全审计、`README.md` 与 `v7.1.0 → v7.5.0` 版本演进表定稿，完成 v7.0 收官发布）。
+
+---
+
+## Iteration 33 — v7.0 全栈 ASan+UBSan 审计与数字孪生版本定稿 (v7.5.0)
+
+- **改进与新增内容**：
+  - **全栈 ASan + UBSan 消毒器安全审计（`RelWithDebInfo`）**：
+    - 使用 `-fsanitize=address,undefined -fno-omit-frame-pointer` 全量编译构建 `tin_earthwork_core`、`tin_earthwork_ui_lib`、`tin_earthwork_cass`、`tin_earthwork_cli` 及 4 套测试套件；
+    - `ctest --test-dir cpp/build_asan --output-on-failure` 全量通过（`4/4 Passed`，总耗时 `21.47 s`：`tin_earthwork_core_tests` 2.14 s、`tin_earthwork_ui_tests` 8.16 s、`tin_earthwork_ai_benchmark` 7.16 s、`tin_earthwork_cli_smoke` 4.01 s），零内存越界、零内存泄漏、零未定义行为；审计后已清理临时 `cpp/build_asan` 目录。
+  - **文档全面同步定稿（`README.md`）**：
+    - 升级至 `v7.5.0`，全面梳理 BRIO + Hilbert 期望 `O(N)` 构网、`100,489` 点全流程实测、`PointSpatialIndex` + `TriangleSpatialIndex` 双 CSR 空间索引、LandXML 1.2 / Esri ASCII DEM / Binary glTF 2.0 互通、TIN 流域排洪与碳排 ESG 核算以及五榜全 **100.00** 评测指南。
+- **`v7.1.0` → `v7.5.0` 五榜北极星评分演进总表**：
+
+| 版本 | 核心里程碑 | v3.0 | v4.0 | v5.0 | v6.0 | v7.0 | 关键实测指标 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| `v7.1.0` | `ITERATION_GOAL_V7.md` 设立 + 流域排洪 + 绿色碳核算（Test 45） | 100.00 | 96.50 | 100.00 | 100.00 | 40.00 | `stormwater_ms = 0.37 ms`（Dim 2 = 25/25） |
+| `v7.2.0` | LandXML 1.2 / Esri DEM 双向互通 + Binary glTF 2.0 导出（Test 46） | 100.00 | 100.00 | 100.00 | 100.00 | 67.00 | `Dim 1 + Dim 2 = 50/50`，`0` 警告 |
+| `v7.3.0` | `O(1)` CSR `PointSpatialIndex` + 2D 视锥裁剪 + 100k 点压测（Test 47） | 100.00 | 100.00 | 100.00 | 100.00 | 88.00 | `100k = 194.97 ms`，OSNAP 加速 **975.99×** |
+| `v7.4.0` | BRIO+Hilbert `O(N)` 构网 + Tab 6 排洪/碳排 UI + HTML 升级 + CLI v7 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | `100k = 58.68 ms`，`10k = 5.75 ms`，五榜全满分 |
+| `v7.5.0` | 全栈 ASan+UBSan 审计 + 文档定稿 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | ASan+UBSan 4/4 PASS（21.47 s） |
+
+- **收官结论**：`TIN-CASS-BIM v7.0` 全周期圆满收官，`v3.0 / v4.0 / v5.0 / v6.0 / v7.0` 五大北极星榜单全部稳居 **100.00 / 100.00** 满分。

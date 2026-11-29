@@ -2,38 +2,40 @@
 
 基于 TIN（不规则三角网）的土方工程量自动计算桌面应用，适用于施工现场测量数据的土方挖填量精确计算。现同时提供 **Python 桌面版** 与 **原生 C++20 南方CASS 风格 CAD 工作站版（`cpp/`）**。
 
-## 原生 C++20 南方CASS 工业级工作站版（`cpp/`，v6.5.0）
+## 原生 C++20 南方CASS 数字孪生与绿色工程工作站版（`cpp/`，v7.5.0）
 
 - **跨平台桌面与无头架构**：C++20 + Dear ImGui（macOS 原生 Cocoa + Metal Retina 桌面端 `tin_earthwork_cass`、Windows 原生 Win32 + Direct3D 11 静态链接、Linux 无头核心/UI 回归与独立批处理 CLI `tin_earthwork_cli`）。
-- **工业制图级视觉与全局悬停探针**：哑光 CAD 石墨灰暗黑/出图白双主题（`theme.cpp`）、macOS 2× Retina HiDPI 清晰中文排版、全局万物悬停工程探针 HUD（2D/3D 三角面高程/挖填/坡度拾取、KPI 卡片解释、高程/挖深直方图、边坡滑裂圆弧断面），以及 3D 视口廊道/多级基坑/避障运距叠层与 4 种着色模式（高程/挖填/坡度/排水风险）和 5 套一键演示工程场景。
-- **核心算法精度与五万点级高性能实测**（`test_data_1000.xlsx`、`101×101` 与 `224×224` 地形网格）：
+- **工业制图级视觉与全局悬停探针**：哑光 CAD 石墨灰暗黑/出图白双主题（`theme.cpp`）、macOS 2× Retina HiDPI 清晰中文排版、全局万物悬停工程探针 HUD（2D/3D 三角面高程/挖填/坡度拾取、KPI 卡片解释、高程/挖深直方图、边坡滑裂圆弧与梯形排洪边沟断面、碳排 ESG 堆叠条），以及 3D 视口廊道/多级基坑/避障运距叠层与 4 种着色模式（高程/挖填/坡度/排水风险）和 5 套一键演示工程场景。
+- **核心算法精度与十万点级实时高性能实测**（`test_data_1000.xlsx`、`101×101`、`224×224` 与 `317×317` 地形网格）：
   - **精度对齐**：C++ 版挖方 `3569.3644 m³` / 填方 `3876.4035 m³`，与 Python SciPy 核心版相对偏差 `< 0.0001%`。
-  - **构网与算量速度**：空间蛇形行走定位 + Lawson Delaunay + 扁平 CSR 插值将 `1,000` 测点单次构网算量提速至 **`~1.14 ms`**；`10,201` 测点（`20,000` 三角面片）构网算量 **`~8.98 ms`**；`50,176` 测点（`> 95,000` 三角面片）全流程仅 **`~5.60 ms`**；SPFA 最小费用最大流土方调配 `< 0.15 ms`。
-  - **O(1) 空间网格索引**：`TriangleSpatialIndex` 紧凑 CSR 栅格加速二维/三维三角面悬停与点选拾取，实测较线性扫描提速 **> 3,600×**。
-- **v3.x ~ v6.x 全地形 AI 工程智能与实用工具矩阵**（见 [cpp/ITERATION_GOAL.md](cpp/ITERATION_GOAL.md)、[cpp/ITERATION_GOAL_V4.md](cpp/ITERATION_GOAL_V4.md)、[cpp/ITERATION_GOAL_V5.md](cpp/ITERATION_GOAL_V5.md)、[cpp/ITERATION_GOAL_V6.md](cpp/ITERATION_GOAL_V6.md) 与 [docs/cpp_iteration_log.md](docs/cpp_iteration_log.md)）：
+  - **BRIO + Hilbert 期望 O(N) 构网与算量速度**：以确定性 Amenta-Choi-Rote **BRIO + 16-bit Hilbert 曲线** + Lawson Delaunay + 扁平 CSR 插值，将 `1,000` 测点单次构网算量提速至 **`~1.06 ms`**；`10,201` 测点（`20,000` 面片）耗时 **`~5.75 ms`**；**`100,489` 测点（`317×317`，`199,712` 三角面片）真实全流程 `add_points + build_tin + calculate_volumes` 仅 `~58.68 ms`**；SPFA 最小费用最大流土方调配 `< 0.15 ms`。
+  - **双 O(1) CSR 空间网格索引 + 2D 视锥裁剪**：`TriangleSpatialIndex`（加速 **> 2,000×**）与 `PointSpatialIndex` OSNAP 捕捉加速（加速 **> 700×**）配合 2D 视锥世界包围盒快速剔除，保障十万点级画布缩放与交互零卡顿。
+- **v3.x ~ v7.x 全地形 AI 数字孪生与绿色工程矩阵**（见 [cpp/ITERATION_GOAL.md](cpp/ITERATION_GOAL.md)、[cpp/ITERATION_GOAL_V4.md](cpp/ITERATION_GOAL_V4.md)、[cpp/ITERATION_GOAL_V5.md](cpp/ITERATION_GOAL_V5.md)、[cpp/ITERATION_GOAL_V6.md](cpp/ITERATION_GOAL_V6.md)、[cpp/ITERATION_GOAL_V7.md](cpp/ITERATION_GOAL_V7.md) 与 [docs/cpp_iteration_log.md](docs/cpp_iteration_log.md)）：
+  - **BIM / GIS 双向无损互通与 Binary glTF 2.0 导出**（`IMPORT_LANDXML` / `IMPORT_DEM` / `EXPORT_GLB` / `EXPORT_DEM`，`v7.2`–`v7.4`）：零依赖解析导入与精确去重导出 **LandXML 1.2**、栅格化读写 **Esri ASCII DEM (`.asc`)**，以及原生导出带 Y-up 法线与挖填顶点色（`POSITION` / `NORMAL` / `COLOR_0`）的标准 **Binary glTF 2.0 (`.glb`)**。
+  - **TIN 流域排洪水力与涵洞尺寸设计**（`STORMWATER` / `--stormwater`，`v7.1`–`v7.4`）：基于共享边最陡下坡拓扑追踪汇水盆地与前 5 大出水口，计算 Kirpich 汇流历时与 Rational 暴雨洪峰 $Q_p$，采用二分法联解 Manning 梯形边沟（Tab 6 实时绘制带水深与悬停明细的水力断面）与 `DN400–DN2000` 标准圆管涵。
+  - **绿色施工碳排放与借弃土质量平衡 (ESG)**（`CARBON` / `--carbon`，`v7.1`–`v7.4`）：关联压实系数核算场内回用、场外借土/弃方平衡，分挖装/场内调配/借弃外运/碾压四阶段统计柴油消耗与 `tCO2e` 碳足迹（Tab 6 提供交互式四阶段堆叠条与悬停明细）。
   - **三维岩土分层算量与单价造价分解**（`GEOSTRATA` / `--strata`，`v6.1`–`v6.4`）：支持表土/强风化岩/中微风化硬岩地层界面积分算量与综合开挖造价评估，Tab 6 提供交互式堆叠造价分布条形图与悬停明细。
   - **Bishop 简化法边坡圆弧稳定分析**（`BISHOP` / `--bishop`，`v6.1`–`v6.4`）：多滑动圆心-半径网格搜寻并迭代求解临界安全系数 $F_{s,\min}$（单次搜索 `< 3 ms`），Tab 6 绘制 DrawList 边坡轮廓与最危险滑裂圆弧断面图。
-  - **BIM / CAD 三维标准成果互通与 3D 视口拾取**（`EXPORT_LANDXML` / `EXPORT_OBJ` / `EXPORT_STL`，`v6.2`–`v6.4`）：一键导出 LandXML 1.2 曲面、Wavefront OBJ 网格及 Binary STL 实体模型（支持 GUI `成果输出(O)` 菜单、AI 指令及 CLI `--out-dir`）；3D 视口支持悬停三角面实时拾取与工程叠层渲染。
+  - **BIM / CAD 三维标准成果互通与 3D 视口拾取**（`EXPORT_LANDXML` / `EXPORT_OBJ` / `EXPORT_STL`，`v6.2`–`v6.4`）：一键导出 LandXML 1.2 曲面、Wavefront OBJ 网格及 Binary STL 实体模型；3D 视口支持悬停三角面实时拾取与工程叠层渲染。
   - **全地形实用工程工具套件**（`v6.0`）：地表径流汇水分析、Rankine 朗肯土压力挡墙方案对比、挖填深度分布直方图、区域框选面积方量查询（`BoxQuery` / `QueryPoint`）等。
   - **线性廊道横断面土方、Bruckner 累积质量曲线与纵坡 AI 优化**（`CORRIDOR`，`v5.1`）：沿道路/管线中心线采样并自动放坡求交左右坡脚线，以最小二乘纵坡初值 + 黄金分割精调搜寻满足最大纵坡与起终点/控制标高约束的最省土方纵断面，生成实时 Bruckner 累积质量曲线与零平衡桩号。
   - **8 邻域 A* 避障土方调配与多级台阶放坡基坑**（`HAUL` / `PIT`，`v5.2`）：当工程含禁用孔洞/水塘/保护区时自动以 8 邻域 A* + 贪心拉直规划零穿孔避障路径并叠加爬坡能耗惩罚系数写入 SPFA；多级基坑计算器支持肥槽工作面外扩、分层安全马道及解析棱台体积（误差 `< 0.001%`）。
-  - **原生二进制 LAS 1.0–1.4 读取、RFC-7946 GeoJSON 矢量导出与独立批处理 CLI**（`GEOJSON` / `tin_earthwork_cli`，`v5.3`）：免第三方库直接解析 LAS 0–10 号点格式并过滤 Class 2 地面点；支持 `tin` / `grade` / `corridor` / `pit` / `haul` / `export` 全流程命令行批处理与标准 GeoJSON GIS 导出，并在 `--json` 中输出 `geo_strata_cost`、`rock_ratio_pct`、`bishop_fs_min`。
+  - **原生二进制 LAS 1.0–1.4、RFC-7946 GeoJSON 与 CLI v7 全自动批处理**（`GEOJSON` / `tin_earthwork_cli`，`v5.3`–`v7.4`）：免第三方库读取 LAS 0–10 号点、LandXML `.xml` 与 Esri DEM `.asc`，导出 GeoJSON / BOQ / LandXML / OBJ / STL / glTF `.glb` / DEM `.asc` / 升级版 13 节 HTML 智能决策报告（`HTMLRPT`），并在 `--json` 中输出全套排洪、碳排、岩土、边坡指标。
   - **SPFA 精确土方调配 + 多约束/多目标 Pareto 优化**（`OPT` / `PARETO`）：支持最大坡度约束、最小排水合成坡度 `min_drain_slope_pct` 与控制点接边高程容差约束 `ControlPointConstraint`，并在三维目标 $(\text{综合费用}, \text{挖填总量}, \max(\text{挖深},\text{填高}))$ 上生成非支配 Pareto 前沿支持点击采纳与 `EXP_PARETO` 导出。
   - **主坡向自适应 $K=2..4$ 动态规划多级台阶与正交两级台阶优化**（`MULTIBENCH` / `APPLY_BENCH` / `BENCH`）：拟合地形主上升坡向，在含挡墙造价下以精确 DP 搜寻最优多级台阶标高，支持一键写入工程分区设计面（`Ctrl+Z` 可撤销）并在 2D/3D 视口叠绘分界线与级差徽标；在 45° 对角陡坡山地较单平场降本 **45.79%**、较正交两级台阶再降本 **37.67%**。
   - **施工机械集群排班与工期台班估算 + 工程量清单报价表**（`FLEET` / `EXP_BOQ`）：计算挖机/自卸车/压实机组配置、预计工期及带 UTF-8 BOM 的 BOQ 分部分项报价 CSV。
   - **$O(N)$ 空间网格测点异常诊断与修复 + Richardson 不确定度与补测推荐**（`DIAG` / `CLEAN` / `UNCERT` / `EXP_REC`）：5,041 点扫描 `< 4 ms`，输出自适应高收益补测靶标与 95% 置信区间。
   - **分裂共形显著性 LoD / 保精度点云抽稀 / 排水积水检查 / 17 档标高敏感性曲线**（`SIGNIF` / `THIN` / `DRAIN` / `SENSITIVITY`）。
-  - **双语自然语言 CAD 控制台与全成果交付**：支持中文/英文命令与 Tab 补全，导出 GeoJSON、LandXML 1.2、OBJ、Binary STL、廊道桩号 CSV、BOQ CSV、Pareto CSV、补测点 CSV、AI 专题 R12 DXF 及含内嵌 SVG 与多级台阶/机械表格的 HTML 决策报告（`HTMLRPT`）。
-- **跨平台构建、四榜目标评测（`v3.0`/`v4.0`/`v5.0`/`v6.0` = 100/100）与 ASan+UBSan 验证**：
+- **跨平台构建、五榜目标评测（`v3.0`/`v4.0`/`v5.0`/`v6.0`/`v7.0` = 100/100）与 ASan+UBSan 验证**：
   ```bash
-  # macOS / Linux（运行 44 项核心单测 + 无头 UI 回归 + AI 基准 + CLI 冒烟，同步输出 v3.0 / v4.0 / v5.0 / v6.0 四榜评分）
+  # macOS / Linux（运行 47 项核心单测 + 无头 UI 回归 + AI 基准 + CLI 冒烟，同步输出 v3.0~v7.0 五榜评分）
   python3 tools/eval_cpp_goal.py
 
   # macOS 原生 Cocoa + Metal 桌面工作站启动示例
   ./cpp/build/tin_earthwork_cass --demo test_data_1000.xlsx
 
-  # 独立无头批处理 CLI 示例（含地质分层造价、Bishop 稳定性与 LandXML/OBJ/STL 导出）
-  ./cpp/build/tin_earthwork_cli tin --input test_data_1000.xlsx --z 50.0 --strata --bishop --geojson out.geojson --out-dir ./out_bim
+  # 独立无头批处理 CLI 示例（含岩土分层、Bishop 稳定性、排洪涵洞、碳排放与 glTF/DEM/LandXML 导出）
+  ./cpp/build/tin_earthwork_cli --input test_data_1000.xlsx --balance --strata --bishop --stormwater --carbon --out-dir ./out_bim --json
 
   # 地址/未定义行为消毒器 (ASan + UBSan) 全量审计
   cmake -S cpp -B cpp/build_asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
