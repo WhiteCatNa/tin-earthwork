@@ -267,7 +267,10 @@ void CadCanvas::render(const ProjectData& project,
                        const MultiBenchResult* multi_bench,
                        const CorridorResult* corridor,
                        const PitResult* pit,
-                       const RunoffAnalysisResult* runoff_res) {
+                       const RunoffAnalysisResult* runoff_res,
+                       const PipeTrenchResult* trench,
+                       const StockpileResult* stockpile,
+                       const ViewshedResult* viewshed) {
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::BeginChild("CadViewportHost", ImVec2(-1, -1), true,
@@ -584,6 +587,28 @@ void CadCanvas::render(const ProjectData& project,
                     double mean_z = (tri.p0.z + tri.p1.z + tri.p2.z) / 3.0;
                     ImU32 base_c = elevation_ramp_color((mean_z - z_lo) / z_span, dark_mode);
                     tcol = (base_c & 0x00FFFFFFU) | (static_cast<ImU32>(dark_mode ? 135 : 155) << 24);
+                } else if (shading_mode == MapShadingMode::SolarSuitability) {
+                    double ux = tri.p1.x - tri.p0.x, uy = tri.p1.y - tri.p0.y, uz = tri.p1.z - tri.p0.z;
+                    double vx = tri.p2.x - tri.p0.x, vy = tri.p2.y - tri.p0.y, vz = tri.p2.z - tri.p0.z;
+                    double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                    if (nz < 0.0) { nx = -nx; ny = -ny; nz = -nz; }
+                    double nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
+                    double slope_deg = 0.0;
+                    double south_align = 1.0;
+                    if (nlen > 1e-12) {
+                        nx /= nlen; ny /= nlen; nz /= nlen;
+                        slope_deg = std::acos(std::clamp(nz, -1.0, 1.0)) * 57.2957795;
+                        south_align = -ny / std::max(1e-6, std::hypot(nx, ny));
+                    }
+                    if (slope_deg <= 10.0 && (slope_deg <= 3.0 || south_align >= -0.35)) {
+                        tcol = col32(0x16, 0xA3, 0x4A, dark_mode ? 115 : 135);
+                    } else if (slope_deg <= 15.0) {
+                        tcol = col32(0x84, 0xCC, 0x16, dark_mode ? 105 : 125);
+                    } else if (slope_deg <= 25.0) {
+                        tcol = col32(0xEA, 0xB3, 0x08, dark_mode ? 105 : 125);
+                    } else {
+                        tcol = col32(0xEF, 0x44, 0x44, dark_mode ? 95 : 115);
+                    }
                 } else {
                     double denom = (tri.p1.y - tri.p2.y) * (tri.p0.x - tri.p2.x) +
                                    (tri.p2.x - tri.p1.x) * (tri.p0.y - tri.p2.y);
@@ -1131,6 +1156,79 @@ void CadCanvas::render(const ProjectData& project,
         }
     }
 
+    // 10i2. 市政管沟开挖中心线、放坡边线与支护高亮 (Pipe Trench)
+    if (layers.trench && trench != nullptr && trench->stations.size() >= 2) {
+        ImU32 tr_center = col32(0x06, 0xB6, 0xD4, 240);
+        ImU32 tr_edge = col32(0x38, 0xBD, 0xF8, 175);
+        ImU32 tr_shore = col32(0xF4, 0x3F, 0x5E, 235);
+        const auto& sts = trench->stations;
+        for (size_t i = 0; i + 1 < sts.size(); ++i) {
+            const auto& a = sts[i];
+            const auto& b = sts[i + 1];
+            double dx = b.x - a.x, dy = b.y - a.y;
+            double len = std::hypot(dx, dy);
+            if (len < 1e-6) continue;
+            double nx = -dy / len, ny = dx / len;
+            double ha = 0.5 * a.top_width_m, hb = 0.5 * b.top_width_m;
+            ImVec2 sa = world_to_screen(a.x, a.y, view_origin, view_size);
+            ImVec2 sb = world_to_screen(b.x, b.y, view_origin, view_size);
+            ImVec2 la = world_to_screen(a.x + nx * ha, a.y + ny * ha, view_origin, view_size);
+            ImVec2 ra = world_to_screen(a.x - nx * ha, a.y - ny * ha, view_origin, view_size);
+            ImVec2 lb = world_to_screen(b.x + nx * hb, b.y + ny * hb, view_origin, view_size);
+            ImVec2 rb = world_to_screen(b.x - nx * hb, b.y - ny * hb, view_origin, view_size);
+            bool sh = a.shored || b.shored;
+            ImU32 ec = sh ? tr_shore : tr_edge;
+            dl->AddQuadFilled(la, lb, rb, ra, sh ? col32(0xF4, 0x3F, 0x5E, 36) : col32(0x38, 0xBD, 0xF8, 28));
+            dl->AddLine(la, lb, ec, sh ? 2.2f : 1.3f);
+            dl->AddLine(ra, rb, ec, sh ? 2.2f : 1.3f);
+            dl->AddLine(sa, sb, tr_center, 2.0f);
+        }
+    }
+
+    // 10i3. 料堆/渣土堆体坡脚多边形与峰值注记 (Stockpile)
+    if (layers.stockpile && stockpile != nullptr && stockpile->toe_ring.size() >= 3) {
+        ImU32 sp_col = col32(0xEA, 0xB3, 0x08, 235);
+        std::vector<ImVec2> spts;
+        spts.reserve(stockpile->toe_ring.size());
+        double cx = 0.0, cy = 0.0;
+        for (const auto& p : stockpile->toe_ring) {
+            spts.push_back(world_to_screen(p.x, p.y, view_origin, view_size));
+            cx += p.x;
+            cy += p.y;
+        }
+        cx /= static_cast<double>(stockpile->toe_ring.size());
+        cy /= static_cast<double>(stockpile->toe_ring.size());
+        draw_polygon_filled(dl, spts, col32(0xEA, 0xB3, 0x08, 24));
+        for (size_t i = 0; i < spts.size(); ++i) {
+            draw_dashed_line(dl, spts[i], spts[(i + 1) % spts.size()], sp_col, 1.8f, 6.0f, 3.0f);
+        }
+        ImVec2 cp = world_to_screen(cx, cy, view_origin, view_size);
+        char lbl[96];
+        std::snprintf(lbl, sizeof(lbl), "料堆 %.1f m³ / Hmax %.2f m", stockpile->volume_above_m3, stockpile->max_height_m);
+        dl->AddCircleFilled(cp, 4.0f, sp_col);
+        dl->AddText(ImVec2(cp.x + 7.0f, cp.y - 8.0f), sp_col, lbl);
+    }
+
+    // 10i4. 360° 通视视域雷达波束 (Viewshed)
+    if (layers.viewshed && viewshed != nullptr && !viewshed->rays.empty()) {
+        ImVec2 obs_s = world_to_screen(viewshed->observer.x, viewshed->observer.y, view_origin, view_size);
+        ImU32 vis_col = col32(0x22, 0xC5, 0x5E, 105);
+        ImU32 blk_col = col32(0xEF, 0x44, 0x44, 70);
+        for (const auto& ray : viewshed->rays) {
+            double frac = ray.total_dist_m > 1e-6 ? std::clamp(ray.visible_dist_m / ray.total_dist_m, 0.0, 1.0) : 0.0;
+            XY mid{
+                viewshed->observer.x + frac * (ray.end_pt.x - viewshed->observer.x),
+                viewshed->observer.y + frac * (ray.end_pt.y - viewshed->observer.y)
+            };
+            ImVec2 mid_s = world_to_screen(mid.x, mid.y, view_origin, view_size);
+            ImVec2 end_s = world_to_screen(ray.end_pt.x, ray.end_pt.y, view_origin, view_size);
+            if (frac > 1e-3) dl->AddLine(obs_s, mid_s, vis_col, 1.3f);
+            if (frac < 0.999) dl->AddLine(mid_s, end_s, blk_col, 1.0f);
+        }
+        dl->AddCircleFilled(obs_s, 5.5f, col32(0x22, 0xC5, 0x5E, 230));
+        dl->AddCircle(obs_s, 8.0f, col32(0xFF, 0xFF, 0xFF, 220), 16, 1.5f);
+    }
+
     // 10j. 框选区域局部算量矩形与统计浮窗 (BoxQuery)
     if (box_query_result.has_value()) {
         const auto& bq = *box_query_result;
@@ -1356,6 +1454,9 @@ void CadCanvas::render(const ProjectData& project,
             {"廊道放坡", col32(0xD6, 0x9E, 0x36), corridor != nullptr && corridor->stations.size() >= 2},
             {"多级基坑", col32(0xCF, 0x6E, 0x45), pit != nullptr && pit->bottom_ring.size() >= 3},
             {"汇水径流", col32(0x4E, 0x8E, 0xC2), layers.runoff && runoff_res != nullptr},
+            {"管沟开挖", col32(0x06, 0xB6, 0xD4), layers.trench && trench != nullptr && trench->stations.size() >= 2},
+            {"料堆坡脚", col32(0xEA, 0xB3, 0x08), layers.stockpile && stockpile != nullptr && stockpile->toe_ring.size() >= 3},
+            {"视域雷达", col32(0x22, 0xC5, 0x5E), layers.viewshed && viewshed != nullptr && !viewshed->rays.empty()},
         };
         int active_cnt = 0;
         for (const auto& it : items) if (it.show) ++active_cnt;

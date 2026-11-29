@@ -258,5 +258,5 @@ add_test(
 )
 add_test(
     NAME tin_earthwork_cli_smoke
-    COMMAND tin_earthwork_cli --input "${CMAKE_CURRENT_SOURCE_DIR}/../test_data_1000.xlsx" --balance --ai-opt --pareto --multi-bench 3 --corridor --strata --bishop --stormwater --carbon --storage --pad --stakeout --json
+    COMMAND tin_earthwork_cli --input "${CMAKE_CURRENT_SOURCE_DIR}/../test_data_1000.xlsx" --balance --ai-opt --pareto --multi-bench 3 --corridor --strata --bishop --stormwater --carbon --storage --pad --stakeout --trench --progress --stockpile --solar --json
 )

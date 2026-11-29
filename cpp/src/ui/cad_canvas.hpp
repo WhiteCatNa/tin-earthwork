@@ -27,7 +27,8 @@ enum class MapShadingMode {
     CutFill = 0,
     DepthHeatmap,
     ElevationHypso,
-    SlopeGradient
+    SlopeGradient,
+    SolarSuitability
 };
 
 struct ElevationPin {
@@ -56,6 +57,9 @@ struct LayerVisibility {
     bool survey_recs = true;
     bool stepped = true;
     bool runoff = false;
+    bool trench = true;
+    bool stockpile = true;
+    bool viewshed = true;
 };
 
 struct CadCanvasCallbacks {
@@ -100,7 +104,10 @@ public:
                 const MultiBenchResult* multi_bench = nullptr,
                 const CorridorResult* corridor = nullptr,
                 const PitResult* pit = nullptr,
-                const RunoffAnalysisResult* runoff_res = nullptr);
+                const RunoffAnalysisResult* runoff_res = nullptr,
+                const PipeTrenchResult* trench = nullptr,
+                const StockpileResult* stockpile = nullptr,
+                const ViewshedResult* viewshed = nullptr);
 
     // 交互绘制草稿控制
     void clear_draft();

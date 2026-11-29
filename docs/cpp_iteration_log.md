@@ -728,3 +728,14 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - **0 个编译告警**，CTest 4/4（含 52 项核心测试）全部 PASS。
   - **`v3.0 ~ v8.0` 六榜保持 100.00 / 100.00**，`v9.0` 升至 **67.00 / 100.00**（第 2 维满分 `25.00/25.00`，`stockpile_ms = 0.3908 ms`、`viewshed_solar_ms = 0.3797 ms`）。
 - **下一步持续迭代方向**：进入 `v9.3.0`（2D 画布光伏适建着色与管沟/料堆/视域专题叠加、HTML 报告升级至第 17–20 节与 CLI v9）。
+
+## Iteration 41 — 2D 光伏适建着色、专题叠层、20节 HTML 报告与 CLI v9 (v9.3.0)
+- **修改文件**:
+  - `cpp/src/ui/cad_canvas.hpp` / `cad_canvas.cpp`：新增 `MapShadingMode::SolarSuitability` 光伏 A–D 适建分级填充着色、图层开关 `trench` / `stockpile` / `viewshed`，并在 2D 视口叠加管沟放坡与支护高亮廊道、料堆坡脚多边形与峰值注记、360° 视域可视/遮挡雷达波束与右上角图例。
+  - `cpp/src/io/io.hpp` / `io.cpp`：扩展 `export_ai_report_html`，新增第 17–20 节（市政管沟与支护、两期进度结算与超挖、料堆体积与货值、360° 通视视域与光伏适建性）。
+  - `cpp/src/cli/main_cli.cpp` & `cpp/CMakeLists.txt`：新增 `--trench`、`--progress`、`--stage-file`、`--stockpile`、`--solar` 批处理参数与 `--out-dir/trench.csv` 导出，补齐 JSON 指标并通过 `tin_earthwork_cli_smoke`。
+  - `cpp/tests/test_core.cpp` & `cpp/tests/test_ai_benchmark.cpp`：新增单测 `53_v9_html20_and_trench_csv_export` 及 2D 适建着色/专题叠层无头基准探针（`has_trench_csv_and_html20 = true`、`has_v9_2d_overlays = true`）。
+- **验证结果** (`python3 tools/eval_cpp_goal.py`):
+  - **0 个编译告警**，CTest 4/4（含 53 项核心测试）全部 PASS。
+  - **`v3.0 ~ v8.0` 六榜保持 100.00 / 100.00**，`v9.0` 升至 **88.00 / 100.00**（第 3 维满分 `20.00/20.00`）。
+- **下一步持续迭代方向**：进入 `v9.4.0`（Tab 6 管沟纵断面图、两期进度超挖警示、料堆容重估值、8 方位坡向玫瑰极坐标图与无头 UI 回归，冲击七榜全 **100.00 / 100.00**）。

@@ -1902,6 +1902,44 @@ int main(int argc, char** argv) {
                    "8-deg south slope achieves >95% A+B optimal suitability");
     });
 
+    run_test("53_v9_html20_and_trench_csv_export", [&]() {
+        auto pts = make_grid_points(11, 11, 10.0, [](double x, double y) {
+            return 22.0 + 0.04 * x + 0.02 * y;
+        });
+        tin::TINEarthworkCalculator calc(23.5);
+        calc.add_points(pts);
+        auto res = calc.run_full_calculation();
+        tin::ProjectData proj;
+        proj.project_name = "v9_HTML20_Verify";
+        proj.points = pts;
+        proj.settings.design_elevation = 23.5;
+
+        auto tr = tin::compute_pipe_trench(calc);
+        auto stage_pts = pts;
+        for (auto& sp : stage_pts) sp.z += 0.5 * (23.5 - sp.z);
+        auto prog = tin::compute_progress_audit(calc, res, stage_pts);
+        auto sp = tin::compute_stockpile_volume(calc);
+        auto vs = tin::compute_viewshed_analysis(calc, {50.0, 50.0});
+        auto sol = tin::compute_solar_suitability(res);
+
+        auto tmp = std::filesystem::temp_directory_path() / L"tin_earthwork_cpp_tests";
+        std::filesystem::create_directories(tmp);
+        std::string html_p = tin::wide_to_utf8((tmp / L"v9_report20.html").wstring());
+        tin::export_ai_report_html(
+            proj, &res, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, html_p,
+            nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+            nullptr, nullptr, nullptr,
+            &tr, &prog, &sp, &vs, &sol);
+
+        std::ifstream hfs(std::filesystem::path(tin::utf8_to_wide(html_p)), std::ios::binary);
+        std::string html((std::istreambuf_iterator<char>(hfs)), std::istreambuf_iterator<char>());
+        check_true(html.find("17. 市政管沟土方与放坡支护") != std::string::npos &&
+                   html.find("18. 两期实测地形动态进度结算与超挖审计") != std::string::npos &&
+                   html.find("19. 料堆/渣土堆体体积与价值测算") != std::string::npos &&
+                   html.find("20. 三维通视视域与光伏场区坡向适建性") != std::string::npos,
+                   "HTML report renders Sections 17-20 cleanly");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

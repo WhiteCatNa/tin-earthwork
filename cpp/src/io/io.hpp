@@ -81,7 +81,12 @@ void export_ai_report_html(
     const CarbonBalanceResult* carbon = nullptr,
     const StorageCurveResult* storage = nullptr,
     const BuildingPadResult* pad = nullptr,
-    const StakeoutTableResult* stakeout = nullptr);
+    const StakeoutTableResult* stakeout = nullptr,
+    const PipeTrenchResult* trench = nullptr,
+    const ProgressAuditResult* progress = nullptr,
+    const StockpileResult* stockpile = nullptr,
+    const ViewshedResult* viewshed = nullptr,
+    const SolarSuitabilityResult* solar = nullptr);
 void export_boq_csv(
     const ProjectData& project,
     const CalculationResult& result,

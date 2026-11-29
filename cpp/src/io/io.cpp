@@ -1496,7 +1496,12 @@ void export_ai_report_html(
     const CarbonBalanceResult* carbon,
     const StorageCurveResult* storage,
     const BuildingPadResult* pad,
-    const StakeoutTableResult* stakeout) {
+    const StakeoutTableResult* stakeout,
+    const PipeTrenchResult* trench,
+    const ProgressAuditResult* progress,
+    const StockpileResult* stockpile,
+    const ViewshedResult* viewshed,
+    const SolarSuitabilityResult* solar) {
     auto esc = [](const std::string& s) {
         std::string r;
         r.reserve(s.size());
@@ -1726,6 +1731,62 @@ void export_ai_report_html(
     if (stakeout && !stakeout->points.empty()) {
         os << "<h2>16. 施工现场放样控制清单</h2>"
            << "<p>" << esc(stakeout->summary) << "</p>";
+    }
+
+    if (trench && !trench->stations.empty()) {
+        os << "<h2>17. 市政管沟土方与放坡支护</h2>"
+           << "<p>" << esc(trench->summary) << "</p>"
+           << "<div class=\"grid\">"
+           << "<div class=\"card\"><div class=\"k\">管线长度 / 均挖深</div><div class=\"v\" style=\"font-size:16px\">"
+           << trench->total_length_m << " m / " << trench->avg_depth_m << " m</div></div>"
+           << "<div class=\"card\"><div class=\"k\">开挖 / 回填方量</div><div class=\"v\" style=\"font-size:16px\">"
+           << trench->excavation_m3 << " / " << trench->backfill_m3 << " m³</div></div>"
+           << "<div class=\"card\"><div class=\"k\">多余弃土 / 垫层</div><div class=\"v\" style=\"font-size:16px\">"
+           << trench->spoil_m3 << " / " << trench->bedding_m3 << " m³</div></div>"
+           << "<div class=\"card\"><div class=\"k\">双侧支护面积</div><div class=\"v\">" << trench->shoring_area_m2 << " m²</div></div>"
+           << "</div>";
+    }
+
+    if (progress && progress->evaluated_area_m2 > 0.0) {
+        os << "<h2>18. 两期实测地形动态进度结算与超挖审计</h2>"
+           << "<p>" << esc(progress->summary) << "</p>"
+           << "<div class=\"grid\">"
+           << "<div class=\"card\"><div class=\"k\">总体完工率</div><div class=\"v\">" << progress->overall_completion_pct << "%</div></div>"
+           << "<div class=\"card\"><div class=\"k\">应结算挖方 / 填方</div><div class=\"v\" style=\"font-size:16px\">"
+           << progress->payable_cut_m3 << " / " << progress->payable_fill_m3 << " m³</div></div>"
+           << "<div class=\"card\"><div class=\"k\">核减超挖 / 超填</div><div class=\"v\" style=\"color:#dc2626;font-size:16px\">"
+           << progress->over_cut_m3 << " / " << progress->over_fill_m3 << " m³</div></div>"
+           << "<div class=\"card\"><div class=\"k\">阶段应付工程款</div><div class=\"v\">¥" << progress->stage_payable_cost << "</div></div>"
+           << "</div>";
+    }
+
+    if (stockpile && stockpile->footprint_area_m2 > 0.0) {
+        os << "<h2>19. 料堆/渣土堆体体积与价值测算</h2>"
+           << "<p>" << esc(stockpile->summary) << "</p>"
+           << "<div class=\"grid\">"
+           << "<div class=\"card\"><div class=\"k\">净堆体积</div><div class=\"v\">" << stockpile->volume_above_m3 << " m³</div></div>"
+           << "<div class=\"card\"><div class=\"k\">坡脚面积 / 最大堆高</div><div class=\"v\" style=\"font-size:16px\">"
+           << stockpile->footprint_area_m2 << " m² / " << stockpile->max_height_m << " m</div></div>"
+           << "<div class=\"card\"><div class=\"k\">估算质量</div><div class=\"v\">" << stockpile->mass_ton << " t</div></div>"
+           << "<div class=\"card\"><div class=\"k\">估算货值</div><div class=\"v\">¥" << stockpile->estimated_value << "</div></div>"
+           << "</div>";
+    }
+
+    if ((viewshed && !viewshed->rays.empty()) || (solar && solar->total_area_m2 > 0.0)) {
+        os << "<h2>20. 三维通视视域与光伏场区坡向适建性</h2><div class=\"grid\">";
+        if (viewshed && !viewshed->rays.empty()) {
+            os << "<div class=\"card\"><div class=\"k\">360° 视域可视率</div><div class=\"v\">"
+               << viewshed->visible_ratio_pct << "%</div></div>"
+               << "<div class=\"card\"><div class=\"k\">可视面积</div><div class=\"v\">"
+               << viewshed->visible_area_m2 << " m²</div></div>";
+        }
+        if (solar && solar->total_area_m2 > 0.0) {
+            os << "<div class=\"card\"><div class=\"k\">A+B 优等适建占比 (" << esc(solar->dominant_aspect)
+               << ")</div><div class=\"v\">" << solar->optimal_area_pct << "%</div></div>"
+               << "<div class=\"card\"><div class=\"k\">光伏装机 / 年发电</div><div class=\"v\" style=\"font-size:16px\">"
+               << solar->installable_mwp << " MWp / " << solar->annual_mwh << " MWh</div></div>";
+        }
+        os << "</div>";
     }
 
     os << "</body></html>";

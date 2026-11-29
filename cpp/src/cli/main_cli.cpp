@@ -18,7 +18,7 @@
 namespace {
 
 void print_usage() {
-    std::cout << "TIN Earthwork CLI v7.4 (C++20 Batch & Digital Twin Engine)\n"
+    std::cout << "TIN Earthwork CLI v9.0 (C++20 Batch, Digital Twin & Geospatial Engine)\n"
               << "Usage:\n"
               << "  tin_earthwork_cli --input <points.xlsx|csv|dat|las|xml|asc> [options]\n"
               << "Options:\n"
@@ -35,7 +35,12 @@ void print_usage() {
               << "  --storage             Compute detention pond elevation-area-storage curve\n"
               << "  --pad                 Compute building pad grading & auto-balance FFE\n"
               << "  --stakeout            Generate construction stakeout table & stakeout.csv\n"
-              << "  --out-dir <dir>       Export BOQ CSV, HTML, GeoJSON, LandXML, OBJ, STL, GLB, DEM, Stakeout, DXF\n"
+              << "  --trench              Compute municipal pipe trench excavation, backfill & shoring\n"
+              << "  --progress            Run two-stage terrain progress & over-excavation audit\n"
+              << "  --stage-file <path>   Optional stage survey file for --progress\n"
+              << "  --stockpile           Compute sloping-base stockpile volume & asset value\n"
+              << "  --solar               Compute 360 viewshed & solar aspect suitability\n"
+              << "  --out-dir <dir>       Export BOQ/Trench/Stakeout CSV, HTML, GeoJSON, LandXML, OBJ, STL, GLB, DEM, DXF\n"
               << "  --json                Emit machine-readable JSON summary to stdout\n";
 }
 
@@ -63,6 +68,11 @@ int main(int argc, char** argv) {
     bool run_storage = false;
     bool run_pad = false;
     bool run_stakeout = false;
+    bool run_trench = false;
+    bool run_progress = false;
+    std::string stage_file;
+    bool run_stockpile = false;
+    bool run_solar = false;
     bool json_mode = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -100,6 +110,16 @@ int main(int argc, char** argv) {
             run_pad = true;
         } else if (a == "--stakeout") {
             run_stakeout = true;
+        } else if (a == "--trench") {
+            run_trench = true;
+        } else if (a == "--progress") {
+            run_progress = true;
+        } else if (a == "--stage-file" && i + 1 < argc) {
+            stage_file = argv[++i];
+        } else if (a == "--stockpile") {
+            run_stockpile = true;
+        } else if (a == "--solar") {
+            run_solar = true;
         } else if (a == "--json") {
             json_mode = true;
         }
@@ -197,6 +217,36 @@ int main(int argc, char** argv) {
         std::optional<tin::StakeoutTableResult> stakeout;
         if (run_stakeout) stakeout = tin::generate_stakeout_table(res, proj.boundary, 20.0);
 
+        std::optional<tin::PipeTrenchResult> trench;
+        if (run_trench) trench = tin::compute_pipe_trench(calc);
+
+        std::optional<tin::ProgressAuditResult> progress;
+        if (run_progress && !proj.points.empty()) {
+            std::vector<tin::SurveyPoint> spts;
+            if (!stage_file.empty()) {
+                spts = tin::import_points_file(stage_file).points;
+            } else {
+                spts = proj.points;
+                for (auto& pt : spts) pt.z = pt.z + 0.6 * (used_z - pt.z);
+            }
+            if (spts.size() >= 3) {
+                progress = tin::compute_progress_audit(calc, res, spts);
+            }
+        }
+
+        std::optional<tin::StockpileResult> stockpile;
+        if (run_stockpile) stockpile = tin::compute_stockpile_volume(calc);
+
+        std::optional<tin::ViewshedResult> viewshed;
+        std::optional<tin::SolarSuitabilityResult> solar;
+        if (run_solar && !proj.points.empty()) {
+            double sx = 0.0, sy = 0.0;
+            for (const auto& pt : proj.points) { sx += pt.x; sy += pt.y; }
+            viewshed = tin::compute_viewshed_analysis(
+                calc, {sx / static_cast<double>(proj.points.size()), sy / static_cast<double>(proj.points.size())});
+            solar = tin::compute_solar_suitability(res);
+        }
+
         auto fleet = tin::estimate_earthwork_fleet(res, &haul);
         auto diag = tin::generate_site_diagnosis(
             proj, &res, &health,
@@ -221,7 +271,12 @@ int main(int argc, char** argv) {
                 carbon ? &(*carbon) : nullptr,
                 storage ? &(*storage) : nullptr,
                 pad ? &(*pad) : nullptr,
-                stakeout ? &(*stakeout) : nullptr);
+                stakeout ? &(*stakeout) : nullptr,
+                trench ? &(*trench) : nullptr,
+                progress ? &(*progress) : nullptr,
+                stockpile ? &(*stockpile) : nullptr,
+                viewshed ? &(*viewshed) : nullptr,
+                solar ? &(*solar) : nullptr);
             tin::export_geojson(
                 proj, &res, &health, &uncert,
                 mb ? &(*mb) : nullptr,
@@ -234,6 +289,7 @@ int main(int argc, char** argv) {
             tin::export_glb_mesh(res, j(L"terrain.glb"), 1.0, true);
             tin::export_dem_asc(res, j(L"terrain.asc"), 0.0, false);
             if (stakeout) tin::export_stakeout_csv(*stakeout, j(L"stakeout.csv"));
+            if (trench) tin::export_trench_csv(*trench, j(L"trench.csv"));
             tin::export_ai_overlays_dxf(&res, &health, &uncert, &haul, nullptr, j(L"ai_overlays.dxf"));
             if (pareto) tin::export_pareto_csv(*pareto, j(L"pareto.csv"));
             if (cor) tin::export_corridor_csv(*cor, j(L"corridor.csv"));
@@ -269,6 +325,11 @@ int main(int argc, char** argv) {
             if (storage) js["storage_max_vol_m3"] = storage->max_storage_m3;
             if (pad) js["pad_total_vol_m3"] = pad->total_cut_m3 + pad->total_fill_m3;
             if (stakeout) js["stakeout_count"] = stakeout->points.size();
+            if (trench) js["trench_exc_m3"] = trench->excavation_m3;
+            if (progress) js["progress_pct"] = progress->overall_completion_pct;
+            if (stockpile) js["stockpile_vol_m3"] = stockpile->volume_above_m3;
+            if (viewshed) js["viewshed_visible_pct"] = viewshed->visible_ratio_pct;
+            if (solar) js["solar_optimal_area_pct"] = solar->optimal_area_pct;
             std::cout << js.dump(2) << "\n";
         } else {
             std::cout << "[" << proj.project_name << "] pts=" << proj.points.size()

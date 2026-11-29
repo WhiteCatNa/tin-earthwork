@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iomanip>
 #include <iostream>
@@ -572,6 +573,9 @@ int main(int argc, char** argv) {
     double stockpile_ms = 0.0;
     bool viewshed_solar_ok = false;
     double viewshed_solar_ms = 0.0;
+    tin::StockpileResult sp_res;
+    tin::ViewshedResult vs_res;
+    tin::SolarSuitabilityResult sol_res;
     {
         // v9.2 料堆测算、360° 通视视域与光伏坡向玫瑰适建性基准
         constexpr double kPi = 3.14159265358979323846;
@@ -588,7 +592,7 @@ int main(int argc, char** argv) {
             double ang = 2.0 * kPi * static_cast<double>(i) / 20.0;
             sp_toe.push_back({45.0 + 24.5 * std::cos(ang), 45.0 + 24.5 * std::sin(ang)});
         }
-        auto sp_res = tin::compute_stockpile_volume(sp_calc, sp_toe);
+        sp_res = tin::compute_stockpile_volume(sp_calc, sp_toe);
         double exp_v = (1.0 / 3.0) * kPi * 21.0 * 21.0 * 7.0;
         stockpile_ok = (std::abs(sp_res.volume_above_m3 - exp_v) / exp_v < 0.04) &&
                        (std::abs(sp_res.base_plane_a - 0.04) < 1e-4) &&
@@ -602,13 +606,35 @@ int main(int argc, char** argv) {
             cx_b /= static_cast<double>(calc.points().size());
             cy_b /= static_cast<double>(calc.points().size());
         }
-        auto vs_res = tin::compute_viewshed_analysis(calc, tin::XY{cx_b, cy_b});
-        auto sol_res = tin::compute_solar_suitability(res);
+        vs_res = tin::compute_viewshed_analysis(calc, tin::XY{cx_b, cy_b});
+        sol_res = tin::compute_solar_suitability(res);
         viewshed_solar_ok = (vs_res.rays.size() == 72) && (vs_res.visible_ratio_pct > 0.0) &&
                             (sol_res.sectors.size() == 8) && (sol_res.total_area_m2 > 0.0);
         viewshed_solar_ms = vs_res.elapsed_ms + sol_res.elapsed_ms;
     }
     bool has_trench_csv_and_html20 = false;
+    {
+        auto b_tmp = std::filesystem::temp_directory_path() / L"tin_bench_v9_io";
+        std::filesystem::create_directories(b_tmp);
+        std::string tr_p_out = tin::wide_to_utf8((b_tmp / L"trench.csv").wstring());
+        std::string html_p_out = tin::wide_to_utf8((b_tmp / L"report20.html").wstring());
+        tin::export_trench_csv(tr_bench, tr_p_out);
+        tin::ProjectData b_proj;
+        b_proj.project_name = "v9_bench";
+        b_proj.points = imp.points;
+        tin::export_ai_report_html(
+            b_proj, &res, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, html_p_out,
+            nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+            nullptr, nullptr, nullptr,
+            &tr_bench, &prog_bench, &sp_res, &vs_res, &sol_res);
+        std::ifstream hifs(std::filesystem::path(tin::utf8_to_wide(html_p_out)), std::ios::binary);
+        std::string htxt((std::istreambuf_iterator<char>(hifs)), std::istreambuf_iterator<char>());
+        has_trench_csv_and_html20 =
+            std::filesystem::exists(tin::utf8_to_wide(tr_p_out)) &&
+            std::filesystem::file_size(tin::utf8_to_wide(tr_p_out)) > 120 &&
+            htxt.find("17. 市政管沟土方与放坡支护") != std::string::npos &&
+            htxt.find("20. 三维通视视域与光伏场区坡向适建性") != std::string::npos;
+    }
     bool has_v9_2d_overlays = false;
     bool ui_has_v9_features = false;
 
@@ -937,6 +963,30 @@ int main(int argc, char** argv) {
             for (int i = 0; i < ddc->CmdListsCount; ++i) vtxc += ddc->CmdLists[i]->VtxBuffer.Size;
         }
         has_3d_clip_and_hillshade = (vtxc > 100);
+    }
+    {
+        tin::ui::CadCanvas probe_cv;
+        probe_cv.shading_mode = tin::ui::MapShadingMode::SolarSuitability;
+        probe_cv.fit_view(app.project().points, app.project().boundary, ImVec2(900.0f, 650.0f));
+        int sel_id = -1;
+        tin::ui::CadCanvasCallbacks cb;
+        io.DisplaySize = ImVec2(900.0f, 650.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(900, 650));
+        ImGui::Begin("##cv2d_v9_probe", nullptr, ImGuiWindowFlags_NoDecoration);
+        probe_cv.render(app.project(), app.result(), std::nullopt, sel_id, cb,
+                        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                        &tr_bench, &sp_res, &vs_res);
+        ImGui::End();
+        ImGui::Render();
+        ImDrawData* dd2 = ImGui::GetDrawData();
+        int vtx2 = 0;
+        if (dd2) {
+            for (int i = 0; i < dd2->CmdListsCount; ++i) vtx2 += dd2->CmdLists[i]->VtxBuffer.Size;
+        }
+        has_v9_2d_overlays = (vtx2 > 200);
     }
 
     double contrast = tin::ui::contrast_ratio(
