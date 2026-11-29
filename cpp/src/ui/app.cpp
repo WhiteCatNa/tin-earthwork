@@ -1296,6 +1296,111 @@ bool CassApp::run_helmert_demo_action() {
     return helmert_result_->valid;
 }
 
+bool CassApp::run_trench_action() {
+    if (project_.points.size() < 4) {
+        status_text_ = "测点不足，无法计算市政管沟土方";
+        return false;
+    }
+    try {
+        TINEarthworkCalculator calc(project_.settings.design_elevation);
+        configure_calculator(calc);
+        calc.build_tin();
+        update_point_stats();
+        std::vector<XY> align;
+        if (profile_line_.has_value()) {
+            align = {profile_line_->first, profile_line_->second};
+        }
+        trench_result_ = compute_pipe_trench(calc, align, trench_params_);
+        canvas_.layers.trench = true;
+        status_text_ = trench_result_->summary;
+        log_cmd("命令: _TRENCH -> " + trench_result_->summary);
+        return !trench_result_->stations.empty();
+    } catch (const std::exception& e) {
+        status_text_ = std::string("市政管沟计算失败: ") + e.what();
+        log_cmd("错误: " + status_text_);
+        return false;
+    }
+}
+
+bool CassApp::run_progress_audit_action() {
+    if (!result_ && !run_calculation()) return false;
+    try {
+        TINEarthworkCalculator calc(project_.settings.design_elevation);
+        configure_calculator(calc);
+        std::vector<SurveyPoint> stage_pts;
+        std::string note;
+        if (project_.compare_points.size() >= 3) {
+            stage_pts = project_.compare_points;
+            note = "实测对比曲面";
+        } else {
+            stage_pts = project_.points;
+            double h_des = project_.settings.design_elevation;
+            for (auto& pt : stage_pts) {
+                pt.z = pt.z + 0.60 * (h_des - pt.z);
+            }
+            note = "60% 进度模拟地形";
+        }
+        progress_result_ = compute_progress_audit(calc, *result_, stage_pts, progress_params_);
+        status_text_ = "[" + note + "] " + progress_result_->summary;
+        log_cmd("命令: _PROGRESS -> " + status_text_);
+        return progress_result_->evaluated_area_m2 > 0.0;
+    } catch (const std::exception& e) {
+        status_text_ = std::string("进度结算审计失败: ") + e.what();
+        log_cmd("错误: " + status_text_);
+        return false;
+    }
+}
+
+bool CassApp::run_stockpile_action() {
+    if (project_.points.size() < 4) {
+        status_text_ = "测点不足，无法测算料堆体体积";
+        return false;
+    }
+    try {
+        TINEarthworkCalculator calc(project_.settings.design_elevation);
+        configure_calculator(calc);
+        calc.run_full_calculation();
+        std::vector<XY> toe = project_.boundary.size() >= 3 ? project_.boundary : std::vector<XY>{};
+        stockpile_result_ = compute_stockpile_volume(calc, toe, stockpile_params_);
+        canvas_.layers.stockpile = true;
+        status_text_ = stockpile_result_->summary;
+        log_cmd("命令: _STOCKPILE -> " + stockpile_result_->summary);
+        return stockpile_result_->footprint_area_m2 > 0.0;
+    } catch (const std::exception& e) {
+        status_text_ = std::string("料堆测算失败: ") + e.what();
+        log_cmd("错误: " + status_text_);
+        return false;
+    }
+}
+
+bool CassApp::run_viewshed_action() {
+    if (!result_ && !run_calculation()) return false;
+    try {
+        TINEarthworkCalculator calc(project_.settings.design_elevation);
+        configure_calculator(calc);
+        calc.build_tin();
+        update_point_stats();
+        XY obs{0.5 * (min_x_ + max_x_), 0.5 * (min_y_ + max_y_)};
+        viewshed_result_ = compute_viewshed_analysis(calc, obs, viewshed_params_);
+        canvas_.layers.viewshed = true;
+        status_text_ = viewshed_result_->summary;
+        log_cmd("命令: _VIEWSHED -> " + viewshed_result_->summary);
+        return !viewshed_result_->rays.empty();
+    } catch (const std::exception& e) {
+        status_text_ = std::string("视域通视分析失败: ") + e.what();
+        log_cmd("错误: " + status_text_);
+        return false;
+    }
+}
+
+bool CassApp::run_solar_action() {
+    if (!result_ && !run_calculation()) return false;
+    solar_result_ = compute_solar_suitability(*result_, solar_params_);
+    status_text_ = solar_result_->summary;
+    log_cmd("命令: _SOLAR -> " + solar_result_->summary);
+    return solar_result_->total_area_m2 > 0.0;
+}
+
 bool CassApp::apply_coord_transform(double dx, double dy, double dz, bool swap_xy) {
     if (project_.points.empty()) {
         status_text_ = "无测点可变换";
@@ -1369,6 +1474,11 @@ bool CassApp::load_preset_scenario(int scenario_idx) {
     pad_result_.reset();
     stakeout_result_.reset();
     helmert_result_.reset();
+    trench_result_.reset();
+    progress_result_.reset();
+    stockpile_result_.reset();
+    viewshed_result_.reset();
+    solar_result_.reset();
     canvas_.clear_queries();
 
     auto make_grid = [&](int nx, int ny, double sx, double sy, auto z_fn) {
@@ -1904,12 +2014,27 @@ void CassApp::execute_command(const std::string& raw_cmd) {
         action_export_stakeout_csv();
         break;
     case AssistantAction::RunTrench:
+        run_trench_action();
+        set_inspector_tab(5);
+        break;
     case AssistantAction::RunProgressAudit:
+        run_progress_audit_action();
+        set_inspector_tab(5);
+        break;
     case AssistantAction::RunStockpile:
+        run_stockpile_action();
+        set_inspector_tab(5);
+        break;
     case AssistantAction::RunViewshed:
+        run_viewshed_action();
+        set_inspector_tab(5);
+        break;
     case AssistantAction::RunSolar:
+        run_solar_action();
+        set_inspector_tab(5);
+        break;
     case AssistantAction::ExportTrenchCsv:
-        log_cmd("v9.x 专业工具即将于下阶段界面面板开放");
+        action_export_trench_csv();
         break;
     case AssistantAction::Undo:
         undo();
@@ -2177,7 +2302,12 @@ void CassApp::action_export_ai_report_html() {
                 carbon_result_ ? &(*carbon_result_) : nullptr,
                 storage_result_ ? &(*storage_result_) : nullptr,
                 pad_result_ ? &(*pad_result_) : nullptr,
-                stakeout_result_ ? &(*stakeout_result_) : nullptr);
+                stakeout_result_ ? &(*stakeout_result_) : nullptr,
+                trench_result_ ? &(*trench_result_) : nullptr,
+                progress_result_ ? &(*progress_result_) : nullptr,
+                stockpile_result_ ? &(*stockpile_result_) : nullptr,
+                viewshed_result_ ? &(*viewshed_result_) : nullptr,
+                solar_result_ ? &(*solar_result_) : nullptr);
             status_text_ = "已导出 HTML 智能决策报告: " + *p;
             log_cmd("命令: HTMLRPT -> " + status_text_);
         } catch (const std::exception& e) {
@@ -2432,6 +2562,21 @@ void CassApp::action_export_stakeout_csv() {
     }
 }
 
+void CassApp::action_export_trench_csv() {
+    if (!trench_result_ && !run_trench_action()) return;
+    static const wchar_t filter[] = L"市政管沟土方 CSV (*.csv)\0*.csv\0\0";
+    if (auto p = save_file_dialog(L"导出市政管沟土方表 (CSV)", filter, L"csv", project_.project_name + "_管沟土方.csv")) {
+        try {
+            export_trench_csv(*trench_result_, *p);
+            status_text_ = "已导出市政管沟土方表 CSV: " + *p;
+            log_cmd("命令: EXP_TRENCH -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导出管沟表失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
 void CassApp::render() {
     // 全局快捷键处理
     if (!ImGui::GetIO().WantTextInput) {
@@ -2597,6 +2742,7 @@ void CassApp::render_menu_bar() {
         if (ImGui::MenuItem("导出 Binary glTF 2.0 数字孪生模型 (.glb)...")) action_export_glb();
         if (ImGui::MenuItem("导出 Esri ASCII DEM 高程栅格 (.asc)...")) action_export_dem_asc();
         if (ImGui::MenuItem("导出施工现场放样清单 (.csv)...")) action_export_stakeout_csv();
+        if (ImGui::MenuItem("导出市政管沟土方表 (.csv)...")) action_export_trench_csv();
         ImGui::EndMenu();
     }
 
@@ -2951,13 +3097,13 @@ void CassApp::render_layer_strip() {
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
     ImGui::AlignTextToFramePadding();
-    const char* shade_modes[] = {"挖填分区", "深度热力", "高程设色", "坡度分级"};
+    const char* shade_modes[] = {"挖填分区", "深度热力", "高程设色", "坡度分级", "光伏适建"};
     int sm_idx = static_cast<int>(canvas_.shading_mode);
     ImGui::SetNextItemWidth(86.0f);
     if (ImGui::Combo("##shading_mode", &sm_idx, shade_modes, IM_ARRAYSIZE(shade_modes))) {
         canvas_.shading_mode = static_cast<MapShadingMode>(sm_idx);
     }
-    cad_tooltip("切换 2D CAD 底图填色专题模式（挖填/深度热力/高程/坡度）");
+    cad_tooltip("切换 2D CAD 底图填色专题模式（挖填/深度热力/高程/坡度/光伏适建）");
 
     auto lchk = [&](const char* lbl, bool* v, const char* tip) {
         ImGui::SameLine();
@@ -2987,6 +3133,9 @@ void CassApp::render_layer_strip() {
     lchk("异常", &canvas_.layers.anomalies, "高亮显示空间邻域 Z-score 异常测点");
     lchk("补测", &canvas_.layers.survey_recs, "显示高不确定度自适应补测建议点位");
     lchk("台阶", &canvas_.layers.stepped, "显示多级台阶分界线与级差标高徽标");
+    lchk("管沟", &canvas_.layers.trench, "叠加市政管沟开挖放坡廊道与支护高亮");
+    lchk("料堆", &canvas_.layers.stockpile, "叠加料堆坡脚封闭多边形与峰值注记");
+    lchk("视域", &canvas_.layers.viewshed, "叠加 360° 通视视域可达/遮挡雷达线");
     lchk("捕捉", &canvas_.osnap_enabled, "自动吸附距离光标最近的实测点 (OSNAP)");
 
     ImGui::EndChild();
@@ -3039,9 +3188,13 @@ void CassApp::render_center_viewport(float width, float height) {
         const SlopeGradingResult* slope_ptr = slope_result_ ? &(*slope_result_) : nullptr;
         const SteppedPlatformResult* stepped_ptr = stepped_result_ ? &(*stepped_result_) : nullptr;
         const RunoffAnalysisResult* runoff_ptr = runoff_result_ ? &(*runoff_result_) : nullptr;
+        const PipeTrenchResult* trench_ptr = trench_result_ ? &(*trench_result_) : nullptr;
+        const StockpileResult* stockpile_ptr = stockpile_result_ ? &(*stockpile_result_) : nullptr;
+        const ViewshedResult* viewshed_ptr = viewshed_result_ ? &(*viewshed_result_) : nullptr;
         canvas_.render(project_, res_ptr, profile_line_, selected_tri_id_, callbacks,
                        haul_ptr, slope_ptr, health_ptr, uncert_ptr, stepped_ptr, mb_ptr,
-                       corridor_ptr, pit_ptr, runoff_ptr);
+                       corridor_ptr, pit_ptr, runoff_ptr,
+                       trench_ptr, stockpile_ptr, viewshed_ptr);
     }
 
     ImGui::EndChild();
@@ -3944,6 +4097,164 @@ void CassApp::render_tab_engineering() {
     }
     if (helmert_result_) {
         ImGui::TextWrapped("%s", helmert_result_->summary.c_str());
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("市政管沟土方与放坡支护 (Pipe Trench)");
+    ImGui::InputDouble("管径 DN(m)##tr", &trench_params_.pipe_diameter_m, 0.1, 0.2, "%.2f");
+    ImGui::InputDouble("边坡 1:m##tr", &trench_params_.side_slope_ratio, 0.1, 0.25, "%.2f");
+    ImGui::InputDouble("支护深限(m)##tr", &trench_params_.shoring_depth_threshold_m, 0.5, 1.0, "%.1f");
+    ImGui::InputDouble("最小覆土(m)##tr", &trench_params_.min_cover_m, 0.1, 0.5, "%.2f");
+    if (colored_button("计算管沟开挖/回填/支护", rgba(0x1E, 0x62, 0x7A), rgba(0x28, 0x7E, 0x9C), rgba(0x16, 0x4C, 0x60), ImVec2(170, 0))) {
+        run_trench_action();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("导出管沟 CSV", ImVec2(-1, 0))) action_export_trench_csv();
+    if (trench_result_ && trench_result_->stations.size() >= 2) {
+        const auto& tr = *trench_result_;
+        ImGui::TextWrapped("%s", tr.summary.c_str());
+        float cw = std::max(160.0f, ImGui::GetContentRegionAvail().x);
+        float ch = 92.0f;
+        ImVec2 tp0 = ImGui::GetCursorScreenPos();
+        ImVec2 tp1(tp0.x + cw, tp0.y + ch);
+        ImGui::InvisibleButton("##trench_profile_canvas", ImVec2(cw, ch));
+        bool tr_hov = ImGui::IsItemHovered();
+        ImDrawList* tdl = ImGui::GetWindowDrawList();
+        tdl->AddRectFilled(tp0, tp1, IM_COL32(0x16, 0x18, 0x1C, 255), 1.0f);
+        tdl->AddRect(tp0, tp1, IM_COL32(0x38, 0x3C, 0x43, 255), 1.0f);
+
+        double zmin = 1e18, zmax = -1e18;
+        for (const auto& s : tr.stations) {
+            zmin = std::min(zmin, s.trench_bottom_z);
+            zmax = std::max(zmax, s.natural_z);
+        }
+        double zspan = std::max(zmax - zmin, 0.5);
+        double lspan = std::max(tr.total_length_m, 1.0);
+        const float pad = 10.0f;
+        const float pw = cw - 2.0f * pad;
+        const float ph = ch - 2.0f * pad - 14.0f;
+        auto to_pt = [&](double s, double z) -> ImVec2 {
+            float fx = static_cast<float>(s / lspan);
+            float fy = static_cast<float>((z - zmin) / zspan);
+            return ImVec2(tp0.x + pad + fx * pw, tp1.y - pad - fy * ph);
+        };
+        for (size_t i = 1; i < tr.stations.size(); ++i) {
+            const auto& a = tr.stations[i - 1];
+            const auto& b = tr.stations[i];
+            tdl->AddLine(to_pt(a.chainage, a.natural_z), to_pt(b.chainage, b.natural_z), IM_COL32(0x49, 0x9C, 0x6F, 235), 2.0f);
+            tdl->AddLine(to_pt(a.chainage, a.invert_z), to_pt(b.chainage, b.invert_z), IM_COL32(0x38, 0xBD, 0xF8, 220), 1.6f);
+            ImU32 bot_col = (a.shored || b.shored) ? IM_COL32(0xF4, 0x3F, 0x5E, 240) : IM_COL32(0xCC, 0x96, 0x3E, 230);
+            tdl->AddLine(to_pt(a.chainage, a.trench_bottom_z), to_pt(b.chainage, b.trench_bottom_z), bot_col, 2.0f);
+        }
+        char tbuf[72];
+        std::snprintf(tbuf, sizeof(tbuf), "L=%.1fm 挖%.0fm³ 支护%.0fm²", tr.total_length_m, tr.excavation_m3, tr.shoring_area_m2);
+        tdl->AddText(ImVec2(tp0.x + 8.0f, tp0.y + 4.0f), IM_COL32(0xD8, 0xE0, 0xE8, 245), tbuf);
+
+        if (tr_hov) {
+            float frac = std::clamp((ImGui::GetIO().MousePos.x - (tp0.x + pad)) / std::max(pw, 1.0f), 0.0f, 1.0f);
+            size_t idx = std::min(tr.stations.size() - 1, static_cast<size_t>(std::llround(frac * static_cast<float>(tr.stations.size() - 1))));
+            const auto& hs = tr.stations[idx];
+            ImGui::BeginTooltip();
+            ImGui::Text("桩号 K0+%.1f | 挖深: %.2f m | 覆土: %.2f m | %s",
+                        hs.chainage, hs.depth_m, hs.cover_m, hs.shored ? "需钢板桩支护" : "放坡明挖");
+            ImGui::EndTooltip();
+        }
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("两期实测进度结算与超挖审计 (Progress Audit)");
+    if (colored_button("执行两期实测进度与超挖审计", rgba(0x3E, 0x5E, 0x8A), rgba(0x4E, 0x76, 0xAD), rgba(0x2E, 0x47, 0x69), ImVec2(-1, 0))) {
+        run_progress_audit_action();
+    }
+    if (progress_result_ && progress_result_->evaluated_area_m2 > 0.0) {
+        const auto& pr = *progress_result_;
+        ImGui::TextWrapped("%s", pr.summary.c_str());
+        float frac = static_cast<float>(std::clamp(pr.overall_completion_pct / 100.0, 0.0, 1.0));
+        char pbuf[48];
+        std::snprintf(pbuf, sizeof(pbuf), "工程结算进度 %.1f%% (¥%.0f)", pr.overall_completion_pct, pr.stage_payable_cost);
+        ImGui::ProgressBar(frac, ImVec2(-1, 0), pbuf);
+        if (pr.over_cut_m3 > 1e-2 || pr.over_fill_m3 > 1e-2) {
+            ImGui::TextColored(ImVec4(0.95f, 0.36f, 0.36f, 1.0f),
+                               "超挖/超填核减警示：超挖 %.1f m³ | 超填 %.1f m³",
+                               pr.over_cut_m3, pr.over_fill_m3);
+        }
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("料堆/渣土堆体体积测算 (Stockpile)");
+    const char* mat_names[] = {"素土 (1.50 t/m³)", "碎石 (1.65 t/m³)", "河砂 (1.55 t/m³)", "原煤 (0.90 t/m³)"};
+    const double mat_dens[] = {1.50, 1.65, 1.55, 0.90};
+    if (ImGui::Combo("物料容重##sp", &stockpile_preset_idx_, mat_names, IM_ARRAYSIZE(mat_names))) {
+        stockpile_params_.bulk_density_t_m3 = mat_dens[stockpile_preset_idx_];
+        stockpile_params_.material_name = mat_names[stockpile_preset_idx_];
+    }
+    ImGui::InputDouble("物料单价(元/t)##sp", &stockpile_params_.unit_price_per_ton, 5.0, 20.0, "%.1f");
+    if (colored_button("测算斜坡基底料堆体积与货值", rgba(0x82, 0x62, 0x26), rgba(0xA6, 0x7E, 0x33), rgba(0x63, 0x4A, 0x1C), ImVec2(-1, 0))) {
+        run_stockpile_action();
+    }
+    if (stockpile_result_ && stockpile_result_->footprint_area_m2 > 0.0) {
+        ImGui::TextWrapped("%s", stockpile_result_->summary.c_str());
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("360° 通视视域与光伏坡向适建性 (Viewshed & Solar)");
+    if (ImGui::Button("360° 视域覆盖分析", ImVec2(148, 0))) run_viewshed_action();
+    ImGui::SameLine();
+    if (ImGui::Button("光伏坡向适建评估", ImVec2(-1, 0))) run_solar_action();
+    if (viewshed_result_) {
+        ImGui::TextWrapped("%s", viewshed_result_->summary.c_str());
+    }
+    if (solar_result_ && solar_result_->total_area_m2 > 0.0 && solar_result_->sectors.size() == 8) {
+        const auto& sr = *solar_result_;
+        ImGui::TextWrapped("%s", sr.summary.c_str());
+        float cw = std::max(160.0f, ImGui::GetContentRegionAvail().x);
+        float ch = 128.0f;
+        ImVec2 rp0 = ImGui::GetCursorScreenPos();
+        ImVec2 rp1(rp0.x + cw, rp0.y + ch);
+        ImGui::InvisibleButton("##solar_rose_canvas", ImVec2(cw, ch));
+        bool rose_hov = ImGui::IsItemHovered();
+        ImDrawList* rdl = ImGui::GetWindowDrawList();
+        rdl->AddRectFilled(rp0, rp1, IM_COL32(0x16, 0x18, 0x1C, 255), 1.0f);
+        rdl->AddRect(rp0, rp1, IM_COL32(0x38, 0x3C, 0x43, 255), 1.0f);
+
+        ImVec2 center(rp0.x + cw * 0.34f, rp0.y + ch * 0.52f);
+        float max_r = 44.0f;
+        rdl->AddCircle(center, max_r, IM_COL32(0x45, 0x4C, 0x56, 180), 32, 1.0f);
+        rdl->AddCircle(center, max_r * 0.5f, IM_COL32(0x35, 0x3B, 0x44, 150), 24, 1.0f);
+
+        double max_pct = 1.0;
+        for (const auto& sec : sr.sectors) max_pct = std::max(max_pct, sec.area_pct);
+
+        constexpr float kPiF = 3.14159265f;
+        for (int i = 0; i < 8; ++i) {
+            const auto& sec = sr.sectors[static_cast<size_t>(i)];
+            float rr = std::max(5.0f, max_r * static_cast<float>(sec.area_pct / max_pct));
+            float a0 = (static_cast<float>(i) * 45.0f - 20.0f - 90.0f) * kPiF / 180.0f;
+            float a1 = (static_cast<float>(i) * 45.0f + 20.0f - 90.0f) * kPiF / 180.0f;
+            ImVec2 p1(center.x + rr * std::cos(a0), center.y + rr * std::sin(a0));
+            ImVec2 p2(center.x + rr * std::cos(a1), center.y + rr * std::sin(a1));
+            bool is_south = (i >= 3 && i <= 5);
+            ImU32 scol = is_south ? IM_COL32(0x22, 0xC5, 0x5E, 175) : IM_COL32(0xD8, 0xA2, 0x36, 155);
+            rdl->AddTriangleFilled(center, p1, p2, scol);
+        }
+        rdl->AddText(ImVec2(center.x - 4.0f, center.y - max_r - 13.0f), IM_COL32(0xCB, 0xD5, 0xE1, 220), "N");
+        rdl->AddText(ImVec2(center.x - 4.0f, center.y + max_r + 1.0f), IM_COL32(0x22, 0xC5, 0x5E, 235), "S");
+        char solbuf[96];
+        std::snprintf(solbuf, sizeof(solbuf), "优等区: %.1f%%\n主导坡向: %s\n装机: %.2f MWp\n%.0f MWh/yr",
+                      sr.optimal_area_pct, sr.dominant_aspect.c_str(), sr.installable_mwp, sr.annual_mwh);
+        rdl->AddText(ImVec2(center.x + max_r + 14.0f, rp0.y + 22.0f), IM_COL32(0xD8, 0xE0, 0xE8, 245), solbuf);
+
+        if (rose_hov) {
+            ImVec2 mp = ImGui::GetIO().MousePos;
+            double ang = std::atan2(mp.x - center.x, -(mp.y - center.y)) * 180.0 / 3.14159265;
+            if (ang < 0.0) ang += 360.0;
+            size_t si = static_cast<size_t>(std::floor((ang + 22.5) / 45.0)) % 8;
+            const auto& hsec = sr.sectors[si];
+            ImGui::BeginTooltip();
+            ImGui::Text("方位 %s (%.0f°): 面积 %.1f m² (占比 %.1f%%) | 均坡 %.1f°",
+                        hsec.label.c_str(), hsec.center_deg, hsec.area_m2, hsec.area_pct, hsec.avg_slope_deg);
+            ImGui::EndTooltip();
+        }
     }
 
     ImGui::EndChild();

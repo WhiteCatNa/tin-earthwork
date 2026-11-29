@@ -213,6 +213,25 @@ int main(int argc, char** argv) {
     check_true(render_one_frame(app) > 200, "3D viewport with haul/corridor/Hillshade overlays renders cleanly");
     app.set_3d_view(false);
 
+    // v9.4 市政管沟、两期进度结算、斜坡料堆、360°视域与光伏坡向玫瑰回归验证
+    app.execute_command("TRENCH");
+    app.execute_command("PROGRESS");
+    app.execute_command("STOCKPILE");
+    app.execute_command("VIEWSHED");
+    app.execute_command("SOLAR");
+    check_true(app.trench_result() != nullptr && app.trench_result()->stations.size() >= 2,
+               "TRENCH UI command populates stations & volumes");
+    check_true(app.progress_result() != nullptr && app.progress_result()->evaluated_area_m2 > 0.0,
+               "PROGRESS UI command populates dynamic settlement audit");
+    check_true(app.stockpile_result() != nullptr && app.stockpile_result()->footprint_area_m2 > 0.0,
+               "STOCKPILE UI command populates heap volume & value");
+    check_true(app.viewshed_result() != nullptr && app.viewshed_result()->rays.size() == 72,
+               "VIEWSHED UI command populates 72-azimuth radar rays");
+    check_true(app.solar_result() != nullptr && app.solar_result()->sectors.size() == 8,
+               "SOLAR UI command populates 8 aspect rose sectors");
+    app.set_inspector_tab(5);
+    check_true(render_one_frame(app) > 200, "Engineering tab with v9 Trench, Progress, Stockpile & Solar Rose renders");
+
     auto comps = tin::suggest_command_completions("AI");
     check_true(comps.size() >= 2, "Tab completion returns AI commands");
 

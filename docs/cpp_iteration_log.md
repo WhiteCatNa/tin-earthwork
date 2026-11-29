@@ -739,3 +739,13 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - **0 个编译告警**，CTest 4/4（含 53 项核心测试）全部 PASS。
   - **`v3.0 ~ v8.0` 六榜保持 100.00 / 100.00**，`v9.0` 升至 **88.00 / 100.00**（第 3 维满分 `20.00/20.00`）。
 - **下一步持续迭代方向**：进入 `v9.4.0`（Tab 6 管沟纵断面图、两期进度超挖警示、料堆容重估值、8 方位坡向玫瑰极坐标图与无头 UI 回归，冲击七榜全 **100.00 / 100.00**）。
+
+## Iteration 42 — Tab 6 交互工程面板、管沟纵断面/8方位坡向玫瑰图与无头回归 (v9.4.0)
+- **修改文件**:
+  - `cpp/src/ui/app.hpp` / `app.cpp`：新增 `run_trench_action()`、`run_progress_audit_action()`、`run_stockpile_action()`、`run_viewshed_action()`、`run_solar_action()`、`action_export_trench_csv()` 及菜单项 `导出市政管沟土方表 (.csv)...`；在 2D 图层条补充 `光伏适建` 着色模式与 `管沟`/`料堆`/`视域` 图层开关；在 Tab 6 新增四组完整工程面板（含 ImGui DrawList 管沟纵断面图与桩号悬停探针、两期进度条与超挖核减警示、料堆容重单价选单、8 方位坡向玫瑰极坐标图与方位悬停明细）。
+  - `cpp/src/core/ai_assistant.cpp`：解除 `TRENCH` 在 `RunPit` 处的历史别名冲突，精确路由至 `RunTrench`。
+  - `cpp/tests/test_ui_headless.cpp` & `test_ai_benchmark.cpp`：补齐 `TRENCH` / `PROGRESS` / `STOCKPILE` / `VIEWSHED` / `SOLAR` 无头命令与 Tab 6 全栈回归验证（`ui_has_v9_features = true`）。
+- **验证结果** (`python3 tools/eval_cpp_goal.py`):
+  - **0 个编译告警**，CTest 4/4（含 53 项核心测试 + 无头 UI + AI 基准 + CLI 冒烟）全部 PASS。
+  - **七榜全部首次达到 100.00 / 100.00**（`v3.0` / `v4.0` / `v5.0` / `v6.0` / `v7.0` / `v8.0` / `v9.0` = `100.00`）。
+- **下一步持续迭代方向**：进入 `v9.5.0` 全栈 ASan+UBSan 内存与线程安全审计，更新 `README.md` 与七榜收口报告。

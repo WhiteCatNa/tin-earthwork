@@ -144,7 +144,7 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::ComputeSlope;
         return out;
     }
-    if (up == "PIT" || up == "EXCAVATE" || up == "TRENCH") {
+    if (up == "PIT" || up == "EXCAVATE") {
         out.action = AssistantAction::RunPit;
         return out;
     }

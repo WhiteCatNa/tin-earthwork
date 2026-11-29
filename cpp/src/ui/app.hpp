@@ -74,6 +74,11 @@ public:
     bool run_pad_grading_action();
     bool run_stakeout_action();
     bool run_helmert_demo_action();
+    bool run_trench_action();
+    bool run_progress_audit_action();
+    bool run_stockpile_action();
+    bool run_viewshed_action();
+    bool run_solar_action();
     bool load_preset_scenario(int scenario_idx);
     bool apply_coord_transform(double dx, double dy, double dz, bool swap_xy);
     bool run_ai_full_workflow_action();
@@ -114,6 +119,11 @@ public:
     const BuildingPadResult* pad_result() const { return pad_result_ ? &(*pad_result_) : nullptr; }
     const StakeoutTableResult* stakeout_result() const { return stakeout_result_ ? &(*stakeout_result_) : nullptr; }
     const HelmertTransformResult* helmert_result() const { return helmert_result_ ? &(*helmert_result_) : nullptr; }
+    const PipeTrenchResult* trench_result() const { return trench_result_ ? &(*trench_result_) : nullptr; }
+    const ProgressAuditResult* progress_result() const { return progress_result_ ? &(*progress_result_) : nullptr; }
+    const StockpileResult* stockpile_result() const { return stockpile_result_ ? &(*stockpile_result_) : nullptr; }
+    const ViewshedResult* viewshed_result() const { return viewshed_result_ ? &(*viewshed_result_) : nullptr; }
+    const SolarSuitabilityResult* solar_result() const { return solar_result_ ? &(*solar_result_) : nullptr; }
     const DiagnosisSummary* diagnosis_summary() const { return diagnosis_summary_ ? &(*diagnosis_summary_) : nullptr; }
     const ProjectData& project() const { return project_; }
     double min_z() const { return min_nat_z_; }
@@ -182,6 +192,7 @@ private:
     void action_export_glb();
     void action_export_dem_asc();
     void action_export_stakeout_csv();
+    void action_export_trench_csv();
     void action_import_landxml();
     void action_import_dem_asc();
 
@@ -221,6 +232,11 @@ private:
     std::optional<BuildingPadResult> pad_result_;
     std::optional<StakeoutTableResult> stakeout_result_;
     std::optional<HelmertTransformResult> helmert_result_;
+    std::optional<PipeTrenchResult> trench_result_;
+    std::optional<ProgressAuditResult> progress_result_;
+    std::optional<StockpileResult> stockpile_result_;
+    std::optional<ViewshedResult> viewshed_result_;
+    std::optional<SolarSuitabilityResult> solar_result_;
     std::optional<DiagnosisSummary> diagnosis_summary_;
     std::optional<std::string> current_project_path_;
 
@@ -282,6 +298,12 @@ private:
     BuildingPadParams pad_params_;
     double storage_target_vol_ = 0.0;
     double stakeout_grid_spacing_ = 20.0;
+    PipeTrenchParams trench_params_;
+    ProgressAuditParams progress_params_;
+    StockpileParams stockpile_params_;
+    ViewshedParams viewshed_params_;
+    SolarSuitabilityParams solar_params_;
+    int stockpile_preset_idx_ = 1;
     double tx_dx_ = 0.0;
     double tx_dy_ = 0.0;
     double tx_dz_ = 0.0;

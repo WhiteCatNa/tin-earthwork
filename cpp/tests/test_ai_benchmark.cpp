@@ -924,6 +924,30 @@ int main(int argc, char** argv) {
         (app.helmert_result() != nullptr && app.helmert_result()->valid) &&
         (vtx8 > 200);
 
+    app.execute_command("TRENCH");
+    app.execute_command("PROGRESS");
+    app.execute_command("STOCKPILE");
+    app.execute_command("VIEWSHED");
+    app.execute_command("SOLAR");
+    app.set_inspector_tab(5);
+    io.DisplaySize = ImVec2(1440.0f, 900.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    app.render();
+    ImGui::Render();
+    ImDrawData* dd9 = ImGui::GetDrawData();
+    int vtx9 = 0;
+    if (dd9) {
+        for (int i = 0; i < dd9->CmdListsCount; ++i) vtx9 += dd9->CmdLists[i]->VtxBuffer.Size;
+    }
+    ui_has_v9_features =
+        (app.trench_result() != nullptr && app.trench_result()->stations.size() >= 2) &&
+        (app.progress_result() != nullptr && app.progress_result()->evaluated_area_m2 > 0.0) &&
+        (app.stockpile_result() != nullptr && app.stockpile_result()->footprint_area_m2 > 0.0) &&
+        (app.viewshed_result() != nullptr && app.viewshed_result()->rays.size() == 72) &&
+        (app.solar_result() != nullptr && app.solar_result()->sectors.size() == 8) &&
+        (vtx9 > 200);
+
     // 3D 视口悬停拾取 + 剖切面与 Hillshade 模式渲染验证
     bool has_3d_hover = false;
     bool has_3d_clip_and_hillshade = false;
