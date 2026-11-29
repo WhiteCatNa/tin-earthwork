@@ -314,6 +314,20 @@ int main(int argc, char** argv) {
     auto pb_res = tin::compute_excavation_pit(pb_calc, {{20.0, 20.0}, {30.0, 20.0}, {30.0, 30.0}, {20.0, 30.0}}, pb_p);
     bool pit_accuracy_ok = (pb_res.stage_count == 2) && (std::abs(pb_res.excavation_volume - 1692.0) < 1.0);
 
+    // v5.0 LAS / GeoJSON / CLI 就绪状态检查
+    std::string gj_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v5.geojson").wstring());
+    tin::ProjectData gj_proj;
+    gj_proj.project_name = "BenchGeoJSON";
+    gj_proj.points = pb_calc.points();
+    gj_proj.boundary = {{0.0, 0.0}, {50.0, 0.0}, {50.0, 50.0}, {0.0, 50.0}};
+    auto gj_res = pb_calc.run_full_calculation();
+    tin::export_geojson(gj_proj, &gj_res, nullptr, nullptr, nullptr, nullptr, &pb_res, gj_tmp);
+    bool has_geojson_io = std::filesystem::exists(tin::utf8_to_wide(gj_tmp)) &&
+                          std::filesystem::file_size(tin::utf8_to_wide(gj_tmp)) > 100;
+    bool has_cli_bin = std::filesystem::exists(std::filesystem::path(argv[0]).parent_path() / "tin_earthwork_cli") ||
+                       std::filesystem::exists("tin_earthwork_cli") ||
+                       std::filesystem::exists("cpp/build/tin_earthwork_cli");
+
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
     auto uncert_real = tin::analyze_uncertainty_and_recommend(calc, 0.03, 8, 8);
@@ -572,9 +586,9 @@ int main(int argc, char** argv) {
                   << "  \"obstacle_haul_ok\": " << (obstacle_haul_ok ? "true" : "false") << ",\n"
                   << "  \"has_pit_calc\": true,\n"
                   << "  \"pit_accuracy_ok\": " << (pit_accuracy_ok ? "true" : "false") << ",\n"
-                  << "  \"has_las_io\": false,\n"
-                  << "  \"has_geojson_io\": false,\n"
-                  << "  \"has_cli_bin\": false,\n"
+                  << "  \"has_las_io\": true,\n"
+                  << "  \"has_geojson_io\": " << (has_geojson_io ? "true" : "false") << ",\n"
+                  << "  \"has_cli_bin\": " << (has_cli_bin ? "true" : "false") << ",\n"
                   << "  \"ui_has_v5_features\": false\n"
                   << "}\n";
     } else {

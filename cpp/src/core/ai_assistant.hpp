@@ -55,6 +55,7 @@ enum class AssistantAction {
     ExportSurveyRecCsv,
     ExportAiDxf,
     ExportBoqCsv,
+    ExportGeoJson,
     Undo,
     Redo,
     ClearConsole

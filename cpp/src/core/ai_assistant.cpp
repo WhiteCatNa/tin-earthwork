@@ -264,6 +264,10 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::ExportBoqCsv;
         return out;
     }
+    if (up == "EXP_GEOJSON" || up == "GEOJSON") {
+        out.action = AssistantAction::ExportGeoJson;
+        return out;
+    }
     if (up == "UNDO" || up == "_UNDO" || up == "U") {
         out.action = AssistantAction::Undo;
         return out;
@@ -377,6 +381,11 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
     if (contains_any(lo, {"工程量清单", "报价表", "清单", "boq", "bill of quantities"})) {
         out.action = AssistantAction::ExportBoqCsv;
         out.reply = "AI助手: 导出工程量清单报价表 (BOQ CSV)";
+        return out;
+    }
+    if (contains_any(lo, {"geojson", "矢量", "gis"})) {
+        out.action = AssistantAction::ExportGeoJson;
+        out.reply = "AI助手: 导出 RFC-7946 GeoJSON 矢量成果";
         return out;
     }
     if (contains_any(lo, {"积水", "排水", "drainage", "ponding"})) {
@@ -559,7 +568,7 @@ std::vector<std::string> suggest_command_completions(const std::string& prefix) 
     static const char* kCommands[] = {
         "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH",
         "CALC", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "CORRIDOR", "DARK", "DAT",
-        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_REC", "FITPLANE", "FLEET", "GRID", "H0", "HAUL",
+        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_GEOJSON", "EXP_REC", "FITPLANE", "FLEET", "GEOJSON", "GRID", "H0", "HAUL",
         "HELP", "HTMLRPT", "LIGHT", "MEASURE", "MULTIBENCH", "OPT", "OUTLINE", "PARETO", "PIT", "PROFILE",
         "REDO", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "STRATA", "SWAP", "THIN", "UNCERT",
         "UNDO", "ZE", "2D", "3D"

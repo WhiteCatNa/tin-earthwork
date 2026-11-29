@@ -21,6 +21,7 @@ struct ImportPointsResult {
 
 // 数据导入与质量检查
 ImportPointsResult import_points_file(const std::string& utf8_path);
+ImportPointsResult import_las_points(const std::string& utf8_path, bool ground_only = false, int max_points = 50000);
 ValidationIssues validate_points(const std::vector<SurveyPoint>& points);
 
 // 边界与特征线导入（支持 DXF / CSV / TXT / DAT）
@@ -44,6 +45,15 @@ void export_corridor_csv(const CorridorResult& corridor, const std::string& utf8
 void export_survey_recommendations_csv(const UncertaintyReport& uncertainty, const std::string& utf8_path);
 void export_sensitivity_csv(const SensitivityCurveResult& curve, const std::string& utf8_path);
 void export_pareto_csv(const GradeParetoResult& pareto, const std::string& utf8_path);
+void export_geojson(
+    const ProjectData& project,
+    const CalculationResult* result,
+    const SiteHealthReport* health,
+    const UncertaintyReport* uncertainty,
+    const MultiBenchResult* multi_bench,
+    const CorridorResult* corridor,
+    const PitResult* pit,
+    const std::string& utf8_path);
 void export_ai_overlays_dxf(
     const CalculationResult* result,
     const SiteHealthReport* health,

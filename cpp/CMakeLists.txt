@@ -177,6 +177,26 @@ add_executable(tin_earthwork_benchmark
     tests/test_ai_benchmark.cpp
 )
 
+# ---------- 独立无头批处理 CLI（支持 LAS/Excel/CSV 导入 + 优化 + 全成果导出） ----------
+add_executable(tin_earthwork_cli
+    src/cli/main_cli.cpp
+)
+
+target_link_libraries(tin_earthwork_cli PRIVATE tin_earthwork_core)
+
+if (MINGW OR CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(tin_earthwork_cli PRIVATE
+        -finput-charset=UTF-8 -fexec-charset=UTF-8 -O2 -Wall -Wextra
+    )
+    if (MINGW)
+        target_link_options(tin_earthwork_cli PRIVATE -static-libgcc -static-libstdc++ -static)
+    endif()
+elseif (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(tin_earthwork_cli PRIVATE -O2 -Wall -Wextra)
+elseif (MSVC)
+    target_compile_options(tin_earthwork_cli PRIVATE /utf-8 /O2 /W3)
+endif()
+
 target_link_libraries(tin_earthwork_benchmark PRIVATE tin_earthwork_ui_lib tin_earthwork_core)
 
 if (MINGW OR CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -204,4 +224,8 @@ add_test(
 add_test(
     NAME tin_earthwork_ai_benchmark
     COMMAND tin_earthwork_benchmark "${CMAKE_CURRENT_SOURCE_DIR}/../test_data_1000.xlsx"
+)
+add_test(
+    NAME tin_earthwork_cli_smoke
+    COMMAND tin_earthwork_cli --input "${CMAKE_CURRENT_SOURCE_DIR}/../test_data_1000.xlsx" --balance --ai-opt --pareto --multi-bench 3 --corridor --json
 )

@@ -747,15 +747,112 @@ ValidationIssues validate_points(const std::vector<SurveyPoint>& points) {
     return issues;
 }
 
+ImportPointsResult import_las_points(const std::string& utf8_path, bool ground_only, int max_points) {
+    auto bytes = read_file_bytes(utf8_path);
+    if (bytes.size() < 227 || std::memcmp(bytes.data(), "LASF", 4) != 0) {
+        throw std::runtime_error("无效的 LAS 二进制点云文件（缺少 LASF 文件头）");
+    }
+
+    auto u16 = [&](size_t off) -> std::uint16_t {
+        std::uint16_t v = 0;
+        std::memcpy(&v, bytes.data() + off, 2);
+        return v;
+    };
+    auto u32 = [&](size_t off) -> std::uint32_t {
+        std::uint32_t v = 0;
+        std::memcpy(&v, bytes.data() + off, 4);
+        return v;
+    };
+    auto u64 = [&](size_t off) -> std::uint64_t {
+        std::uint64_t v = 0;
+        std::memcpy(&v, bytes.data() + off, 8);
+        return v;
+    };
+    auto i32 = [&](size_t off) -> std::int32_t {
+        std::int32_t v = 0;
+        std::memcpy(&v, bytes.data() + off, 4);
+        return v;
+    };
+    auto f64 = [&](size_t off) -> double {
+        double v = 0.0;
+        std::memcpy(&v, bytes.data() + off, 8);
+        return v;
+    };
+
+    const std::uint8_t ver_major = bytes[24];
+    const std::uint8_t ver_minor = bytes[25];
+    const std::uint16_t header_sz = u16(94);
+    const std::uint32_t pt_offset = u32(96);
+    const std::uint8_t pt_fmt = static_cast<std::uint8_t>(bytes[104] & 0x3F);
+    const std::uint16_t rec_len = u16(105);
+    std::uint64_t pt_count = u32(107);
+    if (ver_major >= 1 && ver_minor >= 4 && header_sz >= 375 && bytes.size() >= 255 && pt_count == 0) {
+        pt_count = u64(247);
+    }
+
+    if (pt_offset >= bytes.size() || rec_len < 16 || pt_count == 0) {
+        throw std::runtime_error("LAS 点云记录为空或偏移异常");
+    }
+
+    const double sx = f64(131), sy = f64(139), sz = f64(147);
+    const double ox = f64(155), oy = f64(163), oz = f64(171);
+
+    std::uint64_t avail = (bytes.size() - pt_offset) / rec_len;
+    std::uint64_t total = std::min(pt_count, avail);
+    if (total == 0) {
+        throw std::runtime_error("LAS 文件字节长度不足");
+    }
+
+    std::uint64_t cap = (max_points > 0) ? static_cast<std::uint64_t>(max_points) : total;
+    std::uint64_t stride = std::max<std::uint64_t>(1, (total + cap - 1) / cap);
+
+    ImportPointsResult out;
+    out.detected_format = "LAS " + std::to_string(ver_major) + "." + std::to_string(ver_minor) +
+                          " (F" + std::to_string(pt_fmt) + (ground_only ? " 地面点" : "") + ")";
+    out.points.reserve(static_cast<size_t>(std::min(total, cap)));
+
+    for (std::uint64_t i = 0; i < total; i += stride) {
+        size_t pos = pt_offset + static_cast<size_t>(i) * rec_len;
+        std::uint8_t cls = 0;
+        if (pt_fmt <= 5 && pos + 15 < bytes.size()) {
+            cls = static_cast<std::uint8_t>(bytes[pos + 15] & 0x1F);
+        } else if (pt_fmt >= 6 && pos + 16 < bytes.size()) {
+            cls = bytes[pos + 16];
+        }
+        if (ground_only && cls != 2) continue;
+
+        double x = static_cast<double>(i32(pos)) * sx + ox;
+        double y = static_cast<double>(i32(pos + 4)) * sy + oy;
+        double z = static_cast<double>(i32(pos + 8)) * sz + oz;
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) continue;
+
+        SurveyPoint sp;
+        sp.id = "L" + std::to_string(out.points.size() + 1);
+        sp.x = x;
+        sp.y = y;
+        sp.z = z;
+        out.points.push_back(std::move(sp));
+    }
+
+    if (out.points.empty()) {
+        throw std::runtime_error(ground_only ? "LAS 中未找到分类=2 的地面点" : "LAS 未解析出有效测点");
+    }
+    out.issues = validate_points(out.points);
+    return out;
+}
+
 ImportPointsResult import_points_file(const std::string& utf8_path) {
     std::string ext = file_extension_lower(utf8_path);
+    if (ext == ".las") {
+        return import_las_points(utf8_path, false, 50000);
+    }
     auto bytes = read_file_bytes(utf8_path);
 
     if (ext == ".xlsx") {
         return import_xlsx_bytes(bytes);
     }
     if (ext != ".csv" && ext != ".txt" && ext != ".dat") {
-        throw std::runtime_error("不支持的文件格式: " + ext + "（支持 .xlsx / .csv / .txt / .dat）");
+        throw std::runtime_error("不支持的文件格式: " + ext + "（支持 .xlsx / .csv / .txt / .dat / .las）");
     }
 
     std::string text = decode_text_auto(bytes);
@@ -1650,6 +1747,144 @@ void export_pareto_csv(const GradeParetoResult& pareto, const std::string& utf8_
            << p.summary.total_cost << "\n";
     }
     write_utf8_text(utf8_path, os.str(), true);
+}
+
+void export_geojson(
+    const ProjectData& project,
+    const CalculationResult* result,
+    const SiteHealthReport* health,
+    const UncertaintyReport* uncertainty,
+    const MultiBenchResult* multi_bench,
+    const CorridorResult* corridor,
+    const PitResult* pit,
+    const std::string& utf8_path) {
+    json fc;
+    fc["type"] = "FeatureCollection";
+    fc["name"] = project.project_name;
+    json features = json::array();
+
+    auto ring_to_json = [](const std::vector<XY>& ring) {
+        json coords = json::array();
+        for (const auto& p : ring) coords.push_back({p.x, p.y});
+        if (!ring.empty() && (ring.front().x != ring.back().x || ring.front().y != ring.back().y)) {
+            coords.push_back({ring.front().x, ring.front().y});
+        }
+        return json::array({coords});
+    };
+
+    if (project.boundary.size() >= 3) {
+        json props = {{"layer", "boundary"}, {"project", project.project_name}};
+        if (result) {
+            props["total_cut"] = result->total_cut;
+            props["total_fill"] = result->total_fill;
+            props["net_volume"] = result->net_volume;
+            props["computed_area"] = result->computed_area;
+        }
+        features.push_back({
+            {"type", "Feature"},
+            {"geometry", {{"type", "Polygon"}, {"coordinates", ring_to_json(project.boundary)}}},
+            {"properties", props}
+        });
+    } else if (result) {
+        features.push_back({
+            {"type", "Feature"},
+            {"geometry", nullptr},
+            {"properties", {
+                {"layer", "project_summary"},
+                {"project", project.project_name},
+                {"total_cut", result->total_cut},
+                {"total_fill", result->total_fill},
+                {"net_volume", result->net_volume},
+                {"computed_area", result->computed_area}
+            }}
+        });
+    }
+
+    if (health) {
+        for (const auto& a : health->anomalies) {
+            features.push_back({
+                {"type", "Feature"},
+                {"geometry", {{"type", "Point"}, {"coordinates", {a.x, a.y, a.z}}}},
+                {"properties", {
+                    {"layer", "anomaly"},
+                    {"point_id", a.point_id},
+                    {"expected_z", a.expected_z},
+                    {"residual", a.residual},
+                    {"reason", a.reason}
+                }}
+            });
+        }
+    }
+
+    if (uncertainty) {
+        for (const auto& r : uncertainty->recommendations) {
+            features.push_back({
+                {"type", "Feature"},
+                {"geometry", {{"type", "Point"}, {"coordinates", {r.x, r.y, r.estimated_z}}}},
+                {"properties", {
+                    {"layer", "survey_recommendation"},
+                    {"rank", r.rank},
+                    {"expected_error_drop", r.expected_error_drop},
+                    {"reason", r.reason}
+                }}
+            });
+        }
+    }
+
+    if (multi_bench && multi_bench->bench_count >= 2) {
+        for (size_t i = 0; i < multi_bench->dividers.size(); ++i) {
+            const auto& dv = multi_bench->dividers[i];
+            features.push_back({
+                {"type", "Feature"},
+                {"geometry", {{"type", "LineString"}, {"coordinates", {{dv.start.x, dv.start.y}, {dv.end.x, dv.end.y}}}}},
+                {"properties", {
+                    {"layer", "multi_bench_divider"},
+                    {"step_height", dv.step_height},
+                    {"wall_cost", dv.wall_cost}
+                }}
+            });
+        }
+    }
+
+    if (corridor && corridor->stations.size() >= 2) {
+        json line_coords = json::array();
+        for (const auto& st : corridor->stations) {
+            line_coords.push_back({st.center.x, st.center.y, st.design_z});
+        }
+        features.push_back({
+            {"type", "Feature"},
+            {"geometry", {{"type", "LineString"}, {"coordinates", line_coords}}},
+            {"properties", {
+                {"layer", "corridor_alignment"},
+                {"total_length", corridor->total_length},
+                {"grade_pct", corridor->grade_pct},
+                {"total_cut", corridor->total_cut},
+                {"total_fill", corridor->total_fill}
+            }}
+        });
+    }
+
+    if (pit && pit->bottom_ring.size() >= 3) {
+        features.push_back({
+            {"type", "Feature"},
+            {"geometry", {{"type", "Polygon"}, {"coordinates", ring_to_json(pit->bottom_ring)}}},
+            {"properties", {
+                {"layer", "pit_bottom"},
+                {"stage_count", pit->stage_count},
+                {"excavation_volume", pit->excavation_volume}
+            }}
+        });
+        if (pit->top_ring.size() >= 3) {
+            features.push_back({
+                {"type", "Feature"},
+                {"geometry", {{"type", "Polygon"}, {"coordinates", ring_to_json(pit->top_ring)}}},
+                {"properties", {{"layer", "pit_top"}, {"top_area", pit->top_area}}}
+            });
+        }
+    }
+
+    fc["features"] = std::move(features);
+    write_utf8_text(utf8_path, fc.dump(2), false);
 }
 
 void save_rgba_png(const std::uint8_t* rgba, int width, int height, const std::string& utf8_path) {

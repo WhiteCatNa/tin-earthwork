@@ -1426,6 +1426,9 @@ void CassApp::execute_command(const std::string& raw_cmd) {
     case AssistantAction::ExportBoqCsv:
         action_export_boq_csv();
         break;
+    case AssistantAction::ExportGeoJson:
+        log_cmd("命令: _GEOJSON -> GeoJSON 导出将在 Phase 4 菜单接入");
+        break;
     case AssistantAction::Undo:
         undo();
         break;

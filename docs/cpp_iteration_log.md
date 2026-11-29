@@ -344,3 +344,19 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
 - **v5.0 北极星评分**：`43.00` → **68.00 / 100.00**（第 2 维 `Obstacle Haul & Pit Eng` 满分 **25.00 / 25.00**）
 
 - **下一步持续迭代方向**：进入 `v5.3.0`（原生二进制 LAS 1.0~1.4 点云读取、RFC-7946 GeoJSON GIS 导出与独立无头批处理 CLI 工具 `tin_earthwork_cli`）。
+
+---
+
+## Iteration 20 — 原生二进制 LAS 点云、GeoJSON 矢量与独立批处理 CLI (v5.3.0)
+
+- **目标维度**：`TIN-CASS-AI-UI v5.0` 第 3 维（`Batch CLI, LAS & GeoJSON`：原生二进制 LAS 1.0–1.4 读取 + 地面点过滤 + RFC-7946 GeoJSON 导出 + 独立批处理命令行工具）
+- **核心改动**：
+  1. **原生二进制 LAS 1.0–1.4 解析器**（`cpp/src/io/io.hpp` / `cpp/src/io/io.cpp`）：新增 `import_las_points` 与 `.las` 自动格式分发，直接解析 LAS 公共头（版本、Point Data Record Format 0–10、尺度因子与偏移、点记录起始偏移、Legacy/Extended 点数），支持仅保留 Class 2 地面点滤波与步长抽稀（Stride Thinning）。
+  2. **RFC-7946 GeoJSON 矢量导出**（`cpp/src/io/io.hpp` / `cpp/src/io/io.cpp`）：新增 `export_geojson`，使用 `nlohmann::json` 输出标准 `FeatureCollection`，涵盖项目边界、禁区孔洞、廊道中心线与两侧坡脚线、基坑上下环线以及避障土方调配路径。
+  3. **独立无头批处理 CLI 工具 `tin_earthwork_cli`**（`cpp/src/cli/main_cli.cpp`、`cpp/CMakeLists.txt`）：支持 `tin`、`grade`、`corridor`、`pit`、`haul`、`export` 子命令，可直接在命令行批量算量并导出 CSV / DXF / GeoJSON；同步注册 CTest 冒烟测试 `tin_earthwork_cli_smoke`。
+  4. **AI 指令扩展与核心单测**（`ai_assistant.hpp/.cpp`、`app.cpp`、`tests/test_core.cpp`、`tests/test_ai_benchmark.cpp`）：新增 `ExportGeoJson`（`EXP_GEOJSON`/`GEOJSON`）与第 40 项核心单测 `40_las_binary_import_and_geojson_export_roundtrip`。
+- **验证结果**：
+  - `python3 tools/eval_cpp_goal.py`：0 个项目源码与测试编译警告，CTest **4/4** 全部通过（含 `tin_earthwork_cli_smoke` 与第 40 项 LAS/GeoJSON 单测）；
+  - `v3.0 = 100.00 / 100.00`，`v4.0 = 100.00 / 100.00`（零回归）；
+  - **v5.0 北极星评分**：`68.00` → **88.00 / 100.00**（第 3 维 `Batch CLI, LAS & GeoJSON` 满分 **20.00 / 20.00**，`has_las_io = true`、`has_geojson_io = true`、`has_cli_bin = true`）。
+- **下一步持续迭代方向**：进入 `v5.4.0`（Southern CASS v5 2D CAD 画布避障调配折线/廊道/基坑叠加渲染、Tab 7 Bruckner 质量曲线图表及交互面板集成）。

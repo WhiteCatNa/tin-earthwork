@@ -1211,6 +1211,67 @@ int main(int argc, char** argv) {
         check_near(pit.excavation_volume, 1692.0, 1e-2, "2-stage benched pit matches exact analytical frustum sum");
     });
 
+    // 40. 原生二进制 LAS 1.2 点云读取与地面点分类过滤 + RFC-7946 GeoJSON 导出校验
+    run_test("40_las_binary_import_and_geojson_export_roundtrip", [&]() {
+        auto tmp = std::filesystem::temp_directory_path() / L"tin_earthwork_cpp_tests";
+        std::filesystem::create_directories(tmp);
+        std::string las_p = tin::wide_to_utf8((tmp / L"sample_v12.las").wstring());
+
+        // 构造合法 LAS 1.2 Point Format 0 二进制点云（含地面点 class=2 与非地面点 class=5）
+        std::vector<std::uint8_t> buf(227 + 20 * 12, 0);
+        std::memcpy(buf.data(), "LASF", 4);
+        buf[24] = 1; buf[25] = 2; // LAS 1.2
+        auto w16 = [&](size_t o, std::uint16_t v) { std::memcpy(buf.data() + o, &v, 2); };
+        auto w32 = [&](size_t o, std::uint32_t v) { std::memcpy(buf.data() + o, &v, 4); };
+        auto wi32 = [&](size_t o, std::int32_t v) { std::memcpy(buf.data() + o, &v, 4); };
+        auto wf64 = [&](size_t o, double v) { std::memcpy(buf.data() + o, &v, 8); };
+        w16(94, 227);  // header size
+        w32(96, 227);  // offset to point data
+        buf[104] = 0;  // point data format 0
+        w16(105, 20);  // record length
+        w32(107, 12);  // 12 points
+        wf64(131, 0.001); wf64(139, 0.001); wf64(147, 0.001); // scale
+        wf64(155, 0.0);   wf64(163, 0.0);   wf64(171, 0.0);   // offset
+        for (int i = 0; i < 12; ++i) {
+            size_t pos = 227 + static_cast<size_t>(i) * 20;
+            double x = (i % 4) * 10.0, y = (i / 4) * 10.0;
+            bool is_ground = (i < 9);
+            double z = is_ground ? (20.0 + 0.02 * x) : 35.0; // 非地面点树冠抬高 15m
+            wi32(pos, static_cast<std::int32_t>(std::llround(x * 1000.0)));
+            wi32(pos + 4, static_cast<std::int32_t>(std::llround(y * 1000.0)));
+            wi32(pos + 8, static_cast<std::int32_t>(std::llround(z * 1000.0)));
+            buf[pos + 15] = is_ground ? 2 : 5;
+        }
+        {
+            std::ofstream ofs(std::filesystem::path(tin::utf8_to_wide(las_p)), std::ios::binary);
+            ofs.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+        }
+
+        auto imp_all = tin::import_points_file(las_p);
+        check_true(imp_all.points.size() == 12, "import_points_file reads all 12 LAS points");
+        auto imp_gnd = tin::import_las_points(las_p, true, 50000);
+        check_true(imp_gnd.points.size() == 9, "LAS ground_only filters 9 class-2 ground points");
+
+        tin::TINEarthworkCalculator calc(20.1);
+        calc.add_points(imp_gnd.points);
+        auto res = calc.run_full_calculation();
+        auto pit = tin::compute_excavation_pit(calc, {{5.0, 5.0}, {15.0, 5.0}, {15.0, 15.0}, {5.0, 15.0}},
+                                               tin::PitParams{18.0, 0.5, 0.5, 4.0, 1.0});
+        tin::ProjectData proj;
+        proj.project_name = "LAS_GeoJSON_Verify";
+        proj.points = imp_gnd.points;
+        proj.boundary = {{0.0, 0.0}, {30.0, 0.0}, {30.0, 20.0}, {0.0, 20.0}};
+        std::string gj_p = tin::wide_to_utf8((tmp / L"site.geojson").wstring());
+        tin::export_geojson(proj, &res, nullptr, nullptr, nullptr, nullptr, &pit, gj_p);
+
+        std::ifstream ifs(std::filesystem::path(tin::utf8_to_wide(gj_p)), std::ios::binary);
+        std::string gjs((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        check_true(gjs.find("\"FeatureCollection\"") != std::string::npos &&
+                   gjs.find("\"pit_bottom\"") != std::string::npos &&
+                   gjs.find("\"LAS_GeoJSON_Verify\"") != std::string::npos,
+                   "GeoJSON FeatureCollection contains boundary and pit layers");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }
