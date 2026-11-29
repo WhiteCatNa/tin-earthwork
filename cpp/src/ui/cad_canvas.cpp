@@ -289,6 +289,20 @@ void CadCanvas::render(const ProjectData& project,
     ImGui::InvisibleButton("##cad_canvas_interact", avail,
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
                            ImGuiButtonFlags_MouseButtonMiddle);
+    if (result != nullptr && !result->triangles.empty()) {
+        if (indexed_result_ != result ||
+            indexed_tri_count_ != result->triangles.size() ||
+            indexed_elapsed_ms_ != result->elapsed_ms) {
+            tri_index_.build(*result);
+            indexed_result_ = result;
+            indexed_tri_count_ = result->triangles.size();
+            indexed_elapsed_ms_ = result->elapsed_ms;
+        }
+    } else if (indexed_result_ != nullptr) {
+        indexed_result_ = nullptr;
+        indexed_tri_count_ = 0;
+        indexed_elapsed_ms_ = -1.0;
+    }
     bool hovered = ImGui::IsItemHovered();
     ImGuiIO& io = ImGui::GetIO();
     ImVec2 mouse = io.MousePos;
@@ -349,14 +363,11 @@ void CadCanvas::render(const ProjectData& project,
             // 左键未拖动则算点击
             if (!pan_moved_ && tool == CadToolMode::Select && hovered && result != nullptr) {
                 XY click_w = screen_to_world(mouse, view_origin, view_size);
-                for (const auto& tri : result->triangles) {
-                    if (tri.is_boundary) continue;
-                    if (point_in_tri_xy(click_w.x, click_w.y, tri)) {
-                        selected_tri_id = tri.id;
-                        if (callbacks.on_triangle_selected) {
-                            callbacks.on_triangle_selected(tri.id);
-                        }
-                        break;
+                if (auto hit = tri_index_.locate(click_w.x, click_w.y)) {
+                    const auto& tri = result->triangles[static_cast<size_t>(hit->tri_index)];
+                    selected_tri_id = tri.id;
+                    if (callbacks.on_triangle_selected) {
+                        callbacks.on_triangle_selected(tri.id);
                     }
                 }
             }
@@ -1380,43 +1391,17 @@ void CadCanvas::render(const ProjectData& project,
             dl->AddText(ImVec2(nc.x - 4.0f, nc.y - 28.0f), nfill, "N");
         }
 
-        // 右下角实时鼠标悬停工程遥测 HUD（地面高程 / 设计标高 / 挖填高差 / 局部坡度与坡向）
-        if (hover_valid_ && result != nullptr && !result->triangles.empty()) {
-            const double hx = hover_world_.x;
-            const double hy = hover_world_.y;
-            for (const auto& t : result->triangles) {
-                if (t.is_boundary || t.area <= 1e-12) continue;
-                double xmin_t = std::min({t.p0.x, t.p1.x, t.p2.x});
-                double xmax_t = std::max({t.p0.x, t.p1.x, t.p2.x});
-                if (hx < xmin_t - 1e-6 || hx > xmax_t + 1e-6) continue;
-                double ymin_t = std::min({t.p0.y, t.p1.y, t.p2.y});
-                double ymax_t = std::max({t.p0.y, t.p1.y, t.p2.y});
-                if (hy < ymin_t - 1e-6 || hy > ymax_t + 1e-6) continue;
-
-                double denom = (t.p1.y - t.p2.y) * (t.p0.x - t.p2.x) +
-                               (t.p2.x - t.p1.x) * (t.p0.y - t.p2.y);
-                if (std::abs(denom) <= 1e-18) continue;
-                double u = ((t.p1.y - t.p2.y) * (hx - t.p2.x) + (t.p2.x - t.p1.x) * (hy - t.p2.y)) / denom;
-                double v = ((t.p2.y - t.p0.y) * (hx - t.p2.x) + (t.p0.x - t.p2.x) * (hy - t.p2.y)) / denom;
-                double w = 1.0 - u - v;
-                if (u < -1e-4 || v < -1e-4 || w < -1e-4) continue;
-
-                double nat_z = u * t.p0.z + v * t.p1.z + w * t.p2.z;
-                double des_z = u * t.p0.design_z + v * t.p1.design_z + w * t.p2.design_z;
-                double dz = nat_z - des_z;
-
-                double dx1 = t.p1.x - t.p0.x, dy1 = t.p1.y - t.p0.y, dz1 = t.p1.z - t.p0.z;
-                double dx2 = t.p2.x - t.p0.x, dy2 = t.p2.y - t.p0.y, dz2 = t.p2.z - t.p0.z;
-                double gx = (dz1 * dy2 - dz2 * dy1) / denom;
-                double gy = (dx1 * dz2 - dx2 * dz1) / denom;
-                double slope_pct = std::hypot(gx, gy) * 100.0;
-                double aspect = std::atan2(-gx, -gy) * (180.0 / 3.14159265358979323846);
-                if (aspect < 0.0) aspect += 360.0;
-
+        // 右下角实时鼠标悬停工程遥测 HUD（O(1) 空间索引定位）
+        std::optional<TriangleHit> hud_hit;
+        if (hover_valid_ && result != nullptr && !tri_index_.empty()) {
+            hud_hit = tri_index_.locate(hover_world_.x, hover_world_.y);
+            if (hud_hit) {
+                double dz = hud_hit->nat_z - hud_hit->des_z;
                 char hbuf[160];
                 std::snprintf(hbuf, sizeof(hbuf),
                               "地面Z=%.2fm | 设计H=%.2fm | %s%.2fm | 坡度%.1f%% (%.0f°)",
-                              nat_z, des_z, (dz >= 0.0 ? "挖+" : "填"), dz, slope_pct, aspect);
+                              hud_hit->nat_z, hud_hit->des_z, (dz >= 0.0 ? "挖+" : "填"), dz,
+                              hud_hit->slope_pct, hud_hit->aspect_deg);
                 ImVec2 ts = ImGui::CalcTextSize(hbuf);
                 ImVec2 hp(view_end.x - ts.x - 18.0f, view_end.y - ts.y - 16.0f);
                 ImU32 hbg = dark_mode ? col32(0x14, 0x18, 0x1F, 225) : col32(0xFF, 0xFF, 0xFF, 235);
@@ -1424,7 +1409,6 @@ void CadCanvas::render(const ProjectData& project,
                 dl->AddRectFilled(ImVec2(hp.x - 7, hp.y - 4), ImVec2(hp.x + ts.x + 7, hp.y + ts.y + 4), hbg, 2.0f);
                 dl->AddRect(ImVec2(hp.x - 7, hp.y - 4), ImVec2(hp.x + ts.x + 7, hp.y + ts.y + 4), hbd, 2.0f);
                 dl->AddText(hp, dark_mode ? col32(0xE4, 0xE7, 0xEC) : col32(0x0F, 0x17, 0x2A), hbuf);
-                break;
             }
         }
     }
@@ -1452,40 +1436,20 @@ void CadCanvas::render(const ProjectData& project,
 
         const Triangle* hover_tri = nullptr;
         double tri_nat_z = 0.0, tri_des_z = 0.0, tri_slope_pct = 0.0, tri_aspect = 0.0;
-        if (result && !result->triangles.empty()) {
-            for (const auto& t : result->triangles) {
-                if (t.is_boundary || t.area <= 1e-12) continue;
-                double xmin_t = std::min({t.p0.x, t.p1.x, t.p2.x});
-                double xmax_t = std::max({t.p0.x, t.p1.x, t.p2.x});
-                if (hx < xmin_t - 1e-6 || hx > xmax_t + 1e-6) continue;
-                double ymin_t = std::min({t.p0.y, t.p1.y, t.p2.y});
-                double ymax_t = std::max({t.p0.y, t.p1.y, t.p2.y});
-                if (hy < ymin_t - 1e-6 || hy > ymax_t + 1e-6) continue;
-                double denom = (t.p1.y - t.p2.y) * (t.p0.x - t.p2.x) +
-                               (t.p2.x - t.p1.x) * (t.p0.y - t.p2.y);
-                if (std::abs(denom) <= 1e-18) continue;
-                double u = ((t.p1.y - t.p2.y) * (hx - t.p2.x) + (t.p2.x - t.p1.x) * (hy - t.p2.y)) / denom;
-                double v = ((t.p2.y - t.p0.y) * (hx - t.p2.x) + (t.p0.x - t.p2.x) * (hy - t.p2.y)) / denom;
-                double w = 1.0 - u - v;
-                if (u < -1e-4 || v < -1e-4 || w < -1e-4) continue;
-                hover_tri = &t;
-                tri_nat_z = u * t.p0.z + v * t.p1.z + w * t.p2.z;
-                tri_des_z = u * t.p0.design_z + v * t.p1.design_z + w * t.p2.design_z;
-                double dx1 = t.p1.x - t.p0.x, dy1 = t.p1.y - t.p0.y, dz1 = t.p1.z - t.p0.z;
-                double dx2 = t.p2.x - t.p0.x, dy2 = t.p2.y - t.p0.y, dz2 = t.p2.z - t.p0.z;
-                double gx = (dz1 * dy2 - dz2 * dy1) / denom;
-                double gy = (dx1 * dz2 - dx2 * dz1) / denom;
-                tri_slope_pct = std::hypot(gx, gy) * 100.0;
-                tri_aspect = std::atan2(-gx, -gy) * (180.0 / 3.14159265358979323846);
-                if (tri_aspect < 0.0) tri_aspect += 360.0;
-                break;
-            }
-            if (hover_tri && hover_tri->id != selected_tri_id) {
-                ImVec2 ta = world_to_screen(hover_tri->p0.x, hover_tri->p0.y, view_origin, view_size);
-                ImVec2 tb = world_to_screen(hover_tri->p1.x, hover_tri->p1.y, view_origin, view_size);
-                ImVec2 tc = world_to_screen(hover_tri->p2.x, hover_tri->p2.y, view_origin, view_size);
-                dl->AddTriangleFilled(ta, tb, tc, col32(0xFF, 0xFF, 0xFF, 28));
-                dl->AddTriangle(ta, tb, tc, col32(0xE4, 0xE7, 0xEC, 230), 2.0f);
+        if (result && !tri_index_.empty()) {
+            if (auto hit = tri_index_.locate(hx, hy)) {
+                hover_tri = &result->triangles[static_cast<size_t>(hit->tri_index)];
+                tri_nat_z = hit->nat_z;
+                tri_des_z = hit->des_z;
+                tri_slope_pct = hit->slope_pct;
+                tri_aspect = hit->aspect_deg;
+                if (hover_tri->id != selected_tri_id) {
+                    ImVec2 ta = world_to_screen(hover_tri->p0.x, hover_tri->p0.y, view_origin, view_size);
+                    ImVec2 tb = world_to_screen(hover_tri->p1.x, hover_tri->p1.y, view_origin, view_size);
+                    ImVec2 tc = world_to_screen(hover_tri->p2.x, hover_tri->p2.y, view_origin, view_size);
+                    dl->AddTriangleFilled(ta, tb, tc, col32(0xFF, 0xFF, 0xFF, 28));
+                    dl->AddTriangle(ta, tb, tc, col32(0xE4, 0xE7, 0xEC, 230), 2.0f);
+                }
             }
         }
 

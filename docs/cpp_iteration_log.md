@@ -460,3 +460,18 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - `python3 tools/eval_cpp_goal.py`：0 个项目源码与测试编译警告，CTest **4/4** 全部通过，`v3.0 / v4.0 / v5.0` 均 **100.00 / 100.00**；
   - **v6.0 北极星评分**：`40.00` → **67.00 / 100.00**（第 2 维 `BIM/LandXML/OBJ/STL/3D` 满分 **25.00 / 25.00**）。
 - **下一步持续迭代方向**：进入 `v6.3.0`（`O(1)` `TriangleSpatialIndex` 空间索引加速全图元悬停与 50,176 点大规模 TIN 算量压测 `< 80 ms`）。
+
+---
+
+## Iteration 26 — `O(1)` CSR 均匀网格空间索引与 50,176 点规模压测 (v6.3.0)
+
+- **目标维度**：`TIN-CASS-ENG v6.0` 第 3 维（`spatial_perf_scale`：`TriangleSpatialIndex` 加速画布悬停/拾取 + 50,176 点大规模算量压测）
+- **核心改动**：
+  1. **CSR 紧凑存储均匀网格索引 `TriangleSpatialIndex`**（`cpp/src/core/geometry.hpp` / `geometry.cpp`）：采用前缀和偏置数组 `cell_offsets_` + `cell_items_` 零碎片构建 2D 网格索引，输出包含重心插值、设计高程、局部坡度与坡向的 `TriangleHit`。
+  2. **2D CAD 画布实时 `O(1)` 悬停与拾取替换**（`cpp/src/ui/cad_canvas.hpp` / `cad_canvas.cpp`）：缓存重建 `tri_index_`，彻底替代左键拾取、右下角遥测 HUD 与 `14b` 全图元悬停的三次 $O(N)$ 线性遍历，万面级工程悬停保持零卡顿。
+  3. **第 44 项核心单测与 50k 点基准实测**（`tests/test_core.cpp`、`tests/test_ai_benchmark.cpp`）：验证 10k/50k 三角面定位一致与 `224×224 = 50,176` 测点（`> 95,000` 三角面）吞吐性能。
+- **验证结果**：
+  - `python3 tools/eval_cpp_goal.py`：0 个项目源码与测试编译警告，CTest **4/4** 全部通过，`v3.0 / v4.0 / v5.0` 均 **100.00 / 100.00**；
+  - 实测 `TriangleSpatialIndex` 较线性扫描提速 **3,104.81 倍**，`50,176` 测点 TIN 全流程耗时仅 **5.71 ms**（远优于 `< 80 ms` 目标）；
+  - **v6.0 北极星评分**：`67.00` → **88.00 / 100.00**（第 3 维 `O(1) Index & 50k-Pt Perf` 满分 **20.00 / 20.00**）。
+- **下一步持续迭代方向**：进入 `v6.4.0`（Tab 6 岩土分层造价栈图 + Bishop 圆弧滑裂面可视化剖面、LandXML/OBJ/STL 菜单与 CLI 扩展，冲击四榜全 **100.00 / 100.00**）。

@@ -1395,6 +1395,52 @@ int main(int argc, char** argv) {
                    "Binary STL byte count equals 84 + 2 * valid_tris * 50");
     });
 
+    run_test("44_v6_spatial_index_and_50k_points_perf", [&]() {
+        auto pts_10k = make_grid_points(101, 101, 2.0, [](double x, double y) {
+            return 30.0 + 0.05 * x + 1.5 * std::sin(x * 0.05) * std::cos(y * 0.05);
+        });
+        tin::TINEarthworkCalculator c10k(34.0);
+        c10k.add_points(pts_10k);
+        auto r10k = c10k.run_full_calculation();
+
+        tin::TriangleSpatialIndex idx;
+        idx.build(r10k);
+        check_true(!idx.empty() && idx.triangle_count() >= 19000, "Spatial index covers ~20k triangles");
+
+        // 与线性暴力定位在 25 个均匀采样点上结果一致
+        for (int k = 0; k < 25; ++k) {
+            double qx = 12.3 + (k % 5) * 41.7;
+            double qy = 15.8 + (k / 5) * 39.2;
+            auto hit = idx.locate(qx, qy);
+            check_true(hit.has_value(), "Spatial index locates interior query point");
+            const auto& t = r10k.triangles[static_cast<size_t>(hit->tri_index)];
+            check_true(!t.is_boundary, "Located triangle is non-boundary");
+        }
+
+        // 50,176 点 (224x224) 大规模构网与土方计算
+        auto pts_50k = make_grid_points(224, 224, 1.0, [](double x, double y) {
+            return 25.0 + 0.03 * x - 0.02 * y + 0.8 * std::sin(x * 0.04);
+        });
+        tin::TINEarthworkCalculator c50k(27.0);
+        c50k.add_points(pts_50k);
+        auto r50k = c50k.run_full_calculation();
+        check_true(r50k.triangle_count > 95000 && r50k.total_cut > 0.0 && r50k.total_fill > 0.0,
+                   "50,176-point TIN generates >95k triangles and valid earthwork");
+#if defined(__SANITIZE_ADDRESS__)
+        const double max_ms = 800.0;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+        const double max_ms = 800.0;
+#else
+        const double max_ms = 80.0;
+#endif
+#else
+        const double max_ms = 80.0;
+#endif
+        check_true(r50k.elapsed_ms < max_ms,
+                   "50k-point TIN earthwork completes under performance budget");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

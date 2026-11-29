@@ -362,6 +362,53 @@ int main(int argc, char** argv) {
                           std::filesystem::exists(tin::utf8_to_wide(stl_tmp)) &&
                           std::filesystem::file_size(tin::utf8_to_wide(stl_tmp)) > 84;
 
+    // v6.3 O(1) 空间索引加速比 & 50,176 点 (224x224) 大规模算量吞吐压测
+    auto pts_50k = make_grid_points(224, 224, 1.0, [](double x, double y) {
+        return 30.0 + 0.04 * x - 0.025 * y + 1.2 * std::sin(x * 0.05) * std::cos(y * 0.04);
+    });
+    tin::TINEarthworkCalculator calc50k(31.5);
+    calc50k.add_points(pts_50k);
+    auto r50k = calc50k.run_full_calculation();
+    double tin_50k_ms = r50k.elapsed_ms;
+
+    tin::TriangleSpatialIndex sp_idx;
+    sp_idx.build(r50k);
+    std::vector<tin::XY> queries;
+    queries.reserve(1000);
+    for (int i = 0; i < 1000; ++i) {
+        queries.push_back(tin::XY{5.3 + (i * 19 % 210), 4.7 + (i * 31 % 210)});
+    }
+    auto sq0 = std::chrono::steady_clock::now();
+    int hit_idx_cnt = 0;
+    for (const auto& q : queries) {
+        if (sp_idx.locate(q.x, q.y).has_value()) ++hit_idx_cnt;
+    }
+    auto sq1 = std::chrono::steady_clock::now();
+    double idx_us = std::chrono::duration<double, std::micro>(sq1 - sq0).count();
+
+    auto sl0 = std::chrono::steady_clock::now();
+    int hit_lin_cnt = 0;
+    for (size_t qi = 0; qi < 50; ++qi) { // 线性扫描取 50 次外推至 1000 次耗时以控制总测试耗时
+        const auto& q = queries[qi];
+        for (const auto& t : r50k.triangles) {
+            if (t.is_boundary) continue;
+            double denom = (t.p1.y - t.p2.y) * (t.p0.x - t.p2.x) + (t.p2.x - t.p1.x) * (t.p0.y - t.p2.y);
+            if (std::abs(denom) <= 1e-18) continue;
+            double u = ((t.p1.y - t.p2.y) * (q.x - t.p2.x) + (t.p2.x - t.p1.x) * (q.y - t.p2.y)) / denom;
+            double v = ((t.p2.y - t.p0.y) * (q.x - t.p2.x) + (t.p0.x - t.p2.x) * (q.y - t.p2.y)) / denom;
+            double w = 1.0 - u - v;
+            if (u >= -1e-4 && v >= -1e-4 && w >= -1e-4) {
+                ++hit_lin_cnt;
+                break;
+            }
+        }
+    }
+    auto sl1 = std::chrono::steady_clock::now();
+    double lin_us_1000 = std::chrono::duration<double, std::micro>(sl1 - sl0).count() * 20.0;
+    double spatial_speedup = (idx_us > 1e-3 && hit_idx_cnt == 1000 && hit_lin_cnt == 50)
+                                 ? (lin_us_1000 / idx_us)
+                                 : 0.0;
+
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
     auto uncert_real = tin::analyze_uncertainty_and_recommend(calc, 0.03, 8, 8);
@@ -673,9 +720,9 @@ int main(int argc, char** argv) {
                   << "  \"has_landxml_io\": " << (has_landxml_io ? "true" : "false") << ",\n"
                   << "  \"has_3d_mesh_io\": " << (has_3d_mesh_io ? "true" : "false") << ",\n"
                   << "  \"has_3d_hover\": " << (has_3d_hover ? "true" : "false") << ",\n"
-                  << "  \"has_spatial_index\": false,\n"
-                  << "  \"spatial_speedup\": 0.0,\n"
-                  << "  \"tin_50k_ms\": 999.0,\n"
+                  << "  \"has_spatial_index\": " << (hit_idx_cnt == 1000 ? "true" : "false") << ",\n"
+                  << "  \"spatial_speedup\": " << spatial_speedup << ",\n"
+                  << "  \"tin_50k_ms\": " << tin_50k_ms << ",\n"
                   << "  \"ui_has_v6_features\": false\n"
                   << "}\n";
     } else {

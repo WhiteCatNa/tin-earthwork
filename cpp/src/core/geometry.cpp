@@ -366,4 +366,128 @@ bool triangle_touches_ring(const XY& p0, const XY& p1, const XY& p2, const std::
     return false;
 }
 
+void TriangleSpatialIndex::build(const CalculationResult& result, int target_grid_dim) {
+    owner_ = &result;
+    valid_count_ = 0;
+    cell_offsets_.clear();
+    cell_items_.clear();
+
+    xmin_ = 1e30; ymin_ = 1e30; xmax_ = -1e30; ymax_ = -1e30;
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        ++valid_count_;
+        xmin_ = std::min({xmin_, t.p0.x, t.p1.x, t.p2.x});
+        xmax_ = std::max({xmax_, t.p0.x, t.p1.x, t.p2.x});
+        ymin_ = std::min({ymin_, t.p0.y, t.p1.y, t.p2.y});
+        ymax_ = std::max({ymax_, t.p0.y, t.p1.y, t.p2.y});
+    }
+    if (valid_count_ == 0) return;
+
+    double span_x = std::max(xmax_ - xmin_, 1e-6);
+    double span_y = std::max(ymax_ - ymin_, 1e-6);
+    int dim = (target_grid_dim > 0)
+                  ? std::clamp(target_grid_dim, 4, 256)
+                  : std::clamp(static_cast<int>(std::sqrt(static_cast<double>(valid_count_)) * 0.85), 16, 128);
+    nx_ = dim;
+    ny_ = dim;
+    inv_dx_ = static_cast<double>(nx_) / span_x;
+    inv_dy_ = static_cast<double>(ny_) / span_y;
+
+    const size_t num_cells = static_cast<size_t>(nx_) * static_cast<size_t>(ny_);
+    std::vector<int> counts(num_cells, 0);
+
+    auto cell_bounds = [&](const Triangle& t, int& c0, int& r0, int& c1, int& r1) {
+        double bx0 = std::min({t.p0.x, t.p1.x, t.p2.x});
+        double bx1 = std::max({t.p0.x, t.p1.x, t.p2.x});
+        double by0 = std::min({t.p0.y, t.p1.y, t.p2.y});
+        double by1 = std::max({t.p0.y, t.p1.y, t.p2.y});
+        c0 = std::clamp(static_cast<int>(std::floor((bx0 - xmin_) * inv_dx_)), 0, nx_ - 1);
+        c1 = std::clamp(static_cast<int>(std::floor((bx1 - xmin_) * inv_dx_)), 0, nx_ - 1);
+        r0 = std::clamp(static_cast<int>(std::floor((by0 - ymin_) * inv_dy_)), 0, ny_ - 1);
+        r1 = std::clamp(static_cast<int>(std::floor((by1 - ymin_) * inv_dy_)), 0, ny_ - 1);
+    };
+
+    for (size_t idx = 0; idx < result.triangles.size(); ++idx) {
+        const auto& t = result.triangles[idx];
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        int c0 = 0, r0 = 0, c1 = 0, r1 = 0;
+        cell_bounds(t, c0, r0, c1, r1);
+        for (int r = r0; r <= r1; ++r) {
+            for (int c = c0; c <= c1; ++c) {
+                counts[static_cast<size_t>(r) * nx_ + c] += 1;
+            }
+        }
+    }
+
+    cell_offsets_.assign(num_cells + 1, 0);
+    for (size_t i = 0; i < num_cells; ++i) {
+        cell_offsets_[i + 1] = cell_offsets_[i] + counts[i];
+    }
+    cell_items_.assign(static_cast<size_t>(cell_offsets_.back()), -1);
+    std::vector<int> cursor = cell_offsets_;
+
+    for (size_t idx = 0; idx < result.triangles.size(); ++idx) {
+        const auto& t = result.triangles[idx];
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        int c0 = 0, r0 = 0, c1 = 0, r1 = 0;
+        cell_bounds(t, c0, r0, c1, r1);
+        for (int r = r0; r <= r1; ++r) {
+            for (int c = c0; c <= c1; ++c) {
+                size_t cell = static_cast<size_t>(r) * nx_ + c;
+                cell_items_[static_cast<size_t>(cursor[cell]++)] = static_cast<int>(idx);
+            }
+        }
+    }
+}
+
+std::optional<TriangleHit> TriangleSpatialIndex::locate(double x, double y) const {
+    if (!owner_ || valid_count_ == 0) return std::nullopt;
+    if (x < xmin_ - 1e-5 || x > xmax_ + 1e-5 || y < ymin_ - 1e-5 || y > ymax_ + 1e-5) {
+        return std::nullopt;
+    }
+    int cx = std::clamp(static_cast<int>(std::floor((x - xmin_) * inv_dx_)), 0, nx_ - 1);
+    int cy = std::clamp(static_cast<int>(std::floor((y - ymin_) * inv_dy_)), 0, ny_ - 1);
+    size_t cell = static_cast<size_t>(cy) * nx_ + cx;
+    int start = cell_offsets_[cell];
+    int end = cell_offsets_[cell + 1];
+
+    const auto& tris = owner_->triangles;
+    for (int k = start; k < end; ++k) {
+        int tri_idx = cell_items_[static_cast<size_t>(k)];
+        const auto& t = tris[static_cast<size_t>(tri_idx)];
+        double xmin_t = std::min({t.p0.x, t.p1.x, t.p2.x});
+        double xmax_t = std::max({t.p0.x, t.p1.x, t.p2.x});
+        if (x < xmin_t - 1e-6 || x > xmax_t + 1e-6) continue;
+        double ymin_t = std::min({t.p0.y, t.p1.y, t.p2.y});
+        double ymax_t = std::max({t.p0.y, t.p1.y, t.p2.y});
+        if (y < ymin_t - 1e-6 || y > ymax_t + 1e-6) continue;
+
+        double denom = (t.p1.y - t.p2.y) * (t.p0.x - t.p2.x) +
+                       (t.p2.x - t.p1.x) * (t.p0.y - t.p2.y);
+        if (std::abs(denom) <= 1e-18) continue;
+        double u = ((t.p1.y - t.p2.y) * (x - t.p2.x) + (t.p2.x - t.p1.x) * (y - t.p2.y)) / denom;
+        double v = ((t.p2.y - t.p0.y) * (x - t.p2.x) + (t.p0.x - t.p2.x) * (y - t.p2.y)) / denom;
+        double w = 1.0 - u - v;
+        if (u < -1e-4 || v < -1e-4 || w < -1e-4) continue;
+
+        TriangleHit hit;
+        hit.tri_index = tri_idx;
+        hit.u = u;
+        hit.v = v;
+        hit.w = w;
+        hit.nat_z = u * t.p0.z + v * t.p1.z + w * t.p2.z;
+        hit.des_z = u * t.p0.design_z + v * t.p1.design_z + w * t.p2.design_z;
+
+        double dx1 = t.p1.x - t.p0.x, dy1 = t.p1.y - t.p0.y, dz1 = t.p1.z - t.p0.z;
+        double dx2 = t.p2.x - t.p0.x, dy2 = t.p2.y - t.p0.y, dz2 = t.p2.z - t.p0.z;
+        double gx = (dz1 * dy2 - dz2 * dy1) / denom;
+        double gy = (dx1 * dz2 - dx2 * dz1) / denom;
+        hit.slope_pct = std::hypot(gx, gy) * 100.0;
+        hit.aspect_deg = std::atan2(-gx, -gy) * (180.0 / 3.14159265358979323846);
+        if (hit.aspect_deg < 0.0) hit.aspect_deg += 360.0;
+        return hit;
+    }
+    return std::nullopt;
+}
+
 } // namespace tin

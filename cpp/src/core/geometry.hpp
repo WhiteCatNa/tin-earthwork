@@ -33,4 +33,33 @@ std::vector<Segment> clip_segment_to_ring(const XY& start, const XY& end, const 
 
 bool triangle_touches_ring(const XY& p0, const XY& p1, const XY& p2, const std::vector<XY>& ring, double eps);
 
+// O(1) 均匀网格三角网空间定位索引（消除万面级画布悬停线性卡顿）
+struct TriangleHit {
+    int tri_index = -1;
+    double u = 0.0;
+    double v = 0.0;
+    double w = 0.0;
+    double nat_z = 0.0;
+    double des_z = 0.0;
+    double slope_pct = 0.0;
+    double aspect_deg = 0.0;
+};
+
+class TriangleSpatialIndex {
+public:
+    void build(const CalculationResult& result, int target_grid_dim = 0);
+    std::optional<TriangleHit> locate(double x, double y) const;
+    bool empty() const { return valid_count_ == 0; }
+    size_t triangle_count() const { return valid_count_; }
+
+private:
+    const CalculationResult* owner_ = nullptr;
+    double xmin_ = 0.0, ymin_ = 0.0, xmax_ = 0.0, ymax_ = 0.0;
+    double inv_dx_ = 1.0, inv_dy_ = 1.0;
+    int nx_ = 1, ny_ = 1;
+    size_t valid_count_ = 0;
+    std::vector<int> cell_offsets_;
+    std::vector<int> cell_items_;
+};
+
 } // namespace tin

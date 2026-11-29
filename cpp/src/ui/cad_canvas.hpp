@@ -2,6 +2,7 @@
 
 #include "core/ai_optimizer.hpp"
 #include "core/engineering.hpp"
+#include "core/geometry.hpp"
 #include "core/types.hpp"
 #include "imgui.h"
 #include <functional>
@@ -139,6 +140,11 @@ private:
 
     bool box_dragging_ = false;
     XY box_start_world_{0.0, 0.0};
+
+    TriangleSpatialIndex tri_index_;
+    const CalculationResult* indexed_result_ = nullptr;
+    size_t indexed_tri_count_ = 0;
+    double indexed_elapsed_ms_ = -1.0;
 };
 
 // 渲染右侧「纵断面图」独立 GPU 交互图窗
