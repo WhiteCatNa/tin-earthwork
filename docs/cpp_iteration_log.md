@@ -764,3 +764,14 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   | `v9.5.0` | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | ASan+UBSan 4/4 全栈审计 PASS、`README.md` 与七榜定稿 (`Dim 5 = 10/10`) |
 - **收口状态**:
   - `TIN-CASS-PRO v9.0` 全周期达成：编译器 0 告警、ASan+UBSan 4/4 全绿、**`v3.0` ~ `v9.0` 七榜全部 100.00 / 100.00**。
+
+## Iteration 44 — v10.0 目标体系、百万三角面引擎加速与 O(N log N) 外轮廓提取 (v10.1.0)
+- **修改文件**:
+  - `cpp/ITERATION_GOAL_V10.md` & `tools/eval_cpp_goal.py`：建立 `TIN-CASS-APEX v10.0` 5 维 100 分制量化评分卡（`compute_scores_v10`，第 8 张评分卡）。
+  - `cpp/src/core/delaunay.hpp` / `delaunay.cpp`：实现 `TinSurface` 惰性 CSR 网格构建（消除未插值大规模构网的冗余建栅耗时）；将 `outline_from_points` 去重改造为 $O(N)$ 空间哈希网格并用扁平边表排序替代 `std::map` 红黑树配对。
+  - `cpp/src/core/calculator.cpp`：升级 `classify()` 与 `calculate_volumes()` 至 8 线程无锁分块并发填充与积分。
+  - `cpp/tests/test_core.cpp` & `cpp/tests/test_ai_benchmark.cpp`：新增单测 `54_v10_half_million_tin_and_fast_outline`（`707×707 = 499,849` 点 / `996,872` 三角面端到端全流程及 `20,164` 点 `outline_from_points` 压测）与 Benchmark 探针。
+- **验证结果** (`python3 tools/eval_cpp_goal.py`):
+  - **0 个编译告警**，CTest 4/4（含 54 项核心测试）全部 PASS。
+  - **`v3.0 ~ v9.0` 七榜保持 100.00 / 100.00**，`v10.0 = 40.00 / 100.00`（第 1 维满分 `25.00/25.00`：`tin_500k_total_ms = 235.8754 ms`、`outline_20k_ms = 9.6554 ms`、`tin_250k_total_ms = 105.676 ms`、`tin_100k_total_ms = 41.6805 ms`）。
+- **下一步持续迭代方向**：进入 `v10.2.0`（洪水淹没演进、分期施工 S 曲线与地质钻孔 IDW 三维基岩面）。

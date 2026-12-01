@@ -52,6 +52,7 @@ public:
     bool empty() const { return simplices_.empty(); }
 
 private:
+    void ensure_grid() const;
     int find_simplex(double x, double y, double& w0, double& w1, double& w2) const;
 
     std::vector<XY> pts_;
@@ -59,11 +60,12 @@ private:
     std::vector<double> nat_z_;
     std::vector<double> des_z_;
 
-    double xmin_ = 0.0, ymin_ = 0.0, xmax_ = 0.0, ymax_ = 0.0;
-    double cell_w_ = 1.0, cell_h_ = 1.0;
-    int grid_res_ = 1;
-    std::vector<int> cell_offsets_;
-    std::vector<int> cell_indices_;
+    mutable double xmin_ = 0.0, ymin_ = 0.0, xmax_ = 0.0, ymax_ = 0.0;
+    mutable double cell_w_ = 1.0, cell_h_ = 1.0;
+    mutable int grid_res_ = 1;
+    mutable std::vector<int> cell_offsets_;
+    mutable std::vector<int> cell_indices_;
+    mutable bool grid_ready_ = false;
 };
 
 } // namespace tin

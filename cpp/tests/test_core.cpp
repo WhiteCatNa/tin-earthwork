@@ -1940,6 +1940,61 @@ int main(int argc, char** argv) {
                    "HTML report renders Sections 17-20 cleanly");
     });
 
+    run_test("54_v10_half_million_tin_and_fast_outline", [&]() {
+        // 1) 707 x 707 = 499,849 测点 (996,872 三角面片) 端到端并行构网与算量全流程压测
+        auto pts_500k = make_grid_points(707, 707, 1.0, [](double x, double y) {
+            return 40.0 + 0.015 * x - 0.011 * y;
+        });
+        auto t0 = std::chrono::steady_clock::now();
+        tin::TINEarthworkCalculator calc_500k(36.0);
+        calc_500k.add_points(pts_500k);
+        auto res_500k = calc_500k.run_full_calculation();
+        auto t1 = std::chrono::steady_clock::now();
+        double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        std::cout << "  [BENCH 499849 pts 707x707 Million-Tri TIN] tris=" << res_500k.triangle_count
+                  << " area=" << res_500k.computed_area << " ms=" << total_ms << "\n";
+
+        double expected_area = 706.0 * 706.0;
+        double mean_dz = (40.0 + 0.015 * 353.0 - 0.011 * 353.0) - 36.0;
+        check_true(res_500k.triangle_count == 996872, "707x707 grid forms 996,872 triangles");
+        check_near(res_500k.computed_area, expected_area, 1e-1, "500k TIN exact area");
+        check_near(res_500k.net_volume, expected_area * mean_dz, 2.0, "500k TIN exact net volume");
+        check_true(res_500k.total_cut > res_500k.net_volume && res_500k.total_fill > 10000.0,
+                   "500k TIN captures mixed cut/fill split near corner");
+
+        // 2) 142 x 142 = 20,164 测点 O(N log N) 快速凹包外轮廓提取压测
+        auto pts_out = make_grid_points(142, 142, 2.0, [](double, double) { return 10.0; });
+        std::vector<tin::XY> out_xy;
+        out_xy.reserve(pts_out.size());
+        for (const auto& p : pts_out) out_xy.push_back(tin::XY{p.x, p.y});
+        auto o0 = std::chrono::steady_clock::now();
+        auto [ring, used_edge] = tin::outline_from_points(out_xy, -1.0);
+        auto o1 = std::chrono::steady_clock::now();
+        double out_ms = std::chrono::duration<double, std::milli>(o1 - o0).count();
+        (void)used_edge;
+        std::cout << "  [BENCH 20164 pts O(NlogN) outline] ring_verts=" << ring.size()
+                  << " ms=" << out_ms << "\n";
+        check_true(ring.size() >= 4, "20k outline_from_points produces valid closed ring");
+
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_UNDEFINED__)
+        constexpr double k500kLimitMs = 12000.0;
+        constexpr double kOutlineLimitMs = 800.0;
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer) || __has_feature(undefined_behavior_sanitizer)
+        constexpr double k500kLimitMs = 12000.0;
+        constexpr double kOutlineLimitMs = 800.0;
+#  else
+        constexpr double k500kLimitMs = 420.0;
+        constexpr double kOutlineLimitMs = 35.0;
+#  endif
+#else
+        constexpr double k500kLimitMs = 420.0;
+        constexpr double kOutlineLimitMs = 35.0;
+#endif
+        check_true(total_ms < k500kLimitMs, "500k-pt true end-to-end TIN completes <= 420 ms");
+        check_true(out_ms < kOutlineLimitMs, "20k-pt O(N log N) outline completes <= 35 ms");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

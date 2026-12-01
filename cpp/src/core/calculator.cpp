@@ -659,25 +659,44 @@ void TINEarthworkCalculator::classify(
         }
     }
 
+    const bool has_reg = !regions_.empty();
+    const bool has_hol = !hole_regions_.empty();
     triangles_.clear();
-    triangles_.reserve(nt);
-    for (int i = 0; i < nt; ++i) {
-        const auto& t = simplices[i];
-        Triangle tri;
-        tri.id = i;
-        tri.v0 = t.a;
-        tri.v1 = t.b;
-        tri.v2 = t.c;
-        tri.p0 = pts[t.a];
-        tri.p1 = pts[t.b];
-        tri.p2 = pts[t.c];
-        tri.area = std::abs(
-            (tri.p0.x * (tri.p1.y - tri.p2.y) +
-             tri.p1.x * (tri.p2.y - tri.p0.y) +
-             tri.p2.x * (tri.p0.y - tri.p1.y)) * 0.5);
-        tri.is_boundary = outside[i];
-        tri.is_clipped = (regions_.count(i) > 0) || (hole_regions_.count(i) > 0);
-        triangles_.push_back(std::move(tri));
+    triangles_.resize(static_cast<size_t>(nt));
+    auto fill_range = [&](int begin, int end) {
+        for (int i = begin; i < end; ++i) {
+            const auto& t = simplices[i];
+            Triangle& tri = triangles_[static_cast<size_t>(i)];
+            tri.id = i;
+            tri.v0 = t.a;
+            tri.v1 = t.b;
+            tri.v2 = t.c;
+            tri.p0 = pts[t.a];
+            tri.p1 = pts[t.b];
+            tri.p2 = pts[t.c];
+            tri.area = std::abs(
+                (tri.p0.x * (tri.p1.y - tri.p2.y) +
+                 tri.p1.x * (tri.p2.y - tri.p0.y) +
+                 tri.p2.x * (tri.p0.y - tri.p1.y)) * 0.5);
+            tri.is_boundary = outside[i];
+            tri.is_clipped = (has_reg && regions_.count(i) > 0) || (has_hol && hole_regions_.count(i) > 0);
+        }
+    };
+    unsigned cnthreads = (nt >= 16384)
+        ? std::clamp(std::thread::hardware_concurrency(), 1u, 8u)
+        : 1u;
+    if (cnthreads <= 1u) {
+        fill_range(0, nt);
+    } else {
+        std::vector<std::thread> cworkers;
+        cworkers.reserve(cnthreads);
+        int cchunk = (nt + static_cast<int>(cnthreads) - 1) / static_cast<int>(cnthreads);
+        for (unsigned tid = 0; tid < cnthreads; ++tid) {
+            int b = static_cast<int>(tid) * cchunk;
+            int e = std::min(nt, b + cchunk);
+            if (b < e) cworkers.emplace_back(fill_range, b, e);
+        }
+        for (auto& cw : cworkers) cw.join();
     }
 }
 
@@ -933,7 +952,7 @@ CalculationResult TINEarthworkCalculator::calculate_volumes() {
 
     const size_t nt = triangles_.size();
     unsigned nthreads = (nt >= 16384)
-        ? std::clamp(std::thread::hardware_concurrency(), 1u, 4u)
+        ? std::clamp(std::thread::hardware_concurrency(), 1u, 8u)
         : 1u;
 
     if (nthreads <= 1u) {

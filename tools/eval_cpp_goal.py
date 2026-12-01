@@ -520,6 +520,83 @@ def compute_scores_v9(m: dict, ctest_ok: bool, warnings: int) -> dict:
     }
 
 
+def compute_scores_v10(m: dict, ctest_ok: bool, warnings: int) -> dict:
+    # 1. Half-Million-Point Parallel Engine & O(N log N) Concave Outline (25 pts)
+    t500 = float(m.get("tin_500k_total_ms", 9999.0))
+    if t500 <= 420.0:
+        s_500k = 13.0
+    elif t500 <= 840.0:
+        s_500k = round(13.0 * (840.0 - t500) / 420.0, 2)
+    else:
+        s_500k = 0.0
+
+    s_out = 0.0
+    if m.get("outline_20k_ok"):
+        s_out += 6.0
+        oms = float(m.get("outline_20k_ms", 999.0))
+        if oms <= 35.0:
+            s_out += 6.0
+        elif oms <= 85.0:
+            s_out += round(6.0 * (85.0 - oms) / 50.0, 2)
+    dim1 = round(s_500k + s_out, 2)
+
+    # 2. Flood Inundation, Phased S-Curve & Borehole 3D IDW Bedrock (25 pts)
+    s_fl = 0.0
+    if m.get("has_flood"):
+        s_fl += 3.0
+        if m.get("flood_ok"):
+            s_fl += 3.0
+        fms = float(m.get("flood_ms", 999.0))
+        if fms <= 10.0:
+            s_fl += 2.0
+    s_ph = 0.0
+    if m.get("has_phasing"):
+        s_ph += 3.0
+        if m.get("phasing_ok"):
+            s_ph += 3.0
+        pms = float(m.get("phasing_ms", 999.0))
+        if pms <= 10.0:
+            s_ph += 2.0
+    s_bh = 0.0
+    if m.get("has_borehole"):
+        s_bh += 3.0
+        if m.get("borehole_ok"):
+            s_bh += 4.0
+        bms = float(m.get("borehole_ms", 999.0))
+        if bms <= 15.0:
+            s_bh += 2.0
+    dim2 = round(s_fl + s_ph + s_bh, 2)
+
+    # 3. 3D Translucent Flood Surface + 2D Overlay & Phasing CSV / HTML23 / CLI v10 (20 pts)
+    s_3d10 = 10.0 if m.get("has_v10_3d_flood_and_2d") else 0.0
+    s_io10 = 10.0 if m.get("has_phasing_csv_and_html23") else 0.0
+    dim3 = round(s_3d10 + s_io10, 2)
+
+    # 4. Workstation v10 UI/UX & Interactive Charts (20 pts)
+    s_ui9 = 8.0 if (m.get("ui_ok") and m.get("ui_has_v9_features") and ctest_ok) else 0.0
+    s_ui10 = 12.0 if m.get("ui_has_v10_features") else 0.0
+    dim4 = round(s_ui9 + s_ui10, 2)
+
+    # 5. Engineering Audit & v10 Recursive Iteration Proof (10 pts)
+    s_warn = 4.0 if warnings == 0 else max(0.0, 4.0 - 0.5 * warnings)
+    s_cross = 3.0 if ((CPP_DIR / "ITERATION_GOAL_V10.md").exists() and (CPP_DIR / "CMakeLists.txt").exists()) else 0.0
+    iter_rounds = 0
+    if ITER_LOG.exists():
+        txt = ITER_LOG.read_text(encoding="utf-8", errors="ignore")
+        iter_rounds = min(3, len(re.findall(r"v10\.[1-9]\d*\.\d+", txt)))
+    dim5 = round(s_warn + s_cross + float(iter_rounds), 2)
+
+    total = round(dim1 + dim2 + dim3 + dim4 + dim5, 2)
+    return {
+        "apex_perf_engine": dim1,
+        "flood_phasing_borehole": dim2,
+        "apex_3d_2d_io": dim3,
+        "workstation_v10_ux": dim4,
+        "engineering_audit_v10": dim5,
+        "total": total,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-build", action="store_true")
@@ -556,6 +633,7 @@ def main():
     scores_v7 = compute_scores_v7(metrics, ctest_ok, warnings)
     scores_v8 = compute_scores_v8(metrics, ctest_ok, warnings)
     scores_v9 = compute_scores_v9(metrics, ctest_ok, warnings)
+    scores_v10 = compute_scores_v10(metrics, ctest_ok, warnings)
 
     print("=" * 68)
     print("TIN-CASS-AI-UI v3.0 — Regression Guard Scorecard")
@@ -627,12 +705,22 @@ def main():
     print(f"5. Engineering & Iteration  : {scores_v9['engineering_audit_v9']:5.2f} / 10.00  (target >=  9.0)")
     print("-" * 68)
     print(f"TOTAL SCORE (v9.0)          : {scores_v9['total']:5.2f} / 100.00 (TARGET >= 96.00)")
+    print("=" * 68)
+    print("TIN-CASS-APEX v10.0 — Million-Tri Engine, Flood & Borehole Scorecard")
+    print("=" * 68)
+    print(f"1. 500k TIN & O(NlogN) Hull : {scores_v10['apex_perf_engine']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"2. Flood, Phasing & Bedrock : {scores_v10['flood_phasing_borehole']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"3. 3D/2D Flood & HTML23/CLI : {scores_v10['apex_3d_2d_io']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"4. Apex CASS v10.0 UI/UX    : {scores_v10['workstation_v10_ux']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"5. Engineering & Iteration  : {scores_v10['engineering_audit_v10']:5.2f} / 10.00  (target >=  9.0)")
+    print("-" * 68)
+    print(f"TOTAL SCORE (v10.0)         : {scores_v10['total']:5.2f} / 100.00 (TARGET >= 96.00)")
     print(f"Warnings (project src/tests): {warnings} | CTest: {'PASS' if ctest_ok else 'FAIL'}")
     print("Raw metrics:", json.dumps(metrics, ensure_ascii=False))
     print("=" * 68)
 
     if args.json_out:
-        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5, "scores_v6": scores_v6, "scores_v7": scores_v7, "scores_v8": scores_v8, "scores_v9": scores_v9}, indent=2), encoding="utf-8")
+        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5, "scores_v6": scores_v6, "scores_v7": scores_v7, "scores_v8": scores_v8, "scores_v9": scores_v9, "scores_v10": scores_v10}, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

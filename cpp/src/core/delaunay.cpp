@@ -8,6 +8,7 @@
 #include <queue>
 #include <stdexcept>
 #include <tuple>
+#include <unordered_map>
 
 namespace tin {
 
@@ -609,18 +610,41 @@ std::vector<XY> convex_hull(const std::vector<XY>& points) {
 }
 
 std::pair<std::vector<XY>, double> outline_from_points(const std::vector<XY>& points, double max_edge) {
+    // O(N) 空间哈希去重（替代旧 O(N^2) 双重循环）
     std::vector<XY> uniq;
     uniq.reserve(points.size());
+    constexpr double kInvCell = 1e5; // cell width 1e-5 m
+    auto hash_cell = [](long long ix, long long iy) -> std::uint64_t {
+        return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(ix)) << 32) |
+               static_cast<std::uint32_t>(iy);
+    };
+    std::unordered_map<std::uint64_t, std::vector<int>> dedup_grid;
+    dedup_grid.reserve(points.size());
     for (const auto& p : points) {
         if (!std::isfinite(p.x) || !std::isfinite(p.y)) continue;
+        long long cx = static_cast<long long>(std::llround(p.x * kInvCell));
+        long long cy = static_cast<long long>(std::llround(p.y * kInvCell));
         bool dup = false;
-        for (const auto& q : uniq) {
-            if (std::hypot(p.x - q.x, p.y - q.y) <= 1e-6) {
-                dup = true;
-                break;
+        for (long long dy = -1; dy <= 1 && !dup; ++dy) {
+            for (long long dx = -1; dx <= 1; ++dx) {
+                auto it = dedup_grid.find(hash_cell(cx + dx, cy + dy));
+                if (it == dedup_grid.end()) continue;
+                for (int qidx : it->second) {
+                    const XY& q = uniq[static_cast<size_t>(qidx)];
+                    double ex = p.x - q.x, ey = p.y - q.y;
+                    if (ex * ex + ey * ey <= 1e-12) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) break;
             }
         }
-        if (!dup) uniq.push_back(p);
+        if (!dup) {
+            int nid = static_cast<int>(uniq.size());
+            uniq.push_back(p);
+            dedup_grid[hash_cell(cx, cy)].push_back(nid);
+        }
     }
     if (uniq.size() < 3) {
         throw std::runtime_error("至少需要 3 个位置不同的测点才能生成外轮廓");
@@ -630,12 +654,18 @@ std::pair<std::vector<XY>, double> outline_from_points(const std::vector<XY>& po
     int nt = static_cast<int>(tris.size());
     int nv = static_cast<int>(uniq.size());
 
-    // 构建邻接信息 neighbors[t][k] 为第 k 个顶点对面的相邻三角形
+    // 构建邻接信息（扁平数组排序 O(N log N) 配对，消除 O(N log N) 红黑树动态分配）
     std::vector<std::array<int, 3>> vert(nt);
     std::vector<std::array<int, 3>> nbr(nt, {-1, -1, -1});
-    std::map<std::pair<int, int>, std::pair<int, int>> edge_owner;
+    struct EdgeRec {
+        std::uint64_t key;
+        int t;
+        int k;
+    };
+    std::vector<EdgeRec> edges;
+    edges.reserve(static_cast<size_t>(nt) * 3);
     std::vector<double> all_lengths;
-    all_lengths.reserve(nt * 3);
+    all_lengths.reserve(static_cast<size_t>(nt) * 3);
 
     for (int t = 0; t < nt; ++t) {
         vert[t] = {tris[t].a, tris[t].b, tris[t].c};
@@ -643,15 +673,22 @@ std::pair<std::vector<XY>, double> outline_from_points(const std::vector<XY>& po
             int u = vert[t][(k + 1) % 3];
             int v = vert[t][(k + 2) % 3];
             all_lengths.push_back(std::hypot(uniq[u].x - uniq[v].x, uniq[u].y - uniq[v].y));
-            auto key = std::make_pair(std::min(u, v), std::max(u, v));
-            auto it = edge_owner.find(key);
-            if (it == edge_owner.end()) {
-                edge_owner[key] = {t, k};
-            } else {
-                int ot = it->second.first, ok = it->second.second;
-                nbr[t][k] = ot;
-                nbr[ot][ok] = t;
-            }
+            int a = std::min(u, v), b = std::max(u, v);
+            std::uint64_t key = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(a)) << 32) |
+                                static_cast<std::uint32_t>(b);
+            edges.push_back(EdgeRec{key, t, k});
+        }
+    }
+    std::sort(edges.begin(), edges.end(), [](const EdgeRec& x, const EdgeRec& y) {
+        return x.key < y.key;
+    });
+    for (size_t i = 0; i + 1 < edges.size(); ++i) {
+        if (edges[i].key == edges[i + 1].key) {
+            int t1 = edges[i].t, k1 = edges[i].k;
+            int t2 = edges[i + 1].t, k2 = edges[i + 1].k;
+            nbr[t1][k1] = t2;
+            nbr[t2][k2] = t1;
+            ++i;
         }
     }
 
@@ -763,8 +800,12 @@ void TinSurface::build(const std::vector<XY>& pts,
     des_z_ = design_z;
     cell_offsets_.clear();
     cell_indices_.clear();
+    grid_ready_ = false;
+}
 
-    if (pts_.empty() || simplices_.empty()) return;
+void TinSurface::ensure_grid() const {
+    if (grid_ready_ || pts_.empty() || simplices_.empty()) return;
+    grid_ready_ = true;
 
     xmin_ = xmax_ = pts_[0].x;
     ymin_ = ymax_ = pts_[0].y;
@@ -775,7 +816,7 @@ void TinSurface::build(const std::vector<XY>& pts,
         ymax_ = std::max(ymax_, p.y);
     }
 
-    grid_res_ = std::clamp(static_cast<int>(std::sqrt(static_cast<double>(simplices_.size()))), 4, 64);
+    grid_res_ = std::clamp(static_cast<int>(std::sqrt(static_cast<double>(simplices_.size()))), 4, 128);
     double span_x = std::max(xmax_ - xmin_, 1e-6);
     double span_y = std::max(ymax_ - ymin_, 1e-6);
     cell_w_ = span_x / grid_res_;
@@ -833,7 +874,9 @@ void TinSurface::build(const std::vector<XY>& pts,
 }
 
 int TinSurface::find_simplex(double x, double y, double& w0, double& w1, double& w2) const {
-    if (simplices_.empty() || cell_offsets_.empty()) return -1;
+    if (simplices_.empty()) return -1;
+    ensure_grid();
+    if (cell_offsets_.empty()) return -1;
     if (x < xmin_ - 1e-6 || x > xmax_ + 1e-6 || y < ymin_ - 1e-6 || y > ymax_ + 1e-6) {
         return -1;
     }

@@ -638,6 +638,46 @@ int main(int argc, char** argv) {
     bool has_v9_2d_overlays = false;
     bool ui_has_v9_features = false;
 
+    // v10.1: 499,849 点 (707x707 = 996,872 三角面) 端到端压测 + 20,164 点 O(N log N) 外轮廓
+    double tin_500k_total_ms = 9999.0;
+    {
+        auto pts_500k = make_grid_points(707, 707, 1.0, [](double x, double y) {
+            return 38.0 + 0.016 * x - 0.012 * y + 0.6 * std::sin(x * 0.025);
+        });
+        auto t500_0 = std::chrono::steady_clock::now();
+        tin::TINEarthworkCalculator calc500k(37.5);
+        calc500k.add_points(pts_500k);
+        auto r500k = calc500k.run_full_calculation();
+        auto t500_1 = std::chrono::steady_clock::now();
+        if (r500k.triangle_count >= 996000) {
+            tin_500k_total_ms = std::chrono::duration<double, std::milli>(t500_1 - t500_0).count();
+        }
+    }
+    bool outline_20k_ok = false;
+    double outline_20k_ms = 999.0;
+    {
+        auto pts_20k = make_grid_points(142, 142, 2.0, [](double, double) { return 10.0; });
+        std::vector<tin::XY> out_xy;
+        out_xy.reserve(pts_20k.size());
+        for (const auto& p : pts_20k) out_xy.push_back(tin::XY{p.x, p.y});
+        auto o0 = std::chrono::steady_clock::now();
+        auto [ring, medge] = tin::outline_from_points(out_xy, -1.0);
+        auto o1 = std::chrono::steady_clock::now();
+        (void)medge;
+        outline_20k_ms = std::chrono::duration<double, std::milli>(o1 - o0).count();
+        outline_20k_ok = (ring.size() >= 4);
+    }
+
+    bool flood_ok = false;
+    double flood_ms = 0.0;
+    bool phasing_ok = false;
+    double phasing_ms = 0.0;
+    bool borehole_ok = false;
+    double borehole_ms = 0.0;
+    bool has_v10_3d_flood_and_2d = false;
+    bool has_phasing_csv_and_html23 = false;
+    bool ui_has_v10_features = false;
+
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
     auto uncert_real = tin::analyze_uncertainty_and_recommend(calc, 0.03, 8, 8);
@@ -1119,7 +1159,22 @@ int main(int argc, char** argv) {
                   << "  \"viewshed_solar_ms\": " << viewshed_solar_ms << ",\n"
                   << "  \"has_trench_csv_and_html20\": " << (has_trench_csv_and_html20 ? "true" : "false") << ",\n"
                   << "  \"has_v9_2d_overlays\": " << (has_v9_2d_overlays ? "true" : "false") << ",\n"
-                  << "  \"ui_has_v9_features\": " << (ui_has_v9_features ? "true" : "false") << "\n"
+                  << "  \"ui_has_v9_features\": " << (ui_has_v9_features ? "true" : "false") << ",\n"
+                  << "  \"tin_500k_total_ms\": " << tin_500k_total_ms << ",\n"
+                  << "  \"outline_20k_ok\": " << (outline_20k_ok ? "true" : "false") << ",\n"
+                  << "  \"outline_20k_ms\": " << outline_20k_ms << ",\n"
+                  << "  \"has_flood\": false,\n"
+                  << "  \"flood_ok\": " << (flood_ok ? "true" : "false") << ",\n"
+                  << "  \"flood_ms\": " << flood_ms << ",\n"
+                  << "  \"has_phasing\": false,\n"
+                  << "  \"phasing_ok\": " << (phasing_ok ? "true" : "false") << ",\n"
+                  << "  \"phasing_ms\": " << phasing_ms << ",\n"
+                  << "  \"has_borehole\": false,\n"
+                  << "  \"borehole_ok\": " << (borehole_ok ? "true" : "false") << ",\n"
+                  << "  \"borehole_ms\": " << borehole_ms << ",\n"
+                  << "  \"has_v10_3d_flood_and_2d\": " << (has_v10_3d_flood_and_2d ? "true" : "false") << ",\n"
+                  << "  \"has_phasing_csv_and_html23\": " << (has_phasing_csv_and_html23 ? "true" : "false") << ",\n"
+                  << "  \"ui_has_v10_features\": " << (ui_has_v10_features ? "true" : "false") << "\n"
                   << "}\n";
     } else {
         std::cout << "[BENCH] parity=" << (parity_ok ? "OK" : "FAIL")
