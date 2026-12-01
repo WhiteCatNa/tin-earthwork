@@ -668,12 +668,28 @@ int main(int argc, char** argv) {
         outline_20k_ok = (ring.size() >= 4);
     }
 
-    bool flood_ok = false;
-    double flood_ms = 0.0;
-    bool phasing_ok = false;
-    double phasing_ms = 0.0;
-    bool borehole_ok = false;
-    double borehole_ms = 0.0;
+    // v10.2: 洪水淹没风险、分期施工 S 曲线与钻孔 IDW 三维基岩面基准
+    auto fl_bench = tin::compute_flood_simulation(res);
+    bool flood_ok = (fl_bench.flooded_area_m2 > 0.0) &&
+                    (fl_bench.flood_volume_m3 > 0.0) &&
+                    (fl_bench.risk_bands.size() == 4) &&
+                    (!fl_bench.shoreline_segments.empty());
+    double flood_ms = fl_bench.elapsed_ms;
+
+    auto ph_bench = tin::compute_earthwork_phasing(res);
+    double ph_sum_c = 0.0;
+    for (const auto& zp : ph_bench.phases) ph_sum_c += zp.cut_m3;
+    bool phasing_ok = (ph_bench.phases.size() == 4) &&
+                      (std::abs(ph_sum_c - res.total_cut) < 1e-2) &&
+                      (std::abs(ph_bench.phases.back().cum_volume_pct - 100.0) < 1e-4);
+    double phasing_ms = ph_bench.elapsed_ms;
+
+    auto bh_bench = tin::compute_borehole_bedrock_volumes(res);
+    bool borehole_ok = (bh_bench.borehole_count == 5) &&
+                       (std::abs((bh_bench.soil_cut_m3 + bh_bench.weathered_rock_cut_m3 + bh_bench.hard_rock_cut_m3) - bh_bench.total_cut_m3) < 1e-2) &&
+                       (bh_bench.total_excavation_cost > 0.0);
+    double borehole_ms = bh_bench.elapsed_ms;
+
     bool has_v10_3d_flood_and_2d = false;
     bool has_phasing_csv_and_html23 = false;
     bool ui_has_v10_features = false;
@@ -1163,13 +1179,13 @@ int main(int argc, char** argv) {
                   << "  \"tin_500k_total_ms\": " << tin_500k_total_ms << ",\n"
                   << "  \"outline_20k_ok\": " << (outline_20k_ok ? "true" : "false") << ",\n"
                   << "  \"outline_20k_ms\": " << outline_20k_ms << ",\n"
-                  << "  \"has_flood\": false,\n"
+                  << "  \"has_flood\": true,\n"
                   << "  \"flood_ok\": " << (flood_ok ? "true" : "false") << ",\n"
                   << "  \"flood_ms\": " << flood_ms << ",\n"
-                  << "  \"has_phasing\": false,\n"
+                  << "  \"has_phasing\": true,\n"
                   << "  \"phasing_ok\": " << (phasing_ok ? "true" : "false") << ",\n"
                   << "  \"phasing_ms\": " << phasing_ms << ",\n"
-                  << "  \"has_borehole\": false,\n"
+                  << "  \"has_borehole\": true,\n"
                   << "  \"borehole_ok\": " << (borehole_ok ? "true" : "false") << ",\n"
                   << "  \"borehole_ms\": " << borehole_ms << ",\n"
                   << "  \"has_v10_3d_flood_and_2d\": " << (has_v10_3d_flood_and_2d ? "true" : "false") << ",\n"

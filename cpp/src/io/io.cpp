@@ -2599,4 +2599,17 @@ void export_trench_csv(const PipeTrenchResult& trench, const std::string& utf8_p
     write_utf8_text(utf8_path, os.str(), true);
 }
 
+void export_phasing_csv(const PhasingPlanResult& phasing, const std::string& utf8_path) {
+    std::ostringstream os;
+    os << std::fixed << std::setprecision(3);
+    os << "期数,分区名称,面积(m2),挖方(m3),填方(m3),场内回用(m3),净余缺(m3),工期(天),阶段费用(元),累计方量进度(%),累计费用(元)\n";
+    for (const auto& ph : phasing.phases) {
+        os << ph.phase_index << "," << ph.name << "," << ph.area_m2 << ","
+           << ph.cut_m3 << "," << ph.fill_m3 << "," << ph.internal_reuse_m3 << ","
+           << ph.net_m3 << "," << ph.duration_days << "," << ph.phase_cost << ","
+           << ph.cum_volume_pct << "," << ph.cum_cost << "\n";
+    }
+    write_utf8_text(utf8_path, os.str(), true);
+}
+
 } // namespace tin

@@ -3241,4 +3241,311 @@ SolarSuitabilityResult compute_solar_suitability(
     return out;
 }
 
+FloodSimResult compute_flood_simulation(
+    const CalculationResult& result,
+    double water_level_m) {
+    auto t0 = std::chrono::steady_clock::now();
+    FloodSimResult out;
+
+    double zmin = 1e18, zmax = -1e18;
+    int valid = 0;
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        ++valid;
+        zmin = std::min({zmin, t.p0.z, t.p1.z, t.p2.z});
+        zmax = std::max({zmax, t.p0.z, t.p1.z, t.p2.z});
+        out.total_area_m2 += t.area;
+    }
+    out.risk_bands = {
+        FloodRiskBand{"浅水 (<0.5m)", 0.0, 0.5, 0.0, 0.0, 0.0},
+        FloodRiskBand{"中浅 (0.5-1.5m)", 0.5, 1.5, 0.0, 0.0, 0.0},
+        FloodRiskBand{"较深 (1.5-3.0m)", 1.5, 3.0, 0.0, 0.0, 0.0},
+        FloodRiskBand{"极深 (>3.0m)", 3.0, 1e9, 0.0, 0.0, 0.0}
+    };
+    if (valid == 0 || zmax < zmin) {
+        out.summary = "无有效构网三角面，无法执行洪水淹没分析";
+        return out;
+    }
+    out.z_min = zmin;
+    out.z_max = zmax;
+    double wl = std::isfinite(water_level_m) ? water_level_m : (zmin + 0.45 * (zmax - zmin));
+    out.water_level_m = wl;
+
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        double d0 = wl - t.p0.z;
+        double d1 = wl - t.p1.z;
+        double d2 = wl - t.p2.z;
+        if (d0 <= 0.0 && d1 <= 0.0 && d2 <= 0.0) continue;
+
+        std::vector<XY> poly = {{t.p0.x, t.p0.y}, {t.p1.x, t.p1.y}, {t.p2.x, t.p2.y}};
+        std::vector<double> vals = {d0, d1, d2};
+        auto [sub_p, sub_v] = clip_by_sign(poly, vals, true);
+        if (sub_p.size() < 3) continue;
+
+        auto [fa, fv] = polygon_integral(sub_p, sub_v);
+        if (fa <= 1e-12) continue;
+        fv = std::max(0.0, fv);
+        out.flooded_area_m2 += fa;
+        out.flood_volume_m3 += fv;
+        for (double dv : sub_v) out.max_depth_m = std::max(out.max_depth_m, dv);
+
+        double mean_d = fv / fa;
+        size_t bidx = 3;
+        if (mean_d < 0.5) bidx = 0;
+        else if (mean_d < 1.5) bidx = 1;
+        else if (mean_d < 3.0) bidx = 2;
+        out.risk_bands[bidx].area_m2 += fa;
+        out.risk_bands[bidx].volume_m3 += fv;
+
+        auto zpts = zero_crossing_points(poly, vals);
+        if (zpts.size() >= 2 && (d0 < 0.0 || d1 < 0.0 || d2 < 0.0)) {
+            out.shoreline_segments.emplace_back(zpts[0], zpts[1]);
+        }
+    }
+
+    if (out.total_area_m2 > 1e-6) {
+        out.flooded_ratio_pct = std::min(100.0, out.flooded_area_m2 / out.total_area_m2 * 100.0);
+    }
+    if (out.flooded_area_m2 > 1e-6) {
+        out.mean_depth_m = out.flood_volume_m3 / out.flooded_area_m2;
+        for (auto& rb : out.risk_bands) {
+            rb.area_pct = rb.area_m2 / out.flooded_area_m2 * 100.0;
+        }
+    }
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "洪水淹没演进（水位 " << out.water_level_m << " m）：淹没面积 " << out.flooded_area_m2
+        << " m²（占 " << std::setprecision(1) << out.flooded_ratio_pct << "%），总蓄洪量 "
+        << std::setprecision(1) << out.flood_volume_m3 << " m³（最大水深 "
+        << std::setprecision(2) << out.max_depth_m << " m）";
+    out.summary = oss.str();
+    return out;
+}
+
+PhasingPlanResult compute_earthwork_phasing(
+    const CalculationResult& result,
+    const PhasingParams& params) {
+    auto t0 = std::chrono::steady_clock::now();
+    PhasingPlanResult out;
+
+    struct TriProj {
+        size_t idx = 0;
+        double proj = 0.0;
+    };
+    std::vector<TriProj> items;
+    items.reserve(result.triangles.size());
+
+    double sum_a = 0.0, mx = 0.0, my = 0.0;
+    for (size_t i = 0; i < result.triangles.size(); ++i) {
+        const auto& t = result.triangles[i];
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        double cx = (t.p0.x + t.p1.x + t.p2.x) / 3.0;
+        double cy = (t.p0.y + t.p1.y + t.p2.y) / 3.0;
+        sum_a += t.area;
+        mx += t.area * cx;
+        my += t.area * cy;
+        items.push_back(TriProj{i, 0.0});
+    }
+    if (items.empty() || sum_a <= 1e-12) {
+        out.summary = "缺少有效构网三角面，无法编排施工分期计划";
+        return out;
+    }
+    mx /= sum_a;
+    my /= sum_a;
+
+    constexpr double kPi = 3.14159265358979323846;
+    double az_deg = params.advance_azimuth_deg;
+    if (params.auto_principal_axis) {
+        double cxx = 0.0, cxy = 0.0, cyy = 0.0;
+        for (const auto& it : items) {
+            const auto& t = result.triangles[it.idx];
+            double dx = (t.p0.x + t.p1.x + t.p2.x) / 3.0 - mx;
+            double dy = (t.p0.y + t.p1.y + t.p2.y) / 3.0 - my;
+            cxx += t.area * dx * dx;
+            cxy += t.area * dx * dy;
+            cyy += t.area * dy * dy;
+        }
+        double ang = 0.5 * std::atan2(2.0 * cxy, cxx - cyy);
+        az_deg = ang * 180.0 / kPi;
+    }
+    out.advance_azimuth_deg = az_deg;
+    double rad = az_deg * kPi / 180.0;
+    double ux = std::cos(rad), uy = std::sin(rad);
+
+    double tot_moved = 0.0;
+    for (auto& it : items) {
+        const auto& t = result.triangles[it.idx];
+        double cx = (t.p0.x + t.p1.x + t.p2.x) / 3.0;
+        double cy = (t.p0.y + t.p1.y + t.p2.y) / 3.0;
+        it.proj = cx * ux + cy * uy;
+        tot_moved += t.cut_volume + t.fill_volume;
+    }
+    std::sort(items.begin(), items.end(), [](const TriProj& a, const TriProj& b) {
+        return a.proj < b.proj;
+    });
+
+    int k = std::clamp(params.num_phases, 2, 8);
+    k = std::min(k, static_cast<int>(items.size()));
+    out.phases.reserve(static_cast<size_t>(k));
+
+    double cum_area = 0.0;
+    double target_step = sum_a / static_cast<double>(k);
+    size_t cursor = 0;
+    double cum_moved = 0.0;
+    double cum_cost = 0.0;
+
+    for (int p = 0; p < k; ++p) {
+        PhaseZoneItem zone;
+        zone.phase_index = p + 1;
+        zone.name = "第 " + std::to_string(p + 1) + " 期分区";
+        double next_target = (p + 1 == k) ? (sum_a + 1e9) : (target_step * static_cast<double>(p + 1));
+        zone.split_min_proj = items[cursor].proj;
+        zone.split_max_proj = items[cursor].proj;
+
+        while (cursor < items.size()) {
+            const auto& t = result.triangles[items[cursor].idx];
+            zone.area_m2 += t.area;
+            zone.cut_m3 += t.cut_volume;
+            zone.fill_m3 += t.fill_volume;
+            zone.split_max_proj = std::max(zone.split_max_proj, items[cursor].proj);
+            cum_area += t.area;
+            ++cursor;
+            if (p + 1 < k && cum_area >= next_target && cursor + static_cast<size_t>(k - 1 - p) <= items.size()) {
+                break;
+            }
+        }
+        zone.internal_reuse_m3 = std::min(zone.cut_m3, zone.fill_m3);
+        zone.net_m3 = zone.cut_m3 - zone.fill_m3;
+        double moved = zone.cut_m3 + zone.fill_m3;
+        zone.duration_days = std::max(1.0, moved / std::max(100.0, params.daily_capacity_m3));
+        zone.phase_cost = zone.cut_m3 * params.cut_unit_cost + zone.fill_m3 * params.fill_unit_cost;
+
+        cum_moved += moved;
+        cum_cost += zone.phase_cost;
+        zone.cum_volume_pct = (tot_moved > 1e-6) ? std::min(100.0, cum_moved / tot_moved * 100.0) : (100.0 * (p + 1) / k);
+        if (p + 1 == k) zone.cum_volume_pct = 100.0;
+        zone.cum_cost = cum_cost;
+
+        out.total_days += zone.duration_days;
+        out.total_cost = cum_cost;
+        out.peak_phase_volume_m3 = std::max(out.peak_phase_volume_m3, moved);
+        out.phases.push_back(zone);
+    }
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "分期分区施工排产（共 " << out.phases.size() << " 期，推进轴 " << out.advance_azimuth_deg
+        << "°）：总工期 " << out.total_days << " 天，峰值期工程量 "
+        << out.peak_phase_volume_m3 << " m³，累计直接费 ¥" << out.total_cost;
+    out.summary = oss.str();
+    return out;
+}
+
+BoreholeBedrockResult compute_borehole_bedrock_volumes(
+    const CalculationResult& result,
+    const std::vector<BoreholeLog>& boreholes_in,
+    const BoreholePricingParams& params) {
+    auto t0 = std::chrono::steady_clock::now();
+    BoreholeBedrockResult out;
+
+    double xmin = 1e18, xmax = -1e18, ymin = 1e18, ymax = -1e18;
+    int valid = 0;
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12) continue;
+        ++valid;
+        xmin = std::min({xmin, t.p0.x, t.p1.x, t.p2.x});
+        xmax = std::max({xmax, t.p0.x, t.p1.x, t.p2.x});
+        ymin = std::min({ymin, t.p0.y, t.p1.y, t.p2.y});
+        ymax = std::max({ymax, t.p0.y, t.p1.y, t.p2.y});
+    }
+    if (valid == 0 || xmax <= xmin || ymax <= ymin) {
+        out.summary = "无有效构网三角面，无法执行地质钻孔基岩分层插值";
+        return out;
+    }
+
+    std::vector<BoreholeLog> bhs = boreholes_in;
+    if (bhs.empty()) {
+        double cx = 0.5 * (xmin + xmax), cy = 0.5 * (ymin + ymax);
+        double dx = xmax - xmin, dy = ymax - ymin;
+        bhs = {
+            {"ZK1", xmin + 0.18 * dx, ymin + 0.18 * dy, 1.2, 1.8},
+            {"ZK2", xmin + 0.82 * dx, ymin + 0.18 * dy, 0.7, 1.2},
+            {"ZK3", xmin + 0.82 * dx, ymin + 0.82 * dy, 0.5, 0.9},
+            {"ZK4", xmin + 0.18 * dx, ymin + 0.82 * dy, 1.8, 2.2},
+            {"ZK5", cx, cy, 1.0, 1.5}
+        };
+    }
+    out.boreholes = bhs;
+    out.borehole_count = static_cast<int>(bhs.size());
+
+    double soil_sum = 0.0, bedrock_sum = 0.0;
+    for (const auto& b : bhs) {
+        soil_sum += b.soil_thickness_m;
+        bedrock_sum += b.soil_thickness_m + b.weathered_rock_thickness_m;
+    }
+    out.avg_soil_thickness_m = soil_sum / static_cast<double>(bhs.size());
+    out.avg_bedrock_depth_m = bedrock_sum / static_cast<double>(bhs.size());
+
+    const double pwr = std::max(0.5, params.idw_power);
+    auto idw_eval = [&](double qx, double qy) -> std::pair<double, double> {
+        double wsum = 0.0, s_acc = 0.0, w_acc = 0.0;
+        for (const auto& b : bhs) {
+            double d = std::hypot(qx - b.x, qy - b.y);
+            if (d < 1e-6) return {b.soil_thickness_m, b.weathered_rock_thickness_m};
+            double w = 1.0 / std::pow(d, pwr);
+            wsum += w;
+            s_acc += w * std::max(0.0, b.soil_thickness_m);
+            w_acc += w * std::max(0.0, b.weathered_rock_thickness_m);
+        }
+        if (wsum <= 1e-18) return {out.avg_soil_thickness_m, out.avg_bedrock_depth_m - out.avg_soil_thickness_m};
+        return {s_acc / wsum, w_acc / wsum};
+    };
+
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary || t.area <= 1e-12 || t.cut_volume <= 1e-12) continue;
+        double cx = (t.p0.x + t.p1.x + t.p2.x) / 3.0;
+        double cy = (t.p0.y + t.p1.y + t.p2.y) / 3.0;
+        auto [t_soil, t_weath] = idw_eval(cx, cy);
+        double carea = std::max(t.cut_area, t.area * 0.25);
+        double h = t.cut_volume / std::max(1e-9, carea);
+        double hs = std::min(h, t_soil);
+        double hw = std::min(std::max(0.0, h - t_soil), t_weath);
+        double hh = std::max(0.0, h - t_soil - t_weath);
+        double inv_h = 1.0 / std::max(1e-12, h);
+
+        out.total_cut_m3 += t.cut_volume;
+        out.soil_cut_m3 += t.cut_volume * (hs * inv_h);
+        out.weathered_rock_cut_m3 += t.cut_volume * (hw * inv_h);
+        out.hard_rock_cut_m3 += t.cut_volume * (hh * inv_h);
+    }
+
+    if (out.total_cut_m3 > 1e-6) {
+        out.hard_rock_ratio_pct = out.hard_rock_cut_m3 / out.total_cut_m3 * 100.0;
+    }
+    out.blast_drill_meters = (out.hard_rock_cut_m3 + 0.35 * out.weathered_rock_cut_m3) * params.blast_drill_m_per_m3;
+    out.total_excavation_cost = out.soil_cut_m3 * params.soil_unit_cost +
+                                out.weathered_rock_cut_m3 * params.weathered_unit_cost +
+                                out.hard_rock_cut_m3 * params.hard_rock_unit_cost;
+
+    auto t1 = std::chrono::steady_clock::now();
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "地质钻孔 IDW（" << out.borehole_count << " 孔，均覆土 " << std::setprecision(2) << out.avg_soil_thickness_m
+        << " m）：土方 " << std::setprecision(1) << out.soil_cut_m3 << " / 风化岩 "
+        << out.weathered_rock_cut_m3 << " / 坚硬岩爆破 " << out.hard_rock_cut_m3 << " m³（硬岩占比 "
+        << out.hard_rock_ratio_pct << "%），钻孔进尺 " << out.blast_drill_meters << " m";
+    out.summary = oss.str();
+    return out;
+}
+
 } // namespace tin

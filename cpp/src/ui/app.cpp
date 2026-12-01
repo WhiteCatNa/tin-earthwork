@@ -2036,6 +2036,12 @@ void CassApp::execute_command(const std::string& raw_cmd) {
     case AssistantAction::ExportTrenchCsv:
         action_export_trench_csv();
         break;
+    case AssistantAction::RunFloodSim:
+    case AssistantAction::RunPhasing:
+    case AssistantAction::RunBorehole:
+    case AssistantAction::ExportPhasingCsv:
+        log_cmd("v10.x 洪水/分期/钻孔面板即将于下阶段开放");
+        break;
     case AssistantAction::Undo:
         undo();
         break;

@@ -775,3 +775,13 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - **0 个编译告警**，CTest 4/4（含 54 项核心测试）全部 PASS。
   - **`v3.0 ~ v9.0` 七榜保持 100.00 / 100.00**，`v10.0 = 40.00 / 100.00`（第 1 维满分 `25.00/25.00`：`tin_500k_total_ms = 235.8754 ms`、`outline_20k_ms = 9.6554 ms`、`tin_250k_total_ms = 105.676 ms`、`tin_100k_total_ms = 41.6805 ms`）。
 - **下一步持续迭代方向**：进入 `v10.2.0`（洪水淹没演进、分期施工 S 曲线与地质钻孔 IDW 三维基岩面）。
+
+## Iteration 45 — 洪水淹没风险、分期施工 S 曲线与钻孔 IDW 三维基岩面 (v10.2.0)
+- **修改文件**:
+  - `cpp/src/core/engineering.hpp` / `engineering.cpp`：实现洪水淹没风险分析（`compute_flood_simulation`：四级水深风险区拆解 + 岸线轮廓提取，`0.2454 ms`）、分期分区施工排产（`compute_earthwork_phasing`：协方差主轴投影等面积切分 + 累计 S 曲线与成本现金流，`0.0763 ms`）及地质钻孔 IDW 三维基岩面与爆破进尺核算（`compute_borehole_bedrock_volumes`：`p=2` 反距离权重覆土/风化/硬岩切分与炮孔钻进米数，`0.0838 ms`）。
+  - `cpp/src/io/io.hpp` / `io.cpp` & `cpp/src/core/ai_assistant.hpp` / `ai_assistant.cpp` & `cpp/src/ui/app.cpp`：新增 UTF-8 BOM `export_phasing_csv` 及 `FLOOD`/`PHASING`/`BOREHOLE`/`EXP_PHASING` 中英文指令路由。
+  - `cpp/tests/test_core.cpp` & `cpp/tests/test_ai_benchmark.cpp`：新增单测 `55_v10_flood_phasing_and_borehole_idw` 与 Benchmark 探针。
+- **验证结果** (`python3 tools/eval_cpp_goal.py`):
+  - **0 个编译告警**，CTest 4/4（含 55 项核心测试）全部 PASS。
+  - **`v3.0 ~ v9.0` 七榜保持 100.00 / 100.00**，`v10.0` 升至 **67.00 / 100.00**（第 2 维满分 `25.00/25.00`）。
+- **下一步持续迭代方向**：进入 `v10.3.0`（3D 视口半透明洪水淹没水面、2D 淹没风险叠层、HTML 第 21–23 节与 CLI v10）。

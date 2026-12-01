@@ -757,4 +757,110 @@ SolarSuitabilityResult compute_solar_suitability(
     const CalculationResult& result,
     const SolarSuitabilityParams& params = SolarSuitabilityParams{});
 
+// v10.0: 洪水淹没风险分析 + 分期分区施工 S 曲线 + 地质钻孔 IDW 三维基岩面插值
+struct FloodRiskBand {
+    std::string label;
+    double min_depth_m = 0.0;
+    double max_depth_m = 0.0;
+    double area_m2 = 0.0;
+    double area_pct = 0.0;
+    double volume_m3 = 0.0;
+};
+
+struct FloodSimResult {
+    double water_level_m = 0.0;
+    double z_min = 0.0;
+    double z_max = 0.0;
+    double total_area_m2 = 0.0;
+    double flooded_area_m2 = 0.0;
+    double flooded_ratio_pct = 0.0;
+    double flood_volume_m3 = 0.0;
+    double max_depth_m = 0.0;
+    double mean_depth_m = 0.0;
+    std::vector<FloodRiskBand> risk_bands;
+    std::vector<Segment> shoreline_segments;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+FloodSimResult compute_flood_simulation(
+    const CalculationResult& result,
+    double water_level_m = std::numeric_limits<double>::quiet_NaN());
+
+struct PhasingParams {
+    int num_phases = 4;
+    double advance_azimuth_deg = 0.0;
+    bool auto_principal_axis = true;
+    double daily_capacity_m3 = 2500.0;
+    double cut_unit_cost = 28.0;
+    double fill_unit_cost = 22.0;
+};
+
+struct PhaseZoneItem {
+    int phase_index = 1;
+    std::string name;
+    double area_m2 = 0.0;
+    double cut_m3 = 0.0;
+    double fill_m3 = 0.0;
+    double internal_reuse_m3 = 0.0;
+    double net_m3 = 0.0;
+    double duration_days = 0.0;
+    double phase_cost = 0.0;
+    double cum_volume_pct = 0.0;
+    double cum_cost = 0.0;
+    double split_min_proj = 0.0;
+    double split_max_proj = 0.0;
+};
+
+struct PhasingPlanResult {
+    double advance_azimuth_deg = 0.0;
+    double total_days = 0.0;
+    double total_cost = 0.0;
+    double peak_phase_volume_m3 = 0.0;
+    std::vector<PhaseZoneItem> phases;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+PhasingPlanResult compute_earthwork_phasing(
+    const CalculationResult& result,
+    const PhasingParams& params = PhasingParams{});
+
+struct BoreholeLog {
+    std::string id;
+    double x = 0.0;
+    double y = 0.0;
+    double soil_thickness_m = 1.5;
+    double weathered_rock_thickness_m = 2.0;
+};
+
+struct BoreholePricingParams {
+    double soil_unit_cost = 24.0;
+    double weathered_unit_cost = 68.0;
+    double hard_rock_unit_cost = 145.0;
+    double blast_drill_m_per_m3 = 0.42;
+    double idw_power = 2.0;
+};
+
+struct BoreholeBedrockResult {
+    int borehole_count = 0;
+    double soil_cut_m3 = 0.0;
+    double weathered_rock_cut_m3 = 0.0;
+    double hard_rock_cut_m3 = 0.0;
+    double total_cut_m3 = 0.0;
+    double hard_rock_ratio_pct = 0.0;
+    double blast_drill_meters = 0.0;
+    double total_excavation_cost = 0.0;
+    double avg_soil_thickness_m = 0.0;
+    double avg_bedrock_depth_m = 0.0;
+    std::vector<BoreholeLog> boreholes;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+BoreholeBedrockResult compute_borehole_bedrock_volumes(
+    const CalculationResult& result,
+    const std::vector<BoreholeLog>& boreholes = {},
+    const BoreholePricingParams& params = BoreholePricingParams{});
+
 } // namespace tin

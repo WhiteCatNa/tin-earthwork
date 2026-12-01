@@ -1995,6 +1995,83 @@ int main(int argc, char** argv) {
         check_true(out_ms < kOutlineLimitMs, "20k-pt O(N log N) outline completes <= 35 ms");
     });
 
+    run_test("55_v10_flood_phasing_and_borehole_idw", [&]() {
+        // 1) 碗状盆地洪水淹没演进与岸线/四档风险统计
+        auto bowl_pts = make_grid_points(21, 21, 5.0, [](double x, double y) {
+            double dx = x - 50.0, dy = y - 50.0;
+            return 10.0 + 0.002 * (dx * dx + dy * dy);
+        });
+        tin::TINEarthworkCalculator calc_fl(15.0);
+        calc_fl.add_points(bowl_pts);
+        auto res_fl = calc_fl.run_full_calculation();
+
+        auto fl12 = tin::compute_flood_simulation(res_fl, 12.0);
+        auto fl14 = tin::compute_flood_simulation(res_fl, 14.0);
+        double band_sum = 0.0;
+        for (const auto& rb : fl12.risk_bands) band_sum += rb.area_m2;
+        check_true(fl12.flooded_area_m2 > 500.0 && fl12.flood_volume_m3 > 500.0,
+                   "Flood sim produces positive inundated area and volume");
+        check_true(fl14.flooded_area_m2 > fl12.flooded_area_m2 && fl14.flood_volume_m3 > fl12.flood_volume_m3,
+                   "Higher flood water level monotonically increases inundation");
+        check_near(band_sum, fl12.flooded_area_m2, 1.0, "Flood 4-band risk areas sum to flooded total");
+        check_true(!fl12.shoreline_segments.empty(), "Flood sim extracts zero-depth shoreline contours");
+
+        // 2) 分期分区施工排产、S 曲线与 CSV 导出
+        tin::PhasingParams pp;
+        pp.num_phases = 4;
+        auto ph = tin::compute_earthwork_phasing(res_fl, pp);
+        double sum_c = 0.0, sum_f = 0.0;
+        for (size_t i = 0; i < ph.phases.size(); ++i) {
+            sum_c += ph.phases[i].cut_m3;
+            sum_f += ph.phases[i].fill_m3;
+            if (i > 0) {
+                check_true(ph.phases[i].cum_volume_pct >= ph.phases[i - 1].cum_volume_pct,
+                           "Phasing cumulative S-curve monotonic non-decreasing");
+            }
+        }
+        check_true(ph.phases.size() == 4, "Phasing produces 4 zones");
+        check_near(sum_c, res_fl.total_cut, 1e-3, "Phasing cut sum conserved");
+        check_near(sum_f, res_fl.total_fill, 1e-3, "Phasing fill sum conserved");
+        check_near(ph.phases.back().cum_volume_pct, 100.0, 1e-6, "Final phase S-curve reaches 100%");
+
+        auto tmp = std::filesystem::temp_directory_path() / L"tin_earthwork_cpp_tests";
+        std::filesystem::create_directories(tmp);
+        std::string ph_csv = tin::wide_to_utf8((tmp / L"v10_phasing.csv").wstring());
+        tin::export_phasing_csv(ph, ph_csv);
+        std::ifstream ifs(std::filesystem::path(tin::utf8_to_wide(ph_csv)), std::ios::binary);
+        std::string csv((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        check_true(csv.rfind("\xEF\xBB\xBF", 0) == 0 &&
+                   csv.find("累计方量进度(%)") != std::string::npos &&
+                   csv.find("第 4 期分区") != std::string::npos,
+                   "Phasing CSV writes UTF-8 BOM, S-curve header and Phase 4 row");
+
+        // 3) 地质钻孔 IDW 三维基岩面插值与爆破进尺核算（平坦地 5m 均匀挖深 vs 常厚钻孔解析验证）
+        auto cut_pts = make_grid_points(11, 11, 10.0, [](double, double) { return 25.0; });
+        tin::TINEarthworkCalculator calc_bh(20.0); // 均匀挖深 5.0m
+        calc_bh.add_points(cut_pts);
+        auto res_bh = calc_bh.run_full_calculation();
+
+        std::vector<tin::BoreholeLog> bhs_const = {
+            {"BH1", 10.0, 10.0, 1.5, 1.5},
+            {"BH2", 90.0, 10.0, 1.5, 1.5},
+            {"BH3", 90.0, 90.0, 1.5, 1.5},
+            {"BH4", 10.0, 90.0, 1.5, 1.5}
+        };
+        auto bh_c = tin::compute_borehole_bedrock_volumes(res_bh, bhs_const);
+        double area = 100.0 * 100.0;
+        check_near(bh_c.soil_cut_m3, area * 1.5, 1.0, "IDW constant soil layer matches analytical 1.5m");
+        check_near(bh_c.weathered_rock_cut_m3, area * 1.5, 1.0, "IDW constant weathered layer matches 1.5m");
+        check_near(bh_c.hard_rock_cut_m3, area * 2.0, 1.0, "IDW constant hard rock layer matches remaining 2.0m");
+
+        // 浅基岩组硬岩占比显著高于深基岩组
+        std::vector<tin::BoreholeLog> bhs_deep = {
+            {"BH1", 20.0, 50.0, 3.5, 1.5}, {"BH2", 80.0, 50.0, 3.5, 1.5}
+        };
+        auto bh_d = tin::compute_borehole_bedrock_volumes(res_bh, bhs_deep);
+        check_true(bh_c.hard_rock_cut_m3 > bh_d.hard_rock_cut_m3 + 5000.0,
+                   "Shallow bedrock boreholes produce higher rock blasting volume");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

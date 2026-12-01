@@ -120,5 +120,6 @@ void export_glb_mesh(const CalculationResult& result, const std::string& utf8_pa
                      double z_scale = 1.0, bool color_by_cut_fill = true);
 void export_stakeout_csv(const StakeoutTableResult& stakeout, const std::string& utf8_path);
 void export_trench_csv(const PipeTrenchResult& trench, const std::string& utf8_path);
+void export_phasing_csv(const PhasingPlanResult& phasing, const std::string& utf8_path);
 
 } // namespace tin

@@ -216,6 +216,18 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::RunSolar;
         return out;
     }
+    if (up == "FLOOD" || up == "INUNDATION" || up == "WATERLEVEL") {
+        out.action = AssistantAction::RunFloodSim;
+        return out;
+    }
+    if (up == "PHASING" || up == "SCURVE" || up == "PHASES") {
+        out.action = AssistantAction::RunPhasing;
+        return out;
+    }
+    if (up == "BOREHOLE" || up == "BEDROCK" || up == "BLAST") {
+        out.action = AssistantAction::RunBorehole;
+        return out;
+    }
     if (up == "DIAG" || up == "ANOMALY" || up == "CHECK" || up == "AI") {
         out.action = AssistantAction::RunDiagnostics;
         return out;
@@ -362,6 +374,10 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
     }
     if (up == "EXP_TRENCH" || up == "EXPORT_TRENCH") {
         out.action = AssistantAction::ExportTrenchCsv;
+        return out;
+    }
+    if (up == "EXP_PHASING" || up == "EXPORT_PHASING") {
+        out.action = AssistantAction::ExportPhasingCsv;
         return out;
     }
     if (up == "IMPORT_LANDXML" || up == "IMP_XML") {
@@ -560,6 +576,25 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
     if (contains_any(lo, {"光伏", "坡向", "太阳能", "日照", "solar", "aspect rose"})) {
         out.action = AssistantAction::RunSolar;
         out.reply = "AI助手: 执行光伏场区坡向玫瑰与适建性评估";
+        return out;
+    }
+    if (contains_any(lo, {"导出分期", "export phasing"})) {
+        out.action = AssistantAction::ExportPhasingCsv;
+        return out;
+    }
+    if (contains_any(lo, {"洪水", "淹没", "内涝", "flood", "inundation"})) {
+        out.action = AssistantAction::RunFloodSim;
+        out.reply = "AI助手: 执行二维/三维洪水淹没演进与风险分级分析";
+        return out;
+    }
+    if (contains_any(lo, {"分期", "s曲线", "施工计划", "phasing", "s-curve"})) {
+        out.action = AssistantAction::RunPhasing;
+        out.reply = "AI助手: 执行分期分区施工排产与累计 S 曲线规划";
+        return out;
+    }
+    if (contains_any(lo, {"钻孔", "基岩", "爆破", "borehole", "bedrock"})) {
+        out.action = AssistantAction::RunBorehole;
+        out.reply = "AI助手: 执行地质钻孔 3D IDW 基岩面插值与石方爆破算量";
         return out;
     }
     if (contains_any(lo, {"基坑", "沟槽", "开挖算量", "马道", "pit", "excavation pit"})) {
@@ -777,11 +812,11 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
 
 std::vector<std::string> suggest_command_completions(const std::string& prefix) {
     static const char* kCommands[] = {
-        "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH", "BISHOP", "BOXQUERY",
+        "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH", "BISHOP", "BOREHOLE", "BOXQUERY",
         "CALC", "CARBON", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "CORRIDOR", "DARK", "DAT",
-        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_DEM", "EXP_GEOJSON", "EXP_GLB", "EXP_REC", "EXP_STAKEOUT", "EXP_TRENCH", "FITPLANE", "FLEET", "GEOJSON", "GEOSTRATA", "GLB", "GRID", "H0", "HAUL",
-        "HELP", "HELMERT", "HTMLRPT", "IMPORT_DEM", "IMPORT_LANDXML", "LANDXML", "LIGHT", "LOS", "MEASURE", "MULTIBENCH", "OBJ", "OPT", "OUTLINE", "PAD", "PARETO", "PIT", "PROFILE", "PROGRESS",
-        "QUERYPT", "REDO", "RUNOFF", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "SOLAR", "STABILITY", "STAKEOUT", "STL", "STOCKPILE", "STORAGE", "STORMWATER", "STRATA", "SWAP", "THIN", "TRENCH", "UNCERT",
+        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_DEM", "EXP_GEOJSON", "EXP_GLB", "EXP_PHASING", "EXP_REC", "EXP_STAKEOUT", "EXP_TRENCH", "FITPLANE", "FLEET", "FLOOD", "GEOJSON", "GEOSTRATA", "GLB", "GRID", "H0", "HAUL",
+        "HELP", "HELMERT", "HTMLRPT", "IMPORT_DEM", "IMPORT_LANDXML", "LANDXML", "LIGHT", "LOS", "MEASURE", "MULTIBENCH", "OBJ", "OPT", "OUTLINE", "PAD", "PARETO", "PHASING", "PIT", "PROFILE", "PROGRESS",
+        "QUERYPT", "REDO", "RUNOFF", "SCURVE", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "SOLAR", "STABILITY", "STAKEOUT", "STL", "STOCKPILE", "STORAGE", "STORMWATER", "STRATA", "SWAP", "THIN", "TRENCH", "UNCERT",
         "UNDO", "VIEWSHED", "WALL", "ZE", "2D", "3D"
     };
     std::string up = upper_str(trim_str(prefix));
