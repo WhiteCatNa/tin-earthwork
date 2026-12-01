@@ -248,6 +248,16 @@ int main(int argc, char** argv) {
     check_true(render_one_frame(app) > 200, "3D viewport with flood water plane renders cleanly");
     app.set_3d_view(false);
 
+    // v11.0 成品新增示例场景 6/7 与 EXP_SVG 指令路由校验
+    check_true(app.load_preset_scenario(5) && app.flood_result() != nullptr && app.phasing_result() != nullptr,
+               "Preset Scenario 6 loads Flood + Phasing S-Curve cleanly");
+    check_true(app.load_preset_scenario(6) && app.trench_result() != nullptr && app.borehole_result() != nullptr,
+               "Preset Scenario 7 loads Pipe Trench + Borehole IDW cleanly");
+    auto svg_intent = tin::parse_engineering_intent("EXP_SVG");
+    check_true(svg_intent.action == tin::AssistantAction::ExportPublicationSvg,
+               "EXP_SVG routes to ExportPublicationSvg action");
+    check_true(render_one_frame(app) > 200, "Preset Scenario 7 renders cleanly");
+
     auto comps = tin::suggest_command_completions("AI");
     check_true(comps.size() >= 2, "Tab completion returns AI commands");
 

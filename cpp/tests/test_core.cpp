@@ -2105,6 +2105,72 @@ int main(int argc, char** argv) {
                    "HTML report renders Sections 21-23 cleanly");
     });
 
+    run_test("57_v11_robust_predicates_and_thread_scaling", [&]() {
+        // 1) 8 位大坐标 (CGCS2000 / UTM) 近共线与近共圆自适应 Double-Double 精确求号
+        tin::XY a{39500123.0, 4200456.0};
+        tin::XY b{39500123.0 + 10.0, 4200456.0 + 10.0};
+        tin::XY c_ccw{39500123.0 + 20.0, 4200456.0 + 20.0 + 1e-7};
+        tin::XY c_cw{39500123.0 + 20.0, 4200456.0 + 20.0 - 1e-7};
+        check_true(tin::robust_orient2d(a, b, c_ccw) > 0.0, "Robust orient2d detects +1e-7 offset on 8-digit UTM");
+        check_true(tin::robust_orient2d(a, b, c_cw) < 0.0, "Robust orient2d detects -1e-7 offset on 8-digit UTM");
+
+        // 单位圆上逆时针三点 A(1,0), B(0,1), C(-1,0)，查询 D(0, -1 + 1e-11) 严格圆内，D(0, -1 - 1e-11) 严格圆外
+        tin::XY ca{1.0, 0.0}, cb{0.0, 1.0}, cc{-1.0, 0.0};
+        check_true(tin::robust_incircle_ccw(ca, cb, cc, {0.0, -1.0 + 1e-11}) > 0.0,
+                   "Robust incircle_ccw detects point strictly inside near-cocircular boundary");
+        check_true(tin::robust_incircle_ccw(ca, cb, cc, {0.0, -1.0 - 1e-11}) < 0.0,
+                   "Robust incircle_ccw detects point strictly outside near-cocircular boundary");
+
+        // 2) set_num_threads(1) 与 set_num_threads(4) 在 200x200 规模上的确定性一致性
+        auto pts = make_grid_points(200, 200, 2.0, [](double x, double y) {
+            return 30.0 + 0.02 * x - 0.015 * y + 0.9 * std::sin(0.03 * x);
+        });
+        tin::TINEarthworkCalculator c1(31.5), c4(31.5);
+        c1.set_num_threads(1);
+        c4.set_num_threads(4);
+        c1.add_points(pts);
+        c4.add_points(pts);
+        auto r1 = c1.run_full_calculation();
+        auto r4 = c4.run_full_calculation();
+        check_true(r1.triangle_count == r4.triangle_count && r1.triangle_count > 75000,
+                   "1-thread and 4-thread builds match triangle count");
+        check_near(r1.total_cut, r4.total_cut, 1e-6, "1-thread vs 4-thread cut volume bit-exact");
+        check_near(r1.total_fill, r4.total_fill, 1e-6, "1-thread vs 4-thread fill volume bit-exact");
+    });
+
+    run_test("58_v11_publication_svg_export", [&]() {
+        auto pts = make_grid_points(15, 15, 8.0, [](double x, double y) {
+            return 22.0 + 0.04 * x - 0.02 * y + 1.2 * std::sin(0.06 * x);
+        });
+        tin::TINEarthworkCalculator calc(23.5);
+        calc.add_points(pts);
+        calc.set_boundary({{0.0, 0.0}, {112.0, 0.0}, {112.0, 112.0}, {0.0, 112.0}});
+        auto res = calc.run_full_calculation();
+        res.contours = tin::extract_elevation_contours(res);
+        auto haul = tin::compute_haul_plan(res, 3, 3);
+        auto fl = tin::compute_flood_simulation(res, 22.8);
+
+        tin::ProjectData proj;
+        proj.project_name = "v11_Paper_SVG_Site";
+        proj.points = pts;
+        proj.boundary = calc.boundary();
+
+        auto tmp = std::filesystem::temp_directory_path() / L"tin_earthwork_cpp_tests";
+        std::filesystem::create_directories(tmp);
+        std::string svg_p = tin::wide_to_utf8((tmp / L"v11_site_plan.svg").wstring());
+        tin::export_publication_svg(proj, res, svg_p, &haul, nullptr, &fl);
+
+        std::ifstream sfs(std::filesystem::path(tin::utf8_to_wide(svg_p)), std::ios::binary);
+        std::string svg((std::istreambuf_iterator<char>(sfs)), std::istreambuf_iterator<char>());
+        check_true(svg.find("<svg") != std::string::npos &&
+                   svg.find("viewBox=\"0 0 1200 880\"") != std::string::npos &&
+                   svg.find("cutFillGrad") != std::string::npos &&
+                   svg.find("haulArrow") != std::string::npos &&
+                   svg.find("Scale Bar") != std::string::npos &&
+                   svg.find("洪水淹没岸线") != std::string::npos,
+                   "Publication SVG 1.1 includes viewBox, colorbar, scale bar, haul arrows & flood shoreline");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

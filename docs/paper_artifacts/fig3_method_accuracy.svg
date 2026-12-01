@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 860 520" width="860" height="520">
+<style>
+  text { font-family: "Helvetica Neue", "PingFang SC", "Microsoft YaHei", Arial, sans-serif; }
+  .fig-title { font-size: 16px; font-weight: 700; fill: #0F172A; }
+  .fig-sub { font-size: 11px; fill: #475569; }
+  .axis-lbl { font-size: 12.5px; font-weight: 600; fill: #1E293B; }
+  .tick { font-size: 10.5px; fill: #475569; }
+  .ann { font-size: 10.5px; font-weight: 600; fill: #0F172A; }
+  .leg { font-size: 11px; fill: #1E293B; }
+</style>
+<rect x="0" y="0" width="860" height="520" fill="#FFFFFF"/>
+<text x="90" y="32" class="fig-title">Fig. 3 Relative Volume Error vs. Dense Reference Surface (Undulating Terrain)</text>
+<text x="90" y="50" class="fig-sub">Exact Zero-Line Split TIN vs. Bilinear Grid Checking (5m/10m/20m) &amp; Average Cross-Section Method (10m/20m)</text>
+<rect x="90.0" y="70.0" width="690.0" height="355.0" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.3"/>
+<line x1="90.0" y1="425.0" x2="780.0" y2="425.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="82.0" y="429.0" text-anchor="end" class="tick">0.00%</text>
+<line x1="90.0" y1="354.0" x2="780.0" y2="354.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="82.0" y="358.0" text-anchor="end" class="tick">1.10%</text>
+<line x1="90.0" y1="283.0" x2="780.0" y2="283.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="82.0" y="287.0" text-anchor="end" class="tick">2.21%</text>
+<line x1="90.0" y1="212.0" x2="780.0" y2="212.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="82.0" y="216.0" text-anchor="end" class="tick">3.31%</text>
+<line x1="90.0" y1="141.0" x2="780.0" y2="141.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="82.0" y="145.0" text-anchor="end" class="tick">4.41%</text>
+<line x1="90.0" y1="70.0" x2="780.0" y2="70.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="82.0" y="74.0" text-anchor="end" class="tick">5.52%</text>
+<rect x="118.5" y="405.3" width="58.0" height="19.7" rx="3" fill="#0F766E"/>
+<text x="147.5" y="398.3" text-anchor="middle" class="ann">0.306%</text>
+<text x="147.5" y="445.0" text-anchor="middle" class="tick">Exact TIN</text>
+<rect x="233.5" y="405.6" width="58.0" height="19.4" rx="3" fill="#0284C7"/>
+<text x="262.5" y="398.6" text-anchor="middle" class="ann">0.302%</text>
+<text x="262.5" y="445.0" text-anchor="middle" class="tick">Grid 5m</text>
+<rect x="348.5" y="346.7" width="58.0" height="78.3" rx="3" fill="#2563EB"/>
+<text x="377.5" y="339.7" text-anchor="middle" class="ann">1.217%</text>
+<text x="377.5" y="445.0" text-anchor="middle" class="tick">Grid 10m</text>
+<rect x="463.5" y="124.2" width="58.0" height="300.8" rx="3" fill="#1D4ED8"/>
+<text x="492.5" y="117.2" text-anchor="middle" class="ann">4.676%</text>
+<text x="492.5" y="445.0" text-anchor="middle" class="tick">Grid 20m</text>
+<rect x="578.5" y="424.1" width="58.0" height="0.9" rx="3" fill="#D97706"/>
+<text x="607.5" y="417.1" text-anchor="middle" class="ann">0.014%</text>
+<text x="607.5" y="445.0" text-anchor="middle" class="tick">Section 10m</text>
+<rect x="693.5" y="405.1" width="58.0" height="19.9" rx="3" fill="#B91C1C"/>
+<text x="722.5" y="398.1" text-anchor="middle" class="ann">0.309%</text>
+<text x="722.5" y="445.0" text-anchor="middle" class="tick">Section 20m</text>
+<text x="435.0" y="473.0" text-anchor="middle" class="axis-lbl">Earthwork Estimation Method</text>
+<text x="28" y="247.5" transform="rotate(-90 28 247.5)" text-anchor="middle" class="axis-lbl">Mean Cut/Fill Relative Error (%)</text>
+</svg>

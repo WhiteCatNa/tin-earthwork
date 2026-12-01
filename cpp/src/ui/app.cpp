@@ -1,6 +1,7 @@
 #include "ui/app.hpp"
 
 #include "core/geometry.hpp"
+#include "core/version.hpp"
 #include "io/io.hpp"
 #include "imgui.h"
 
@@ -11,6 +12,7 @@ namespace tin::ui {
 std::optional<std::string> macos_open_file_dialog(const std::string& title);
 std::optional<std::string> macos_save_file_dialog(const std::string& title,
                                                   const std::string& default_name);
+void macos_terminate_app();
 } // namespace tin::ui
 #endif
 
@@ -178,7 +180,8 @@ CassApp::CassApp(NativeWindowHandle hwnd, const ThemeFonts& fonts)
     : hwnd_(hwnd), fonts_(fonts) {
     status_text_ = "就绪 — 请导入高程测点 (.xlsx/.csv/.dat) 或打开工程 (.tinproj.json)";
     sync_project_name_buffer();
-    log_cmd("南方CASS TIN土方自动算量工作站 v2.1 (C++20 / Direct3D 11 硬件加速)");
+    log_cmd(std::string("南方CASS TIN土方自动算量工作站 v") + TIN_CASS_VERSION_STR +
+            " (" + TIN_CASS_EDITION_STR + " | " + TIN_CASS_BACKEND_STR + ")");
     log_cmd("输入 HELP 查看可用 CAD 快捷指令，按 F5 立即执行 TIN 算量，鼠标滚轮缩放，中键/左键拖拽平移。");
 }
 
@@ -1585,6 +1588,35 @@ bool CassApp::load_preset_scenario(int scenario_idx) {
         run_calculation();
         run_pit_action();
         set_inspector_tab(6);
+    } else if (scenario_idx == 5) {
+        project_.project_name = "盆地洪水演进与分期S曲线示范工程";
+        make_grid(23, 23, 8.0, 8.0, [](double x, double y) {
+            double dx = x - 88.0, dy = y - 88.0;
+            return 10.0 + 0.0018 * (dx * dx + dy * dy) + 0.55 * std::sin(x * 0.055);
+        });
+        project_.settings.design_elevation = 16.5;
+        project_.settings.grid_enabled = false;
+        project_.settings.contours_enabled = true;
+        update_point_stats();
+        generate_rect_boundary(0.0);
+        run_calculation();
+        run_flood_sim_action();
+        run_phasing_action();
+        set_inspector_tab(5);
+    } else if (scenario_idx == 6) {
+        project_.project_name = "市政管沟与钻孔IDW基岩爆破综合体";
+        make_grid(21, 21, 6.0, 6.0, [](double x, double y) {
+            return 30.0 + 0.035 * x - 0.018 * y + 0.45 * std::cos(y * 0.06);
+        });
+        project_.settings.design_elevation = 24.5;
+        project_.settings.grid_enabled = false;
+        project_.settings.contours_enabled = true;
+        update_point_stats();
+        generate_rect_boundary(0.0);
+        run_calculation();
+        run_trench_action();
+        run_borehole_action();
+        set_inspector_tab(5);
     } else {
         project_.project_name = "合成波浪形平场示范区";
         make_grid(21, 21, 10.0, 10.0, [](double x, double y) {
@@ -2082,6 +2114,9 @@ void CassApp::execute_command(const std::string& raw_cmd) {
         break;
     case AssistantAction::ExportPhasingCsv:
         action_export_phasing_csv();
+        break;
+    case AssistantAction::ExportPublicationSvg:
+        action_export_publication_svg();
         break;
     case AssistantAction::Undo:
         undo();
@@ -2642,6 +2677,25 @@ void CassApp::action_export_phasing_csv() {
     }
 }
 
+void CassApp::action_export_publication_svg() {
+    if (!result_ && !run_calculation()) return;
+    static const wchar_t filter[] = L"论文出版级矢量图 SVG (*.svg)\0*.svg\0\0";
+    if (auto p = save_file_dialog(L"导出论文出版级矢量图 (SVG 1.1)", filter, L"svg", project_.project_name + "_总图.svg")) {
+        try {
+            export_publication_svg(
+                project_, *result_, *p,
+                haul_result_ ? &(*haul_result_) : nullptr,
+                multi_bench_result_ ? &(*multi_bench_result_) : nullptr,
+                flood_result_ ? &(*flood_result_) : nullptr);
+            status_text_ = "已导出论文出版级矢量图 SVG: " + *p;
+            log_cmd("命令: EXP_SVG -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导出矢量图 SVG 失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
 void CassApp::render() {
     // 全局快捷键处理
     if (!ImGui::GetIO().WantTextInput) {
@@ -2728,6 +2782,8 @@ void CassApp::render_menu_bar() {
         if (ImGui::MenuItem("退出工作站", "Alt+F4")) {
 #ifdef _WIN32
             if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+#elif defined(__APPLE__)
+            macos_terminate_app();
 #endif
         }
         ImGui::EndMenu();
@@ -2809,6 +2865,7 @@ void CassApp::render_menu_bar() {
         if (ImGui::MenuItem("导出施工现场放样清单 (.csv)...")) action_export_stakeout_csv();
         if (ImGui::MenuItem("导出市政管沟土方表 (.csv)...")) action_export_trench_csv();
         if (ImGui::MenuItem("导出分期施工计划表 (.csv)...")) action_export_phasing_csv();
+        if (ImGui::MenuItem("导出论文出版级矢量图 (.svg)...")) action_export_publication_svg();
         ImGui::EndMenu();
     }
 
@@ -2818,6 +2875,8 @@ void CassApp::render_menu_bar() {
         if (ImGui::MenuItem("3. 含水塘禁区 A* 避障土方调配")) load_preset_scenario(2);
         if (ImGui::MenuItem("4. 丘陵道路线性廊道与 Bruckner 曲线")) load_preset_scenario(3);
         if (ImGui::MenuItem("5. 深基坑多级安全马道放坡开挖")) load_preset_scenario(4);
+        if (ImGui::MenuItem("6. 盆地洪水淹没演进与分期 S 曲线")) load_preset_scenario(5);
+        if (ImGui::MenuItem("7. 市政管沟与地质钻孔 IDW 爆破综合体")) load_preset_scenario(6);
         ImGui::EndMenu();
     }
 
@@ -5019,11 +5078,12 @@ void CassApp::render_modals() {
         show_about_modal_ = false;
     }
     if (ImGui::BeginPopupModal("关于 TIN 土方自动算量工作站", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("TIN 土方自动算量工作站 — 南方CASS CAD 原生 C++20 版");
+        ImGui::Text("%s — 南方CASS CAD 原生 C++20 版 (v%s)", TIN_CASS_EDITION_STR, TIN_CASS_VERSION_STR);
         ImGui::Separator();
-        ImGui::Text("架构栈: C++20 + Win32 + Direct3D 11 + Dear ImGui + 约束 Delaunay CDT");
-        ImGui::Text("支持能力: 平场/倾斜面/两期对比、零线剖分、凹边界裁剪、挖空岛屿、特征线、");
-        ImGui::Text("          零平衡标高 H0、方格网同期校核、等高线追踪、任意纵断面与 R12 DXF 导出");
+        ImGui::Text("架构栈: C++20 + %s + Dear ImGui + BRIO-Hilbert O(N) / 约束 CDT", TIN_CASS_BACKEND_STR);
+        ImGui::Text("核心精度: 自适应 FMA Double-Double 几何谓词、零线严格剖分、凹边界与挖空岛屿精确裁剪");
+        ImGui::Text("工程矩阵: 多级台阶 DP / 3D Pareto / A* 避障调配 / 管沟 / 洪水演进 / 分期 S 曲线 / 钻孔 IDW");
+        ImGui::Text("标准成果: 论文级 SVG 1.1、23 节 HTML 报告、DXF R12 / LandXML / glTF .glb / DEM / GeoJSON");
         ImGui::Spacing();
         if (ImGui::Button("确定", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();

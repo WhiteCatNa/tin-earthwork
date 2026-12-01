@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 860 520" width="860" height="520">
+<style>
+  text { font-family: "Helvetica Neue", "PingFang SC", "Microsoft YaHei", Arial, sans-serif; }
+  .fig-title { font-size: 16px; font-weight: 700; fill: #0F172A; }
+  .fig-sub { font-size: 11px; fill: #475569; }
+  .axis-lbl { font-size: 12.5px; font-weight: 600; fill: #1E293B; }
+  .tick { font-size: 10.5px; fill: #475569; }
+  .ann { font-size: 10.5px; font-weight: 600; fill: #0F172A; }
+  .leg { font-size: 11px; fill: #1E293B; }
+</style>
+<rect x="0" y="0" width="860" height="520" fill="#FFFFFF"/>
+<text x="98" y="32" class="fig-title">Fig. 5 Non-Dominated 3D Pareto Frontier: Earthwork Cost vs. Total Moved Volume</text>
+<text x="98" y="50" class="fig-sub">Multi-Objective Grade Trade-Off Envelope Annotated with Max Cut/Fill Depth Constraint (Rolling Terrain)</text>
+<rect x="98.0" y="70.0" width="680.0" height="355.0" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.3"/>
+<line x1="98.0" y1="70.0" x2="98.0" y2="425.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="98.0" y="443.0" text-anchor="middle" class="tick">16.2k</text>
+<line x1="98.0" y1="425.0" x2="778.0" y2="425.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="90.0" y="429.0" text-anchor="end" class="tick">27.0w</text>
+<line x1="234.0" y1="70.0" x2="234.0" y2="425.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="234.0" y="443.0" text-anchor="middle" class="tick">16.6k</text>
+<line x1="98.0" y1="354.0" x2="778.0" y2="354.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="90.0" y="358.0" text-anchor="end" class="tick">27.9w</text>
+<line x1="370.0" y1="70.0" x2="370.0" y2="425.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="370.0" y="443.0" text-anchor="middle" class="tick">17.0k</text>
+<line x1="98.0" y1="283.0" x2="778.0" y2="283.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="90.0" y="287.0" text-anchor="end" class="tick">28.8w</text>
+<line x1="506.0" y1="70.0" x2="506.0" y2="425.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="506.0" y="443.0" text-anchor="middle" class="tick">17.4k</text>
+<line x1="98.0" y1="212.0" x2="778.0" y2="212.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="90.0" y="216.0" text-anchor="end" class="tick">29.7w</text>
+<line x1="642.0" y1="70.0" x2="642.0" y2="425.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="642.0" y="443.0" text-anchor="middle" class="tick">17.8k</text>
+<line x1="98.0" y1="141.0" x2="778.0" y2="141.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="90.0" y="145.0" text-anchor="end" class="tick">30.5w</text>
+<line x1="778.0" y1="70.0" x2="778.0" y2="425.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="778.0" y="443.0" text-anchor="middle" class="tick">18.3k</text>
+<line x1="98.0" y1="70.0" x2="778.0" y2="70.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="90.0" y="74.0" text-anchor="end" class="tick">31.4w</text>
+<polyline points="438.3,285.3 438.6,285.3 438.9,285.2 439.2,285.2 437.6,267.5 437.1,249.8 436.8,231.9 436.7,214.0" fill="none" stroke="#7C3AED" stroke-width="2.2"/>
+<circle cx="438.3" cy="285.3" r="5.5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.5"/>
+<text x="446.3" y="279.3" class="ann">成本最优 (dmax=1.57m)</text>
+<circle cx="438.6" cy="285.3" r="5.5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.5"/>
+<text x="446.6" y="279.3" class="ann">费用平衡折中 (dmax=1.56m)</text>
+<circle cx="438.9" cy="285.2" r="5.5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.5"/>
+<text x="446.9" y="279.2" class="ann">费用平衡折中 (dmax=1.56m)</text>
+<circle cx="439.2" cy="285.2" r="5.5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.5"/>
+<text x="447.2" y="279.2" class="ann">严格自平衡 (dmax=1.56m)</text>
+<circle cx="437.6" cy="267.5" r="5.5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.5"/>
+<text x="445.6" y="261.5" class="ann">均衡过渡 (dmax=1.57m)</text>
+<circle cx="437.1" cy="249.8" r="5.5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.5"/>
+<text x="445.1" y="243.8" class="ann">均衡过渡 (dmax=1.57m)</text>
+<circle cx="436.8" cy="231.9" r="5.5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.5"/>
+<text x="444.8" y="225.9" class="ann">均衡过渡 (dmax=1.58m)</text>
+<circle cx="436.7" cy="214.0" r="5.5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.5"/>
+<text x="444.7" y="208.0" class="ann">最小总方量 (dmax=1.59m)</text>
+<text x="438.0" y="471.0" text-anchor="middle" class="axis-lbl">Total Moved Volume Cut + Fill (10&#179; m&#179;)</text>
+<text x="26" y="247.5" transform="rotate(-90 26 247.5)" text-anchor="middle" class="axis-lbl">Total Construction Cost (10&#8308; CNY)</text>
+</svg>

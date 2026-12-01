@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 860 520" width="860" height="520">
+<style>
+  text { font-family: "Helvetica Neue", "PingFang SC", "Microsoft YaHei", Arial, sans-serif; }
+  .fig-title { font-size: 16px; font-weight: 700; fill: #0F172A; }
+  .fig-sub { font-size: 11px; fill: #475569; }
+  .axis-lbl { font-size: 12.5px; font-weight: 600; fill: #1E293B; }
+  .tick { font-size: 10.5px; fill: #475569; }
+  .ann { font-size: 10.5px; font-weight: 600; fill: #0F172A; }
+  .leg { font-size: 11px; fill: #1E293B; }
+</style>
+<rect x="0" y="0" width="860" height="520" fill="#FFFFFF"/>
+<text x="90" y="32" class="fig-title">Fig. 4 Cost Reduction Across Terrain Regimes vs. Flat-Balance Baseline (H0)</text>
+<text x="90" y="50" class="fig-sub">Ablation of Least-Squares Best-Fit Plane, Joint Cost-Haul Grade Optimization &amp; Oriented K=3 Multi-Bench DP</text>
+<rect x="90.0" y="70.0" width="690.0" height="355.0" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.3"/>
+<line x1="90.0" y1="425.0" x2="780.0" y2="425.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="82.0" y="429.0" text-anchor="end" class="tick">0.0%</text>
+<line x1="90.0" y1="354.0" x2="780.0" y2="354.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="82.0" y="358.0" text-anchor="end" class="tick">19.9%</text>
+<line x1="90.0" y1="283.0" x2="780.0" y2="283.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="82.0" y="287.0" text-anchor="end" class="tick">39.8%</text>
+<line x1="90.0" y1="212.0" x2="780.0" y2="212.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="82.0" y="216.0" text-anchor="end" class="tick">59.7%</text>
+<line x1="90.0" y1="141.0" x2="780.0" y2="141.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="82.0" y="145.0" text-anchor="end" class="tick">79.6%</text>
+<line x1="90.0" y1="70.0" x2="780.0" y2="70.0" stroke="#CBD5E1" stroke-dasharray="3,3"/>
+<text x="82.0" y="74.0" text-anchor="end" class="tick">99.5%</text>
+<text x="205.0" y="447.0" text-anchor="middle" class="axis-lbl">Gentle 2pct</text>
+<rect x="133.0" y="116.3" width="44.0" height="308.7" rx="3" fill="#64748B"/>
+<text x="155.0" y="110.3" text-anchor="middle" class="ann">86.5%</text>
+<rect x="183.0" y="116.3" width="44.0" height="308.7" rx="3" fill="#0284C7"/>
+<text x="205.0" y="110.3" text-anchor="middle" class="ann">86.5%</text>
+<rect x="233.0" y="281.1" width="44.0" height="143.9" rx="3" fill="#0F766E"/>
+<text x="255.0" y="275.1" text-anchor="middle" class="ann">40.3%</text>
+<text x="435.0" y="447.0" text-anchor="middle" class="axis-lbl">Rolling 6pct</text>
+<rect x="363.0" y="172.4" width="44.0" height="252.6" rx="3" fill="#64748B"/>
+<text x="385.0" y="166.4" text-anchor="middle" class="ann">70.8%</text>
+<rect x="413.0" y="172.4" width="44.0" height="252.6" rx="3" fill="#0284C7"/>
+<text x="435.0" y="166.4" text-anchor="middle" class="ann">70.8%</text>
+<rect x="463.0" y="300.7" width="44.0" height="124.3" rx="3" fill="#0F766E"/>
+<text x="485.0" y="294.7" text-anchor="middle" class="ann">34.8%</text>
+<text x="665.0" y="447.0" text-anchor="middle" class="axis-lbl">Steep 45deg 14pct</text>
+<rect x="593.0" y="323.1" width="44.0" height="101.9" rx="3" fill="#64748B"/>
+<text x="615.0" y="317.1" text-anchor="middle" class="ann">28.6%</text>
+<rect x="643.0" y="323.1" width="44.0" height="101.9" rx="3" fill="#0284C7"/>
+<text x="665.0" y="317.1" text-anchor="middle" class="ann">28.6%</text>
+<rect x="693.0" y="298.4" width="44.0" height="126.6" rx="3" fill="#0F766E"/>
+<text x="715.0" y="292.4" text-anchor="middle" class="ann">35.5%</text>
+<rect x="108.0" y="86.0" width="215" height="78" rx="4" fill="#FFFFFF" stroke="#CBD5E1"/>
+<rect x="120.0" y="98.0" width="16" height="12" rx="2" fill="#64748B"/>
+<text x="144.0" y="108.0" class="leg">LS Best-Fit Plane</text>
+<rect x="120.0" y="120.0" width="16" height="12" rx="2" fill="#0284C7"/>
+<text x="144.0" y="130.0" class="leg">Joint Cost Grade Opt</text>
+<rect x="120.0" y="142.0" width="16" height="12" rx="2" fill="#0F766E"/>
+<text x="144.0" y="152.0" class="leg">Oriented K=3 Bench DP</text>
+<text x="28" y="247.5" transform="rotate(-90 28 247.5)" text-anchor="middle" class="axis-lbl">Total Cost Reduction vs. H0 (%)</text>
+</svg>

@@ -617,13 +617,11 @@ void TINEarthworkCalculator::classify(
     hole_regions_.clear();
 
     double xmin = 1e30, xmax = -1e30, ymin = 1e30, ymax = -1e30;
-    for (const auto& t : simplices) {
-        for (int vi : {t.a, t.b, t.c}) {
-            xmin = std::min(xmin, local[vi].x);
-            xmax = std::max(xmax, local[vi].x);
-            ymin = std::min(ymin, local[vi].y);
-            ymax = std::max(ymax, local[vi].y);
-        }
+    for (const auto& lp : local) {
+        xmin = std::min(xmin, lp.x);
+        xmax = std::max(xmax, lp.x);
+        ymin = std::min(ymin, lp.y);
+        ymax = std::max(ymax, lp.y);
     }
     double extent = std::max({xmax - xmin, ymax - ymin, 1.0});
     eps_ = extent * 1e-9;
@@ -726,9 +724,9 @@ void TINEarthworkCalculator::classify(
             tri.is_clipped = (has_reg && regions_.count(i) > 0) || (has_hol && hole_regions_.count(i) > 0);
         }
     };
-    unsigned cnthreads = (nt >= 16384)
-        ? std::clamp(std::thread::hardware_concurrency(), 1u, 8u)
-        : 1u;
+    unsigned default_nt = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+    unsigned req_nt = (num_threads_ > 0u) ? std::min(num_threads_, 16u) : default_nt;
+    unsigned cnthreads = (nt >= 16384) ? req_nt : 1u;
     if (cnthreads <= 1u) {
         fill_range(0, nt);
     } else {
@@ -996,9 +994,9 @@ CalculationResult TINEarthworkCalculator::calculate_volumes() {
     result.compare_point_count = static_cast<int>(compare_points_.size());
 
     const size_t nt = triangles_.size();
-    unsigned nthreads = (nt >= 16384)
-        ? std::clamp(std::thread::hardware_concurrency(), 1u, 8u)
-        : 1u;
+    unsigned default_nt = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+    unsigned req_nt = (num_threads_ > 0u) ? std::min(num_threads_, 16u) : default_nt;
+    unsigned nthreads = (nt >= 16384) ? req_nt : 1u;
 
     if (nthreads <= 1u) {
         for (size_t i = 0; i < nt; ++i) {

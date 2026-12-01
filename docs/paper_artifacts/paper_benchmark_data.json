@@ -1,0 +1,291 @@
+{
+  "edition": "TIN-CASS-SCHOLAR v11.0",
+  "engineering_validation": {
+    "bishop_fs_min": 1.479615025224851,
+    "bishop_ms": 2.602667,
+    "borehole_ms": 0.015917,
+    "flood_ms": 0.064292,
+    "flooded_ratio_pct": 39.03070263070264,
+    "hard_rock_ratio_pct": 12.525995990820322,
+    "phasing_days": 9.003260580208693,
+    "phasing_ms": 0.027041,
+    "robust_predicate_utm_ok": true,
+    "stormwater_ms": 0.114084,
+    "stormwater_qp_m3s": 0.15347222222222223,
+    "trench_exc_m3": 90.41562499999979,
+    "trench_ms": 0.032208
+  },
+  "method_accuracy": {
+    "methods": [
+      {
+        "cut_err_pct": 0.33790683133336674,
+        "cut_m3": 20047.176620553928,
+        "elapsed_ms": 0.300417,
+        "fill_err_pct": 0.27334741668288653,
+        "fill_m3": 25215.732331800285,
+        "mean_err_pct": 0.30562712400812664,
+        "method": "Exact_TIN"
+      },
+      {
+        "cut_err_pct": 0.3337259369080187,
+        "cut_m3": 20048.017613616707,
+        "elapsed_ms": 0.950291,
+        "fill_err_pct": 0.26971880497621037,
+        "fill_m3": 25216.649820747938,
+        "mean_err_pct": 0.3017223709421145,
+        "method": "Grid_5m"
+      },
+      {
+        "cut_err_pct": 1.3466695037350458,
+        "cut_m3": 19844.262525345897,
+        "elapsed_ms": 0.212042,
+        "fill_err_pct": 1.0882124564186435,
+        "fill_m3": 25009.694946645377,
+        "mean_err_pct": 1.2174409800768446,
+        "method": "Grid_10m"
+      },
+      {
+        "cut_err_pct": 5.171075474576325,
+        "cut_m3": 19074.977639502657,
+        "elapsed_ms": 0.086667,
+        "fill_err_pct": 4.181171915659632,
+        "fill_m3": 24227.644854548158,
+        "mean_err_pct": 4.676123695117978,
+        "method": "Grid_20m"
+      },
+      {
+        "cut_err_pct": 0.013988527036561815,
+        "cut_m3": 20112.33326387145,
+        "elapsed_ms": 0.148875,
+        "fill_err_pct": 0.013932016197515534,
+        "fill_m3": 25281.325121008977,
+        "mean_err_pct": 0.013960271617038673,
+        "method": "Section_10m"
+      },
+      {
+        "cut_err_pct": 0.3390295894339901,
+        "cut_m3": 20046.950776110672,
+        "elapsed_ms": 0.065292,
+        "fill_err_pct": 0.2796823058551005,
+        "fill_m3": 25214.130564714153,
+        "mean_err_pct": 0.3093559476445453,
+        "method": "Section_20m"
+      }
+    ],
+    "ref_cut_m3": 20115.14707665871,
+    "ref_fill_m3": 25284.847810101397
+  },
+  "optimization_ablation": {
+    "pareto_frontier": [
+      {
+        "max_depth_m": 1.5660653963776987,
+        "name": "成本最优",
+        "total_cost": 287488.2999798809,
+        "total_volume_m3": 17222.373416231454
+      },
+      {
+        "max_depth_m": 1.5638273003128838,
+        "name": "费用平衡折中",
+        "total_cost": 287491.1399243371,
+        "total_volume_m3": 17223.243195426185
+      },
+      {
+        "max_depth_m": 1.5615892042480652,
+        "name": "费用平衡折中",
+        "total_cost": 287495.73331934976,
+        "total_volume_m3": 17224.20746436533
+      },
+      {
+        "max_depth_m": 1.5596708361925131,
+        "name": "严格自平衡",
+        "total_cost": 287500.79420686775,
+        "total_volume_m3": 17225.108587734067
+      },
+      {
+        "max_depth_m": 1.5698896684337882,
+        "name": "均衡过渡",
+        "total_cost": 289678.20277674653,
+        "total_volume_m3": 17220.20766429113
+      },
+      {
+        "max_depth_m": 1.5737139404898777,
+        "name": "均衡过渡",
+        "total_cost": 291870.01634544315,
+        "total_volume_m3": 17218.67593449246
+      },
+      {
+        "max_depth_m": 1.5787618281376403,
+        "name": "均衡过渡",
+        "total_cost": 294074.98917049804,
+        "total_volume_m3": 17217.772681321774
+      },
+      {
+        "max_depth_m": 1.5859464839094422,
+        "name": "最小总方量",
+        "total_cost": 296290.51761018776,
+        "total_volume_m3": 17217.49337985963
+      }
+    ],
+    "terrains": [
+      {
+        "best_fit_cost": 70832.08975728978,
+        "flat_cost": 525091.9994972141,
+        "grade_opt_cost": 70807.95177059495,
+        "grade_opt_savings_pct": 86.51513414060871,
+        "ls_savings_pct": 86.51053723440599,
+        "multi_bench_k3_cost": 313355.1984587109,
+        "multi_bench_savings_pct": 40.32375302637354,
+        "terrain": "Gentle_2pct"
+      },
+      {
+        "best_fit_cost": 389966.9360816989,
+        "flat_cost": 1334892.331382654,
+        "grade_opt_cost": 389836.6918538701,
+        "grade_opt_savings_pct": 70.79639438410096,
+        "ls_savings_pct": 70.7866374752652,
+        "multi_bench_k3_cost": 869855.5632201629,
+        "multi_bench_savings_pct": 34.8370244722895,
+        "terrain": "Rolling_6pct"
+      },
+      {
+        "best_fit_cost": 2452715.609363803,
+        "flat_cost": 3433185.853163433,
+        "grade_opt_cost": 2452715.609363803,
+        "grade_opt_savings_pct": 28.558612488053832,
+        "ls_savings_pct": 28.558612488053832,
+        "multi_bench_k3_cost": 2215357.380091992,
+        "multi_bench_savings_pct": 35.47225594994514,
+        "terrain": "Steep_45deg_14pct"
+      }
+    ]
+  },
+  "parallel_scaling": {
+    "pts_250k": [
+      {
+        "max_diff_m3": 0.0,
+        "threads": 1,
+        "total_ms": 144.559917,
+        "total_speedup": 1.0,
+        "vol_ms": 79.593459,
+        "vol_speedup": 1.0
+      },
+      {
+        "max_diff_m3": 1.979060471057892e-08,
+        "threads": 2,
+        "total_ms": 69.399875,
+        "total_speedup": 2.0829996739907677,
+        "vol_ms": 12.135667,
+        "vol_speedup": 6.5586390101178615
+      },
+      {
+        "max_diff_m3": 1.4435499906539917e-08,
+        "threads": 4,
+        "total_ms": 67.762209,
+        "total_speedup": 2.1333412699104897,
+        "vol_ms": 11.49675,
+        "vol_speedup": 6.923126883684519
+      },
+      {
+        "max_diff_m3": 1.5133991837501526e-08,
+        "threads": 8,
+        "total_ms": 62.858584,
+        "total_speedup": 2.299764134044127,
+        "vol_ms": 10.702625,
+        "vol_speedup": 7.436816575372864
+      }
+    ],
+    "pts_500k": [
+      {
+        "max_diff_m3": 0.0,
+        "threads": 1,
+        "total_ms": 162.311125,
+        "total_speedup": 1.0,
+        "vol_ms": 24.956667,
+        "vol_speedup": 1.0
+      },
+      {
+        "max_diff_m3": 6.51925802230835e-09,
+        "threads": 2,
+        "total_ms": 152.1315,
+        "total_speedup": 1.0669133282719228,
+        "vol_ms": 22.04,
+        "vol_speedup": 1.132335163339383
+      },
+      {
+        "max_diff_m3": 3.259629011154175e-09,
+        "threads": 4,
+        "total_ms": 145.469375,
+        "total_speedup": 1.115775227603748,
+        "vol_ms": 20.540417,
+        "vol_speedup": 1.2150029378663538
+      },
+      {
+        "max_diff_m3": 2.1420419216156006e-08,
+        "threads": 8,
+        "total_ms": 168.213375,
+        "total_speedup": 0.9649121242588468,
+        "vol_ms": 26.136459,
+        "vol_speedup": 0.9548602968749517
+      }
+    ]
+  },
+  "scalability": [
+    {
+      "area_m2": 24025.0,
+      "elapsed_ms": 0.28275,
+      "net_volume_m3": 105739.15211847408,
+      "points": 1024,
+      "throughput_kpts_per_sec": 3621.5738284703802,
+      "triangles": 1922
+    },
+    {
+      "area_m2": 44100.0,
+      "elapsed_ms": 1.617083,
+      "net_volume_m3": 194922.39555091286,
+      "points": 5041,
+      "throughput_kpts_per_sec": 3117.3415341080204,
+      "triangles": 9800
+    },
+    {
+      "area_m2": 40000.0,
+      "elapsed_ms": 4.607625,
+      "net_volume_m3": 176106.18070324953,
+      "points": 10201,
+      "throughput_kpts_per_sec": 2213.9388513605168,
+      "triangles": 20000
+    },
+    {
+      "area_m2": 111890.25,
+      "elapsed_ms": 17.897625,
+      "net_volume_m3": 530529.2705486569,
+      "points": 50176,
+      "throughput_kpts_per_sec": 2803.5004644470982,
+      "triangles": 99458
+    },
+    {
+      "area_m2": 99856.0,
+      "elapsed_ms": 49.149959,
+      "net_volume_m3": 470952.6045468445,
+      "points": 100489,
+      "throughput_kpts_per_sec": 2044.538836746537,
+      "triangles": 199712
+    },
+    {
+      "area_m2": 249001.0,
+      "elapsed_ms": 117.626834,
+      "net_volume_m3": 1256081.8677343433,
+      "points": 250000,
+      "throughput_kpts_per_sec": 2125.365373686756,
+      "triangles": 498002
+    },
+    {
+      "area_m2": 498436.0,
+      "elapsed_ms": 284.043375,
+      "net_volume_m3": 2713430.416484486,
+      "points": 499849,
+      "throughput_kpts_per_sec": 1759.7629235323652,
+      "triangles": 996872
+    }
+  ],
+  "version": "11.0.0"
+}

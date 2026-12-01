@@ -1,5 +1,6 @@
 #include "io/io.hpp"
 #include "core/geometry.hpp"
+#include "core/version.hpp"
 #include "miniz.h"
 #include "nlohmann/json.hpp"
 
@@ -2651,6 +2652,381 @@ void export_phasing_csv(const PhasingPlanResult& phasing, const std::string& utf
            << ph.cum_volume_pct << "," << ph.cum_cost << "\n";
     }
     write_utf8_text(utf8_path, os.str(), true);
+}
+
+namespace {
+
+std::string svg_escape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        if (c == '&') out += "&amp;";
+        else if (c == '<') out += "&lt;";
+        else if (c == '>') out += "&gt;";
+        else if (c == '"') out += "&quot;";
+        else out.push_back(c);
+    }
+    return out;
+}
+
+double nice_scale_length(double target_meters) {
+    if (target_meters <= 0.0) return 1.0;
+    double p = std::pow(10.0, std::floor(std::log10(target_meters)));
+    double r = target_meters / p;
+    if (r >= 5.0) return 5.0 * p;
+    if (r >= 2.0) return 2.0 * p;
+    return p;
+}
+
+std::string svg_fmt2(double v) {
+    std::ostringstream s;
+    s << std::fixed << std::setprecision(2) << v;
+    return s.str();
+}
+
+std::string lerp_hex_rgb(int r0, int g0, int b0, int r1, int g1, int b1, double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    int r = static_cast<int>(std::llround(r0 + (r1 - r0) * t));
+    int g = static_cast<int>(std::llround(g0 + (g1 - g0) * t));
+    int b = static_cast<int>(std::llround(b0 + (b1 - b0) * t));
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "#%02X%02X%02X",
+                  std::clamp(r, 0, 255), std::clamp(g, 0, 255), std::clamp(b, 0, 255));
+    return std::string(buf);
+}
+
+} // namespace
+
+void export_publication_svg(
+    const ProjectData& project,
+    const CalculationResult& result,
+    const std::string& utf8_path,
+    const HaulPlanResult* haul,
+    const MultiBenchResult* multi_bench,
+    const FloodSimResult* flood) {
+
+    double xmin = 1e30, ymin = 1e30, xmax = -1e30, ymax = -1e30;
+    double max_abs_dz = 0.25;
+    auto grow = [&](const XY& p) {
+        xmin = std::min(xmin, p.x);
+        ymin = std::min(ymin, p.y);
+        xmax = std::max(xmax, p.x);
+        ymax = std::max(ymax, p.y);
+    };
+    for (const auto& t : result.triangles) {
+        if (t.is_boundary) continue;
+        grow({t.p0.x, t.p0.y});
+        grow({t.p1.x, t.p1.y});
+        grow({t.p2.x, t.p2.y});
+        max_abs_dz = std::max({max_abs_dz, std::abs(t.p0.delta_z),
+                               std::abs(t.p1.delta_z), std::abs(t.p2.delta_z)});
+    }
+    for (const auto& p : result.boundary_points) grow(p);
+    if (xmin > xmax) {
+        for (const auto& p : project.points) grow({p.x, p.y});
+    }
+    if (xmin > xmax) {
+        xmin = 0.0; xmax = 100.0; ymin = 0.0; ymax = 100.0;
+    }
+
+    double dx = std::max(xmax - xmin, 1.0);
+    double dy = std::max(ymax - ymin, 1.0);
+    xmin -= dx * 0.05; xmax += dx * 0.05;
+    ymin -= dy * 0.05; ymax += dy * 0.05;
+    dx = xmax - xmin;
+    dy = ymax - ymin;
+
+    const double map_x = 84.0, map_y = 66.0, map_w = 852.0, map_h = 708.0;
+    const double scale = std::min(map_w / dx, map_h / dy);
+    const double ox = map_x + 0.5 * (map_w - dx * scale);
+    const double oy = map_y + 0.5 * (map_h - dy * scale);
+    auto sx = [&](double x) -> double { return ox + (x - xmin) * scale; };
+    auto sy = [&](double y) -> double { return oy + (ymax - y) * scale; };
+
+    std::ostringstream os;
+    os << std::fixed << std::setprecision(2);
+    os << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+       << "<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" "
+       << "viewBox=\"0 0 1200 880\" width=\"1200\" height=\"880\">\n";
+
+    os << "<defs>\n"
+       << "  <clipPath id=\"mapClip\"><rect x=\"" << map_x << "\" y=\"" << map_y
+       << "\" width=\"" << map_w << "\" height=\"" << map_h << "\"/></clipPath>\n"
+       << "  <linearGradient id=\"cutFillGrad\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">\n"
+       << "    <stop offset=\"0%\" stop-color=\"#B91C1C\"/>\n"
+       << "    <stop offset=\"35%\" stop-color=\"#F87171\"/>\n"
+       << "    <stop offset=\"50%\" stop-color=\"#F8FAFC\"/>\n"
+       << "    <stop offset=\"65%\" stop-color=\"#60A5FA\"/>\n"
+       << "    <stop offset=\"100%\" stop-color=\"#1D4ED8\"/>\n"
+       << "  </linearGradient>\n"
+       << "  <marker id=\"haulArrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"6.5\" refY=\"3\" orient=\"auto\">\n"
+       << "    <path d=\"M0,0 L7,3 L0,6 Z\" fill=\"#B45309\"/>\n"
+       << "  </marker>\n"
+       << "</defs>\n";
+
+    os << "<style>\n"
+       << "  text { font-family: 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC','Helvetica Neue',Arial,sans-serif; }\n"
+       << "  .title { font-size: 19px; font-weight: 700; fill: #0F172A; }\n"
+       << "  .sub { font-size: 11.5px; fill: #475569; }\n"
+       << "  .tick { font-size: 10px; fill: #475569; }\n"
+       << "  .legend { font-size: 11px; fill: #1E293B; }\n"
+       << "  .kpi-lbl { font-size: 10.5px; fill: #64748B; }\n"
+       << "  .kpi-val { font-size: 14px; font-weight: 700; fill: #0F172A; }\n"
+       << "</style>\n";
+
+    os << "<rect x=\"0\" y=\"0\" width=\"1200\" height=\"880\" fill=\"#FFFFFF\"/>\n";
+
+    std::string proj_name = project.project_name.empty() ? "TIN 土方算量示范工程" : project.project_name;
+    os << "<text x=\"84\" y=\"32\" class=\"title\">" << svg_escape(proj_name)
+       << " — TIN 土方挖填平衡与工程总图</text>\n";
+    os << "<text x=\"84\" y=\"52\" class=\"sub\">" << TIN_CASS_EDITION_STR
+       << " | 测点 " << project.points.size()
+       << " | 有效三角面 " << result.triangle_count
+       << " | 设计说明: " << svg_escape(result.design_description) << "</text>\n";
+
+    // 底图框与 5x5 坐标网格
+    os << "<rect x=\"" << map_x << "\" y=\"" << map_y << "\" width=\"" << map_w
+       << "\" height=\"" << map_h << "\" fill=\"#F8FAFC\" stroke=\"#0F172A\" stroke-width=\"1.4\"/>\n";
+    for (int i = 1; i < 5; ++i) {
+        double wx = xmin + dx * (static_cast<double>(i) / 5.0);
+        double wy = ymin + dy * (static_cast<double>(i) / 5.0);
+        double gx = sx(wx), gy = sy(wy);
+        if (gx > map_x + 12.0 && gx < map_x + map_w - 12.0) {
+            os << "<line x1=\"" << gx << "\" y1=\"" << map_y << "\" x2=\"" << gx << "\" y2=\"" << (map_y + map_h)
+               << "\" stroke=\"#CBD5E1\" stroke-width=\"0.7\" stroke-dasharray=\"3,3\"/>\n";
+            os << "<text x=\"" << gx << "\" y=\"" << (map_y + map_h + 15.0)
+               << "\" text-anchor=\"middle\" class=\"tick\">E " << std::setprecision(1) << wx << "</text>\n";
+        }
+        if (gy > map_y + 12.0 && gy < map_y + map_h - 12.0) {
+            os << "<line x1=\"" << map_x << "\" y1=\"" << gy << "\" x2=\"" << (map_x + map_w) << "\" y2=\"" << gy
+               << "\" stroke=\"#CBD5E1\" stroke-width=\"0.7\" stroke-dasharray=\"3,3\"/>\n";
+            os << "<text x=\"" << (map_x - 6.0) << "\" y=\"" << (gy + 3.5)
+               << "\" text-anchor=\"end\" class=\"tick\">N " << std::setprecision(1) << wy << "</text>\n";
+        }
+    }
+    os << std::setprecision(2);
+
+    os << "<g id=\"mapLayers\" clip-path=\"url(#mapClip)\">\n";
+
+    // 1. TIN 挖填分色面片
+    const size_t ntris = result.triangles.size();
+    const size_t tri_stride = (ntris > 18000) ? (ntris / 14000) : 1;
+    for (size_t ti = 0; ti < ntris; ti += tri_stride) {
+        const auto& t = result.triangles[ti];
+        if (t.is_boundary || t.area <= 1e-10) continue;
+        auto emit_poly = [&](const std::vector<XY>& poly, const std::string& fill, const std::string& stroke, double sw) {
+            if (poly.size() < 3) return;
+            os << "<polygon points=\"";
+            for (size_t k = 0; k < poly.size(); ++k) {
+                if (k > 0) os << " ";
+                os << sx(poly[k].x) << "," << sy(poly[k].y);
+            }
+            os << "\" fill=\"" << fill << "\" stroke=\"" << stroke << "\" stroke-width=\"" << sw << "\"/>\n";
+        };
+        if (!t.cut_polygon.empty() || !t.fill_polygon.empty()) {
+            if (!t.cut_polygon.empty()) {
+                double ratio = std::min(1.0, std::abs(t.cut_volume / std::max(t.cut_area, 1e-6)) / max_abs_dz);
+                std::string col = lerp_hex_rgb(254, 215, 215, 185, 28, 28, std::sqrt(ratio));
+                emit_poly(t.cut_polygon, col, "#CBD5E1", 0.30);
+            }
+            if (!t.fill_polygon.empty()) {
+                double ratio = std::min(1.0, std::abs(t.fill_volume / std::max(t.fill_area, 1e-6)) / max_abs_dz);
+                std::string col = lerp_hex_rgb(219, 234, 254, 29, 78, 216, std::sqrt(ratio));
+                emit_poly(t.fill_polygon, col, "#CBD5E1", 0.30);
+            }
+        } else {
+            double dz = t.avg_delta_z;
+            double ratio = std::min(1.0, std::abs(dz) / max_abs_dz);
+            std::string col = (dz >= 0.0)
+                ? lerp_hex_rgb(254, 226, 226, 185, 28, 28, std::sqrt(ratio))
+                : lerp_hex_rgb(219, 234, 254, 29, 78, 216, std::sqrt(ratio));
+            emit_poly({{t.p0.x, t.p0.y}, {t.p1.x, t.p1.y}, {t.p2.x, t.p2.y}}, col, "#CBD5E1", 0.32);
+        }
+    }
+
+    // 2. 等高线（计曲线加粗、首曲线细灰）
+    if (result.contours.has_value()) {
+        for (const auto& s : result.contours->minor_segments) {
+            os << "<line x1=\"" << sx(s.first.x) << "\" y1=\"" << sy(s.first.y)
+               << "\" x2=\"" << sx(s.second.x) << "\" y2=\"" << sy(s.second.y)
+               << "\" stroke=\"#64748B\" stroke-width=\"0.55\" stroke-opacity=\"0.65\"/>\n";
+        }
+        for (const auto& s : result.contours->major_segments) {
+            os << "<line x1=\"" << sx(s.first.x) << "\" y1=\"" << sy(s.first.y)
+               << "\" x2=\"" << sx(s.second.x) << "\" y2=\"" << sy(s.second.y)
+               << "\" stroke=\"#334155\" stroke-width=\"1.0\" stroke-opacity=\"0.85\"/>\n";
+        }
+    }
+
+    // 3. 零填挖分界线（加粗虚线）
+    for (size_t ti = 0; ti < ntris; ti += tri_stride) {
+        for (const auto& zs : result.triangles[ti].zero_segments) {
+            os << "<line x1=\"" << sx(zs.first.x) << "\" y1=\"" << sy(zs.first.y)
+               << "\" x2=\"" << sx(zs.second.x) << "\" y2=\"" << sy(zs.second.y)
+               << "\" stroke=\"#111827\" stroke-width=\"1.5\" stroke-dasharray=\"5,3\"/>\n";
+        }
+    }
+
+    // 4. 洪水岸线叠层（可选）
+    if (flood != nullptr) {
+        for (const auto& seg : flood->shoreline_segments) {
+            os << "<line x1=\"" << sx(seg.first.x) << "\" y1=\"" << sy(seg.first.y)
+               << "\" x2=\"" << sx(seg.second.x) << "\" y2=\"" << sy(seg.second.y)
+               << "\" stroke=\"#0284C7\" stroke-width=\"1.8\"/>\n";
+        }
+    }
+
+    // 5. 多级台阶分界线（可选）
+    if (multi_bench != nullptr) {
+        for (const auto& dv : multi_bench->dividers) {
+            os << "<line x1=\"" << sx(dv.start.x) << "\" y1=\"" << sy(dv.start.y)
+               << "\" x2=\"" << sx(dv.end.x) << "\" y2=\"" << sy(dv.end.y)
+               << "\" stroke=\"#7C3AED\" stroke-width=\"2.0\" stroke-dasharray=\"7,4\"/>\n";
+        }
+    }
+
+    // 6. 土方调配流向矢量箭头（可选）
+    if (haul != nullptr) {
+        for (const auto& fl : haul->flows) {
+            if (fl.volume < 1e-3) continue;
+            if (fl.path.size() >= 2) {
+                os << "<polyline points=\"";
+                for (size_t k = 0; k < fl.path.size(); ++k) {
+                    if (k > 0) os << " ";
+                    os << sx(fl.path[k].x) << "," << sy(fl.path[k].y);
+                }
+                os << "\" fill=\"none\" stroke=\"#B45309\" stroke-width=\"1.8\" marker-end=\"url(#haulArrow)\"/>\n";
+            } else {
+                os << "<line x1=\"" << sx(fl.from_xy.x) << "\" y1=\"" << sy(fl.from_xy.y)
+                   << "\" x2=\"" << sx(fl.to_xy.x) << "\" y2=\"" << sy(fl.to_xy.y)
+                   << "\" stroke=\"#B45309\" stroke-width=\"1.8\" marker-end=\"url(#haulArrow)\"/>\n";
+            }
+        }
+    }
+
+    // 7. 计算边界与挖空岛屿
+    if (result.boundary_points.size() >= 3) {
+        os << "<polygon points=\"";
+        for (size_t k = 0; k < result.boundary_points.size(); ++k) {
+            if (k > 0) os << " ";
+            os << sx(result.boundary_points[k].x) << "," << sy(result.boundary_points[k].y);
+        }
+        os << "\" fill=\"none\" stroke=\"#0F172A\" stroke-width=\"1.9\"/>\n";
+    }
+    for (const auto& h : result.holes) {
+        if (h.size() < 3) continue;
+        os << "<polygon points=\"";
+        for (size_t k = 0; k < h.size(); ++k) {
+            if (k > 0) os << " ";
+            os << sx(h[k].x) << "," << sy(h[k].y);
+        }
+        os << "\" fill=\"#FFFFFF\" fill-opacity=\"0.85\" stroke=\"#475569\" stroke-width=\"1.4\" stroke-dasharray=\"4,2\"/>\n";
+    }
+
+    os << "</g>\n"; // mapClip
+
+    // 右侧图例栏：指北针 + 连续色带 + 图元图例 + 比例尺
+    const double rx = 954.0;
+    os << "<rect x=\"" << rx << "\" y=\"" << map_y << "\" width=\"220\" height=\"" << map_h
+       << "\" rx=\"6\" fill=\"#F8FAFC\" stroke=\"#CBD5E1\" stroke-width=\"1.1\"/>\n";
+
+    // 指北针 (N)
+    const double ncx = rx + 110.0, ncy = map_y + 42.0;
+    os << "<polygon points=\"" << ncx << "," << (ncy - 22.0) << " " << (ncx - 8.0) << "," << (ncy + 8.0)
+       << " " << ncx << "," << (ncy + 2.0) << "\" fill=\"#0F172A\"/>\n";
+    os << "<polygon points=\"" << ncx << "," << (ncy - 22.0) << " " << (ncx + 8.0) << "," << (ncy + 8.0)
+       << " " << ncx << "," << (ncy + 2.0) << "\" fill=\"#FFFFFF\" stroke=\"#0F172A\" stroke-width=\"1.1\"/>\n";
+    os << "<text x=\"" << ncx << "\" y=\"" << (ncy + 24.0)
+       << "\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"700\" fill=\"#0F172A\">N</text>\n";
+
+    // 高差连续色带
+    os << "<text x=\"" << (rx + 18.0) << "\" y=\"" << (map_y + 92.0)
+       << "\" font-size=\"12\" font-weight=\"700\" fill=\"#0F172A\">挖填高差色标 (m)</text>\n";
+    os << "<rect x=\"" << (rx + 20.0) << "\" y=\"" << (map_y + 104.0)
+       << "\" width=\"22\" height=\"160\" fill=\"url(#cutFillGrad)\" stroke=\"#64748B\" stroke-width=\"0.9\"/>\n";
+    os << "<text x=\"" << (rx + 50.0) << "\" y=\"" << (map_y + 114.0) << "\" class=\"tick\">+" << max_abs_dz << " (深挖)</text>\n";
+    os << "<text x=\"" << (rx + 50.0) << "\" y=\"" << (map_y + 188.0) << "\" class=\"tick\"> 0.00 (零填挖)</text>\n";
+    os << "<text x=\"" << (rx + 50.0) << "\" y=\"" << (map_y + 262.0) << "\" class=\"tick\">-" << max_abs_dz << " (深填)</text>\n";
+
+    // 图例条目
+    double ly = map_y + 300.0;
+    os << "<text x=\"" << (rx + 18.0) << "\" y=\"" << ly
+       << "\" font-size=\"12\" font-weight=\"700\" fill=\"#0F172A\">图件要素图例</text>\n";
+    ly += 20.0;
+    os << "<rect x=\"" << (rx + 20.0) << "\" y=\"" << (ly - 9.0) << "\" width=\"22\" height=\"11\" fill=\"#F87171\" stroke=\"#B91C1C\" stroke-width=\"0.6\"/>\n"
+       << "<text x=\"" << (rx + 50.0) << "\" y=\"" << ly << "\" class=\"legend\">挖方区 (Cut &gt; 0)</text>\n";
+    ly += 22.0;
+    os << "<rect x=\"" << (rx + 20.0) << "\" y=\"" << (ly - 9.0) << "\" width=\"22\" height=\"11\" fill=\"#60A5FA\" stroke=\"#1D4ED8\" stroke-width=\"0.6\"/>\n"
+       << "<text x=\"" << (rx + 50.0) << "\" y=\"" << ly << "\" class=\"legend\">填方区 (Fill &gt; 0)</text>\n";
+    ly += 22.0;
+    os << "<line x1=\"" << (rx + 20.0) << "\" y1=\"" << (ly - 3.0) << "\" x2=\"" << (rx + 42.0) << "\" y2=\"" << (ly - 3.0)
+       << "\" stroke=\"#111827\" stroke-width=\"1.6\" stroke-dasharray=\"5,3\"/>\n"
+       << "<text x=\"" << (rx + 50.0) << "\" y=\"" << ly << "\" class=\"legend\">零填挖分界线</text>\n";
+    ly += 22.0;
+    os << "<line x1=\"" << (rx + 20.0) << "\" y1=\"" << (ly - 3.0) << "\" x2=\"" << (rx + 42.0) << "\" y2=\"" << (ly - 3.0)
+       << "\" stroke=\"#334155\" stroke-width=\"1.1\"/>\n"
+       << "<text x=\"" << (rx + 50.0) << "\" y=\"" << ly << "\" class=\"legend\">原地面等高线</text>\n";
+    ly += 22.0;
+    os << "<rect x=\"" << (rx + 20.0) << "\" y=\"" << (ly - 9.0) << "\" width=\"22\" height=\"11\" fill=\"none\" stroke=\"#0F172A\" stroke-width=\"1.8\"/>\n"
+       << "<text x=\"" << (rx + 50.0) << "\" y=\"" << ly << "\" class=\"legend\">计算边界线</text>\n";
+    if (flood != nullptr) {
+        ly += 22.0;
+        os << "<line x1=\"" << (rx + 20.0) << "\" y1=\"" << (ly - 3.0) << "\" x2=\"" << (rx + 42.0) << "\" y2=\"" << (ly - 3.0)
+           << "\" stroke=\"#0284C7\" stroke-width=\"1.8\"/>\n"
+           << "<text x=\"" << (rx + 50.0) << "\" y=\"" << ly << "\" class=\"legend\">洪水淹没岸线</text>\n";
+    }
+    if (multi_bench != nullptr) {
+        ly += 22.0;
+        os << "<line x1=\"" << (rx + 20.0) << "\" y1=\"" << (ly - 3.0) << "\" x2=\"" << (rx + 42.0) << "\" y2=\"" << (ly - 3.0)
+           << "\" stroke=\"#7C3AED\" stroke-width=\"1.8\" stroke-dasharray=\"6,3\"/>\n"
+           << "<text x=\"" << (rx + 50.0) << "\" y=\"" << ly << "\" class=\"legend\">多级台阶挡墙线</text>\n";
+    }
+    if (haul != nullptr && !haul->flows.empty()) {
+        ly += 22.0;
+        os << "<line x1=\"" << (rx + 20.0) << "\" y1=\"" << (ly - 3.0) << "\" x2=\"" << (rx + 42.0) << "\" y2=\"" << (ly - 3.0)
+           << "\" stroke=\"#B45309\" stroke-width=\"1.8\" marker-end=\"url(#haulArrow)\"/>\n"
+           << "<text x=\"" << (rx + 50.0) << "\" y=\"" << ly << "\" class=\"legend\">最优土方调配流向</text>\n";
+    }
+
+    // 比例尺 (Scale Bar)
+    const double bar_m = nice_scale_length(150.0 / std::max(scale, 1e-9));
+    const double bar_px = std::clamp(bar_m * scale, 40.0, 170.0);
+    const double sbx = rx + 25.0, sby = map_y + map_h - 46.0;
+    os << "<text x=\"" << sbx << "\" y=\"" << (sby - 10.0)
+       << "\" font-size=\"11\" font-weight=\"700\" fill=\"#0F172A\">比例尺 (Scale Bar)</text>\n";
+    os << "<rect x=\"" << sbx << "\" y=\"" << sby << "\" width=\"" << (bar_px * 0.5)
+       << "\" height=\"7\" fill=\"#0F172A\" stroke=\"#0F172A\" stroke-width=\"0.8\"/>\n";
+    os << "<rect x=\"" << (sbx + bar_px * 0.5) << "\" y=\"" << sby << "\" width=\"" << (bar_px * 0.5)
+       << "\" height=\"7\" fill=\"#FFFFFF\" stroke=\"#0F172A\" stroke-width=\"0.8\"/>\n";
+    os << "<text x=\"" << sbx << "\" y=\"" << (sby + 20.0) << "\" class=\"tick\">0</text>\n";
+    os << "<text x=\"" << (sbx + bar_px) << "\" y=\"" << (sby + 20.0)
+       << "\" text-anchor=\"end\" class=\"tick\">" << std::setprecision(0) << bar_m << " m</text>\n";
+    os << std::setprecision(2);
+
+    // 底部 5 项 KPI 汇总条
+    const double ky = 804.0, kw = 208.0, kh = 54.0, gap = 12.0;
+    struct KpiCard { std::string lbl; std::string val; std::string accent; };
+    std::vector<KpiCard> cards = {
+        {"总挖方量 (Cut)", svg_fmt2(result.total_cut) + " m3", "#B91C1C"},
+        {"总填方量 (Fill)", svg_fmt2(result.total_fill) + " m3", "#1D4ED8"},
+        {"净余缺 (Cut - Fill)", svg_fmt2(result.net_volume) + " m3", "#0F766E"},
+        {"计算平面面积 (Area)", svg_fmt2(result.computed_area) + " m2", "#334155"},
+        {"构网面片 / 设计范围", std::to_string(result.triangle_count) + " tris", "#475569"}
+    };
+    for (size_t i = 0; i < cards.size(); ++i) {
+        double cx = 84.0 + static_cast<double>(i) * (kw + gap);
+        os << "<rect x=\"" << cx << "\" y=\"" << ky << "\" width=\"" << kw << "\" height=\"" << kh
+           << "\" rx=\"5\" fill=\"#F8FAFC\" stroke=\"#CBD5E1\" stroke-width=\"1.0\"/>\n";
+        os << "<rect x=\"" << cx << "\" y=\"" << ky << "\" width=\"4\" height=\"" << kh
+           << "\" rx=\"2\" fill=\"" << cards[i].accent << "\"/>\n";
+        os << "<text x=\"" << (cx + 12.0) << "\" y=\"" << (ky + 19.0) << "\" class=\"kpi-lbl\">"
+           << cards[i].lbl << "</text>\n";
+        os << "<text x=\"" << (cx + 12.0) << "\" y=\"" << (ky + 41.0) << "\" class=\"kpi-val\">"
+           << cards[i].val << "</text>\n";
+    }
+
+    os << "</svg>\n";
+    write_utf8_text(utf8_path, os.str(), false);
 }
 
 } // namespace tin

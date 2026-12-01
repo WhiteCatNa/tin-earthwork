@@ -6,6 +6,7 @@
 #include "backends/imgui_impl_metal.h"
 #include "backends/imgui_impl_osx.h"
 
+#include "core/version.hpp"
 #include "io/io.hpp"
 #include "ui/app.hpp"
 #include "ui/theme.hpp"
@@ -71,7 +72,8 @@
                                               styleMask:style
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
-    [self.window setTitle:@"TIN 土方算量工作站 — 南方CASS工程版 (v6.0.0)"];
+    NSString* winTitle = [NSString stringWithFormat:@"TIN 土方算量工作站 — 南方CASS工程版 (v%s)", tin::TIN_CASS_VERSION_STR];
+    [self.window setTitle:winTitle];
     [self.window setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
     [self.window setDelegate:self];
     [self.window center];
@@ -193,6 +195,7 @@ int main(int argc, const char* argv[]) {
         std::filesystem::path candidates[] = {
             std::filesystem::current_path() / "test_data_1000.xlsx",
             exe_dir / "test_data_1000.xlsx",
+            exe_dir / "../Resources/test_data_1000.xlsx",
             exe_dir / "../../test_data_1000.xlsx",
         };
         for (const auto& cand : candidates) {

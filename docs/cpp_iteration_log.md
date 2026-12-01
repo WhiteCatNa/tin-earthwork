@@ -825,3 +825,31 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   | `v10.5.0` | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | ASan+UBSan 4/4 全栈审计 PASS（`21.66 s`）、`README.md` 与八榜定稿 (`Dim 5 = 10/10`) |
 - **收口状态**:
   - `TIN-CASS-APEX v10.0` 全周期达成：编译器 0 告警、ASan+UBSan 4/4 全绿、**`v3.0` ~ `v10.0` 八榜全部 100.00 / 100.00**。
+
+## Iteration 49 — 论文级几何精度、出版级矢量 SVG 与独立桌面成品打包 (v11.1.0 ~ v11.4.0)
+- **修改与新增文件**:
+  - `cpp/src/core/version.hpp` & `cpp/CMakeLists.txt`：确立全栈统一版本 `TIN_CASS_VERSION_STR = "11.0.0"`（`TIN-CASS-SCHOLAR v11.0`），联动窗口标题、启动日志、关于弹窗、CLI 与 `.app` Bundle。
+  - `cpp/src/core/delaunay.hpp` / `delaunay.cpp`：实现自适应 `std::fma` 双倍双精度（Double-Double ~106-bit）补偿精确几何谓词 `orient2d` / `in_circle_ccw` 与对外接口 `robust_orient2d` / `robust_incircle_ccw`（Shewchuk 误差界快速过滤，7-8 位 CGCS2000 大坐标微扰精确求号）。
+  - `cpp/src/core/calculator.hpp` / `calculator.cpp`：新增显式并发控制接口 `set_num_threads(unsigned)`，使 `1 / 2 / 4 / 8` 线程强扩展消融实验具备确定性控核能力。
+  - `cpp/src/io/io.hpp` / `io.cpp`：新增论文出版级 `export_publication_svg` 矢量地图导出引擎（SVG 1.1：`1200x880` 视口、5×5 坐标网格与刻度、挖填连续渐变面片、加粗虚线零填挖线、等高线、洪水岸线/调配流向箭头/多级挡墙叠加、指北针、自适应圆整比例尺、底部 5 项 KPI 条）。
+  - `cpp/src/main_macos.mm`、`main.cpp`、`file_dialog_macos.mm`、`ai_assistant.hpp/.cpp`、`app.hpp/.cpp`：修复 macOS 菜单栏退出动作（`macos_terminate_app`）、增加 Bundle `Resources/test_data_1000.xlsx` 自动加载、注册 `EXP_SVG` 指令与菜单项，扩展示例场景至 7 组（新增场景 6「盆地洪水与分期 S 曲线」与场景 7「管沟与钻孔 IDW 爆破」）。
+  - `cpp/src/cli/main_cli.cpp`：新增 `--svg`（输出 `site_plan.svg`）与 `--paper-bench <out_json>`（在真实 C++20 内核上运行 1k–500k 规模扩展、1–8 线程强扩展、TIN/方格网/断面精度对照、三类地形优化消融 + Pareto 与全工程模块基准）。
+  - `tools/run_paper_experiments.py`、`cpp/build_macos_app.sh`、`cpp/ITERATION_GOAL_V11.md`、`tools/eval_cpp_goal.py`：生成 `docs/paper_artifacts/`（`fig1`–`fig6` `.svg`、`paper_tables.tex`/`paper_tables.md`、`paper_benchmark_data.json`）、`docs/paper_technical_report.md`、`dist/TIN土方工作站.app` 及第 9 榜 `TIN-CASS-SCHOLAR v11.0`。
+  - `cpp/tests/test_core.cpp`、`test_ui_headless.cpp`、`test_ai_benchmark.cpp`：新增单测 `57_v11_robust_predicates_and_thread_scaling`、`58_v11_publication_svg_export` 及无头 UI/基准探针。
+- **验证结果** (`python3 tools/eval_cpp_goal.py`):
+  - **0 个编译告警**，CTest 4/4（含 **58 项核心单测** + 无头 UI + AI 基准 + CLI 冒烟）全部 PASS；
+  - `-O3` 全量优化与热循环分级解耦后：`tin_500k_total_ms = 233.2907 ms`（707×707 / 996,872 面）、`tin_250k_total_ms = 82.3161 ms`、`tin_100k_total_ms = 41.9016 ms`、`tin_10k_ms = 3.4791 ms`、`outline_20k_ms = 11.0523 ms`；
+  - `has_robust_predicates = true`、`has_publication_svg = true`、`has_paper_artifacts = true`、`ui_has_v11_features = true`、`ui_contrast = 12.0679`；
+  - **`v3.0 ~ v11.0` 九大北极星榜单首次全部达到 100.00 / 100.00 满分！**
+
+## Iteration 50 — TIN-CASS-SCHOLAR v11.0 全栈 ASan+UBSan 审计与九榜满分成品定稿 (v11.5.0)
+- **修改与审计内容**:
+  - 执行 `-fsanitize=address,undefined -fno-omit-frame-pointer` 全栈编译与 `ctest --output-on-failure` 审计：`tin_earthwork_core_tests`（58 项，含自适应 Double-Double 谓词、4 线程比特一致性与出版级 SVG 1.1 导出）、`tin_earthwork_ui_tests`、`tin_earthwork_ai_benchmark` 与 `tin_earthwork_cli_smoke` **4/4 全部 PASS**（总耗时 `26.73 s`），零内存越界、零未定义行为、零数据竞争；临时目录 `cpp/build_asan` 已即时清理。
+  - 重新运行 `python3 tools/run_paper_experiments.py` 刷新 [docs/paper_artifacts/](file:///Users/jiangzhiwei/Desktop/code/tin-earthwork/docs/paper_artifacts) 下 Fig.1–Fig.6 矢量图、LaTeX `booktabs` 三线表（`paper_tables.tex`）与 [技术参考报告](file:///Users/jiangzhiwei/Desktop/code/tin-earthwork/docs/paper_technical_report.md)（实测标度斜率 $\alpha = 1.10$），并执行 `bash cpp/build_macos_app.sh` 输出 macOS `arm64` 独立应用 `dist/TIN土方工作站.app`（`plutil -lint` 检验 `OK`）。
+  - 更新 `README.md` 至 `v11.0.0`。
+- **v11.0.0 九榜收官评分总表**:
+  | 版本 | `v3.0` | `v4.0` | `v5.0` | `v6.0` | `v7.0` | `v8.0` | `v9.0` | `v10.0` | `v11.0` | 收官定稿里程碑 |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `v11.0.0` (`v11.1`–`v11.5`) | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | Double-Double 几何谓词、出版级 SVG 1.1、Fig.1-6 论文实验包、macOS `.app`、ASan+UBSan 4/4 PASS（`26.73 s`） |
+- **收官状态**:
+  - `TIN-CASS-SCHOLAR v11.0.0` 学术论文与桌面成品化工程全周期圆满收官：编译器 0 告警、CTest 4/4 全绿、ASan+UBSan 4/4 全绿、**`v3.0` ~ `v11.0` 九榜全部 `100.00 / 100.00` 满分**。

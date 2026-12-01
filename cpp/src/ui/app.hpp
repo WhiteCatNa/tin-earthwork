@@ -200,6 +200,7 @@ private:
     void action_export_stakeout_csv();
     void action_export_trench_csv();
     void action_export_phasing_csv();
+    void action_export_publication_svg();
     void action_import_landxml();
     void action_import_dem_asc();
 

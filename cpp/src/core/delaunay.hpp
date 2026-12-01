@@ -19,6 +19,10 @@ struct ConstrainedDelaunayResult {
     int base_point_count = 0;
 };
 
+// 自适应双倍双精度 (Double-Double ~106-bit) 精确兜底几何谓词
+double robust_orient2d(const XY& a, const XY& b, const XY& c);
+double robust_incircle_ccw(const XY& a, const XY& b, const XY& c, const XY& d);
+
 // 普通 Delaunay 三角剖分（Bowyer-Watson + 局部归一化坐标，数值稳定）
 std::vector<TriIndex> build_delaunay(const std::vector<XY>& points);
 

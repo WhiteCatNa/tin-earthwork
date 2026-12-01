@@ -23,6 +23,8 @@ public:
     void set_breaklines(const std::vector<Breakline>& breaklines);
     void set_max_edge_length(double length);
     void set_soil_factors(const SoilFactors& factors);
+    void set_num_threads(unsigned threads) { num_threads_ = threads; }
+    unsigned num_threads() const { return num_threads_; }
 
     void build_tin();
     void build_from_mesh(const std::vector<SurveyPoint>& vertex_points, const std::vector<TriIndex>& simplices);
@@ -69,6 +71,7 @@ private:
     std::vector<Breakline> breaklines_;
     double max_edge_length_ = 0.0;
     SoilFactors soil_factors_;
+    unsigned num_threads_ = 0; // 0 = 自动依据 hardware_concurrency 选 1..8 线程
 
     XY origin_{0.0, 0.0};
     double eps_ = 1e-9;

@@ -46,4 +46,10 @@ std::optional<std::string> macos_save_file_dialog(const std::string& title,
     return std::nullopt;
 }
 
+void macos_terminate_app() {
+    @autoreleasepool {
+        [NSApp terminate:nil];
+    }
+}
+
 } // namespace tin::ui

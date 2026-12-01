@@ -231,7 +231,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     AdjustWindowRectEx(&wr, WS_OVERLAPPEDWINDOW, FALSE, 0);
     HWND hwnd = CreateWindowExW(
         0, wc.lpszClassName,
-        L"TIN 土方自动算量工作站 — 南方CASS CAD 版 (C++20 / Direct3D 11)",
+        L"TIN 土方自动算量工作站 v11.0 — 南方CASS CAD 版 (C++20 / Direct3D 11)",
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT,
         wr.right - wr.left, wr.bottom - wr.top,

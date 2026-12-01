@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(tin_earthwork_cpp VERSION 3.0.0 LANGUAGES C CXX)
+project(tin_earthwork_cpp VERSION 11.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,10 +45,10 @@ if (MINGW OR CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set_source_files_properties(third_party/miniz/miniz.c PROPERTIES COMPILE_OPTIONS "-O2;-w")
 elseif (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(tin_earthwork_core PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:-O2 -Wall -Wextra>
-        $<$<COMPILE_LANGUAGE:C>:-O2 -w>
+        $<$<COMPILE_LANGUAGE:CXX>:-O3 -Wall -Wextra>
+        $<$<COMPILE_LANGUAGE:C>:-O3 -w>
     )
-    set_source_files_properties(third_party/miniz/miniz.c PROPERTIES COMPILE_OPTIONS "-O2;-w")
+    set_source_files_properties(third_party/miniz/miniz.c PROPERTIES COMPILE_OPTIONS "-O3;-w")
 elseif (MSVC)
     target_compile_options(tin_earthwork_core PRIVATE /utf-8 /O2 /W3)
 endif()
@@ -178,7 +178,7 @@ if (MINGW OR CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         target_link_options(tin_earthwork_tests PRIVATE -static-libgcc -static-libstdc++ -static)
     endif()
 elseif (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    target_compile_options(tin_earthwork_tests PRIVATE -O2 -Wall -Wextra)
+    target_compile_options(tin_earthwork_tests PRIVATE -O3 -Wall -Wextra)
 elseif (MSVC)
     target_compile_options(tin_earthwork_tests PRIVATE /utf-8 /O2 /W3)
 endif()
@@ -258,5 +258,5 @@ add_test(
 )
 add_test(
     NAME tin_earthwork_cli_smoke
-    COMMAND tin_earthwork_cli --input "${CMAKE_CURRENT_SOURCE_DIR}/../test_data_1000.xlsx" --balance --ai-opt --pareto --multi-bench 3 --corridor --strata --bishop --stormwater --carbon --storage --pad --stakeout --trench --progress --stockpile --solar --flood --phasing --borehole --json
+    COMMAND tin_earthwork_cli --input "${CMAKE_CURRENT_SOURCE_DIR}/../test_data_1000.xlsx" --balance --ai-opt --pareto --multi-bench 3 --corridor --strata --bishop --stormwater --carbon --storage --pad --stakeout --trench --progress --stockpile --solar --flood --phasing --borehole --svg --json
 )

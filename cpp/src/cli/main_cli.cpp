@@ -2,14 +2,19 @@
 #include "core/ai_optimizer.hpp"
 #include "core/analysis.hpp"
 #include "core/calculator.hpp"
+#include "core/delaunay.hpp"
 #include "core/engineering.hpp"
+#include "core/version.hpp"
 #include "io/io.hpp"
 #include "nlohmann/json.hpp"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -18,9 +23,11 @@
 namespace {
 
 void print_usage() {
-    std::cout << "TIN Earthwork CLI v10.0 (C++20 Million-Tri, Flood, Phasing & Bedrock Engine)\n"
+    std::cout << "TIN Earthwork CLI v" << tin::TIN_CASS_VERSION_STR
+              << " (" << tin::TIN_CASS_EDITION_STR << ")\n"
               << "Usage:\n"
               << "  tin_earthwork_cli --input <points.xlsx|csv|dat|las|xml|asc> [options]\n"
+              << "  tin_earthwork_cli --paper-bench <out.json>\n"
               << "Options:\n"
               << "  --design-z <elev>     Set flat design elevation (default: median/balance)\n"
               << "  --balance             Solve zero cut/fill balance elevation H0\n"
@@ -43,7 +50,9 @@ void print_usage() {
               << "  --flood               Simulate flood inundation depth bands & shoreline\n"
               << "  --phasing             Schedule phased construction zones & S-curve\n"
               << "  --borehole            Compute 3D IDW borehole bedrock & rock blasting volumes\n"
-              << "  --out-dir <dir>       Export BOQ/Trench/Phasing/Stakeout CSV, HTML, GeoJSON, LandXML, OBJ, STL, GLB, DEM, DXF\n"
+              << "  --svg                 Export publication-grade vector cartographic map (site_plan.svg)\n"
+              << "  --paper-bench <json>  Run reproducible C++20 paper ablation & scalability benchmarks\n"
+              << "  --out-dir <dir>       Export BOQ/Trench/Phasing/Stakeout CSV, HTML, SVG, GeoJSON, LandXML, OBJ, STL, GLB, DEM, DXF\n"
               << "  --json                Emit machine-readable JSON summary to stdout\n";
 }
 
@@ -53,11 +62,268 @@ std::string lower_ext(const std::string& p) {
     return ext;
 }
 
+template <typename Fn>
+std::vector<tin::SurveyPoint> make_synth_grid(int nx, int ny, double step, Fn zfn) {
+    std::vector<tin::SurveyPoint> pts;
+    pts.reserve(static_cast<size_t>(nx) * static_cast<size_t>(ny));
+    int id = 1;
+    for (int j = 0; j < ny; ++j) {
+        double y = static_cast<double>(j) * step;
+        for (int i = 0; i < nx; ++i) {
+            double x = static_cast<double>(i) * step;
+            pts.push_back(tin::SurveyPoint{"P" + std::to_string(id++), x, y, zfn(x, y), 0.0, 0.0, false});
+        }
+    }
+    return pts;
+}
+
+int run_paper_benchmarks(const std::string& out_json_path) {
+    nlohmann::json root;
+    root["version"] = tin::TIN_CASS_VERSION_STR;
+    root["edition"] = tin::TIN_CASS_EDITION_STR;
+
+    // 预热
+    {
+        auto warm = make_synth_grid(32, 32, 2.0, [](double x, double y) { return 30.0 + 0.02 * x - 0.01 * y; });
+        tin::TINEarthworkCalculator cw(30.0);
+        cw.add_points(warm);
+        cw.run_full_calculation();
+    }
+
+    // 1. 端到端规模扩展性基准 (1k ~ 500k 点)
+    nlohmann::json scale_arr = nlohmann::json::array();
+    struct ScaleCfg { int nx; int ny; double step; };
+    const ScaleCfg scale_cfgs[] = {
+        {32, 32, 5.0},
+        {71, 71, 3.0},
+        {101, 101, 2.0},
+        {224, 224, 1.5},
+        {317, 317, 1.0},
+        {500, 500, 1.0},
+        {707, 707, 1.0}
+    };
+    for (const auto& cfg : scale_cfgs) {
+        auto pts = make_synth_grid(cfg.nx, cfg.ny, cfg.step, [](double x, double y) {
+            return 40.0 + 0.015 * x - 0.011 * y + 0.4 * std::sin(0.03 * x);
+        });
+        auto t0 = std::chrono::steady_clock::now();
+        tin::TINEarthworkCalculator c(36.0);
+        c.add_points(pts);
+        auto r = c.run_full_calculation();
+        auto t1 = std::chrono::steady_clock::now();
+        double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        double kpts_s = (ms > 0.0) ? (static_cast<double>(pts.size()) / ms) : 0.0;
+        scale_arr.push_back({
+            {"points", pts.size()},
+            {"triangles", r.triangle_count},
+            {"area_m2", r.computed_area},
+            {"net_volume_m3", r.net_volume},
+            {"elapsed_ms", ms},
+            {"throughput_kpts_per_sec", kpts_s}
+        });
+    }
+    root["scalability"] = scale_arr;
+
+    // 2. 并行强扩展性基准 (1 / 2 / 4 / 8 线程 @ 250k & 500k 点)
+    nlohmann::json par_obj;
+    for (int side : {500, 707}) {
+        auto pts = make_synth_grid(side, side, 1.0, [](double x, double y) {
+            return 40.0 + 0.015 * x - 0.011 * y;
+        });
+        double base_vol_ms = 0.0;
+        double base_total_ms = 0.0;
+        double ref_cut = 0.0;
+        double ref_fill = 0.0;
+        nlohmann::json t_arr = nlohmann::json::array();
+        for (unsigned nt : {1u, 2u, 4u, 8u}) {
+            auto t0 = std::chrono::steady_clock::now();
+            tin::TINEarthworkCalculator c(36.0);
+            c.set_num_threads(nt);
+            c.add_points(pts);
+            c.build_tin();
+            auto tv0 = std::chrono::steady_clock::now();
+            auto r = c.calculate_volumes();
+            auto tv1 = std::chrono::steady_clock::now();
+            double vol_ms = std::chrono::duration<double, std::milli>(tv1 - tv0).count();
+            double total_ms = std::chrono::duration<double, std::milli>(tv1 - t0).count();
+            if (nt == 1u) {
+                base_vol_ms = vol_ms;
+                base_total_ms = total_ms;
+                ref_cut = r.total_cut;
+                ref_fill = r.total_fill;
+            }
+            double max_diff = std::max(std::abs(r.total_cut - ref_cut), std::abs(r.total_fill - ref_fill));
+            t_arr.push_back({
+                {"threads", nt},
+                {"vol_ms", vol_ms},
+                {"total_ms", total_ms},
+                {"vol_speedup", (vol_ms > 0.0) ? (base_vol_ms / vol_ms) : 1.0},
+                {"total_speedup", (total_ms > 0.0) ? (base_total_ms / total_ms) : 1.0},
+                {"max_diff_m3", max_diff}
+            });
+        }
+        par_obj[side == 500 ? "pts_250k" : "pts_500k"] = t_arr;
+    }
+    root["parallel_scaling"] = par_obj;
+
+    // 3. 工程方法精度对照 (精确 TIN vs 方格网 5m/10m/20m vs 平行断面 10m/20m)
+    auto surf_fn = [](double x, double y) {
+        return 25.0 + 3.2 * std::sin(0.038 * x) * std::cos(0.032 * y) + 0.025 * (x - 80.0);
+    };
+    auto ref_pts = make_synth_grid(161, 161, 1.0, surf_fn);
+    tin::TINEarthworkCalculator c_ref(25.2);
+    c_ref.add_points(ref_pts);
+    auto r_ref = c_ref.run_full_calculation();
+
+    auto surv_pts = make_synth_grid(33, 33, 5.0, surf_fn);
+    tin::TINEarthworkCalculator c_m(25.2);
+    c_m.add_points(surv_pts);
+    c_m.set_boundary({{0.0, 0.0}, {160.0, 0.0}, {160.0, 160.0}, {0.0, 160.0}});
+    auto r_tin = c_m.run_full_calculation();
+
+    nlohmann::json acc_arr = nlohmann::json::array();
+    auto push_acc = [&](const std::string& name, double cut, double fill, double el_ms) {
+        double ec = (r_ref.total_cut > 0.0) ? (100.0 * std::abs(cut - r_ref.total_cut) / r_ref.total_cut) : 0.0;
+        double ef = (r_ref.total_fill > 0.0) ? (100.0 * std::abs(fill - r_ref.total_fill) / r_ref.total_fill) : 0.0;
+        acc_arr.push_back({
+            {"method", name},
+            {"cut_m3", cut},
+            {"fill_m3", fill},
+            {"cut_err_pct", ec},
+            {"fill_err_pct", ef},
+            {"mean_err_pct", 0.5 * (ec + ef)},
+            {"elapsed_ms", el_ms}
+        });
+    };
+    push_acc("Exact_TIN", r_tin.total_cut, r_tin.total_fill, r_tin.elapsed_ms);
+    for (double sp : {5.0, 10.0, 20.0}) {
+        auto t0 = std::chrono::steady_clock::now();
+        auto gc = tin::run_grid_check(c_m, r_tin, sp);
+        auto t1 = std::chrono::steady_clock::now();
+        double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        push_acc("Grid_" + std::to_string(static_cast<int>(sp)) + "m", gc.total_cut, gc.total_fill, ms);
+    }
+    for (double sp : {10.0, 20.0}) {
+        auto t0 = std::chrono::steady_clock::now();
+        auto sc = tin::run_sections(c_m, sp, 0.0, 200);
+        auto t1 = std::chrono::steady_clock::now();
+        double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        push_acc("Section_" + std::to_string(static_cast<int>(sp)) + "m", sc.total_cut, sc.total_fill, ms);
+    }
+    root["method_accuracy"] = {
+        {"ref_cut_m3", r_ref.total_cut},
+        {"ref_fill_m3", r_ref.total_fill},
+        {"methods", acc_arr}
+    };
+
+    // 4. 设计面优化消融实验（3 类典型地形 + 3D Pareto 非支配前沿）
+    nlohmann::json opt_arr = nlohmann::json::array();
+    struct TerrainCase { std::string name; int n; double step; double sx; double sy; double amp; };
+    const TerrainCase tcases[] = {
+        {"Gentle_2pct", 15, 12.0, 0.02, -0.015, 0.4},
+        {"Rolling_6pct", 15, 12.0, 0.055, 0.035, 1.4},
+        {"Steep_45deg_14pct", 17, 10.0, 0.14, 0.14, 0.6}
+    };
+    tin::HaulCostParams cost_p;
+    for (const auto& tc : tcases) {
+        auto pts = make_synth_grid(tc.n, tc.n, tc.step, [&](double x, double y) {
+            return 20.0 + tc.sx * x + tc.sy * y + tc.amp * std::sin(0.05 * x) * std::cos(0.05 * y);
+        });
+        tin::TINEarthworkCalculator co(20.0);
+        co.add_points(pts);
+        co.build_tin();
+        tin::GradeOptConstraints gc;
+        gc.max_slope_x = 4.0;
+        gc.max_slope_y = 4.0;
+        auto go = tin::optimize_grade_cost(co, cost_p, gc);
+        auto mb = tin::optimize_multi_bench_terraces(co, cost_p, 3, 220.0);
+        double flat_cost = go.flat_balance.total_cost;
+        double ls_cost = go.best_fit.total_cost;
+        double opt_cost = go.optimized.total_cost;
+        double mb_cost = std::min(flat_cost, mb.total_cost);
+        opt_arr.push_back({
+            {"terrain", tc.name},
+            {"flat_cost", flat_cost},
+            {"best_fit_cost", ls_cost},
+            {"grade_opt_cost", opt_cost},
+            {"multi_bench_k3_cost", mb_cost},
+            {"ls_savings_pct", (flat_cost > 0.0) ? 100.0 * (flat_cost - ls_cost) / flat_cost : 0.0},
+            {"grade_opt_savings_pct", (flat_cost > 0.0) ? 100.0 * (flat_cost - opt_cost) / flat_cost : 0.0},
+            {"multi_bench_savings_pct", (flat_cost > 0.0) ? 100.0 * (flat_cost - mb_cost) / flat_cost : 0.0}
+        });
+    }
+    auto pf_pts = make_synth_grid(15, 15, 12.0, [](double x, double y) {
+        return 22.0 + 0.045 * x + 0.03 * y + 1.5 * std::sin(0.05 * x) * std::cos(0.045 * y);
+    });
+    tin::TINEarthworkCalculator cp(24.0);
+    cp.add_points(pf_pts);
+    cp.build_tin();
+    auto pareto = tin::compute_grade_pareto_frontier(cp, cost_p);
+    nlohmann::json pf_arr = nlohmann::json::array();
+    for (const auto& pl : pareto.plans) {
+        pf_arr.push_back({
+            {"name", pl.tag},
+            {"total_volume_m3", pl.total_moved_volume},
+            {"total_cost", pl.summary.total_cost},
+            {"max_depth_m", std::max(pl.max_cut_depth, pl.max_fill_depth)}
+        });
+    }
+    root["optimization_ablation"] = {
+        {"terrains", opt_arr},
+        {"pareto_frontier", pf_arr}
+    };
+
+    // 5. 工程全模块性能与鲁棒几何谓词验证
+    auto bowl = make_synth_grid(21, 21, 5.0, [](double x, double y) {
+        double dx = x - 50.0, dy = y - 50.0;
+        return 10.0 + 0.002 * (dx * dx + dy * dy);
+    });
+    tin::TINEarthworkCalculator ce(15.0);
+    ce.add_points(bowl);
+    auto re = ce.run_full_calculation();
+    auto fl = tin::compute_flood_simulation(re, 12.5);
+    auto ph = tin::compute_earthwork_phasing(re);
+    auto bh = tin::compute_borehole_bedrock_volumes(re);
+    auto sw = tin::compute_watershed_stormwater(re);
+    auto bi = tin::compute_slope_stability_bishop();
+    auto tr = tin::compute_pipe_trench(ce);
+
+    // 7-8 位大坐标 CGCS2000 UTM 共线微扰判定校验
+    double o_pos = tin::robust_orient2d({39500123.0, 4200456.0}, {39500123.0 + 10.0, 4200456.0 + 10.0},
+                                       {39500123.0 + 20.0, 4200456.0 + 20.0 + 1e-7});
+    double o_neg = tin::robust_orient2d({39500123.0, 4200456.0}, {39500123.0 + 10.0, 4200456.0 + 10.0},
+                                       {39500123.0 + 20.0, 4200456.0 + 20.0 - 1e-7});
+
+    root["engineering_validation"] = {
+        {"flood_ms", fl.elapsed_ms},
+        {"flooded_ratio_pct", fl.flooded_ratio_pct},
+        {"phasing_ms", ph.elapsed_ms},
+        {"phasing_days", ph.total_days},
+        {"borehole_ms", bh.elapsed_ms},
+        {"hard_rock_ratio_pct", bh.hard_rock_ratio_pct},
+        {"stormwater_ms", sw.elapsed_ms},
+        {"stormwater_qp_m3s", sw.peak_discharge_m3s},
+        {"bishop_ms", bi.elapsed_ms},
+        {"bishop_fs_min", bi.fs_min},
+        {"trench_ms", tr.elapsed_ms},
+        {"trench_exc_m3", tr.excavation_m3},
+        {"robust_predicate_utm_ok", (o_pos > 0.0 && o_neg < 0.0)}
+    };
+
+    std::filesystem::path op(tin::utf8_to_wide(out_json_path));
+    if (op.has_parent_path()) std::filesystem::create_directories(op.parent_path());
+    std::ofstream ofs(op, std::ios::binary);
+    ofs << root.dump(2) << "\n";
+    std::cout << "Paper benchmarks written to: " << out_json_path << "\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     std::string input_path;
     std::string out_dir;
+    std::string paper_bench_out;
     std::optional<double> design_z;
     bool solve_bal = false;
     bool run_ai_opt = false;
@@ -79,6 +345,7 @@ int main(int argc, char** argv) {
     bool run_flood = false;
     bool run_phasing = false;
     bool run_borehole = false;
+    bool run_svg = false;
     bool json_mode = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -90,6 +357,8 @@ int main(int argc, char** argv) {
             input_path = argv[++i];
         } else if (a == "--out-dir" && i + 1 < argc) {
             out_dir = argv[++i];
+        } else if (a == "--paper-bench" && i + 1 < argc) {
+            paper_bench_out = argv[++i];
         } else if (a == "--design-z" && i + 1 < argc) {
             design_z = std::stod(argv[++i]);
         } else if (a == "--balance") {
@@ -132,8 +401,19 @@ int main(int argc, char** argv) {
             run_phasing = true;
         } else if (a == "--borehole") {
             run_borehole = true;
+        } else if (a == "--svg") {
+            run_svg = true;
         } else if (a == "--json") {
             json_mode = true;
+        }
+    }
+
+    if (!paper_bench_out.empty()) {
+        try {
+            return run_paper_benchmarks(paper_bench_out);
+        } catch (const std::exception& e) {
+            std::cerr << "Paper Benchmark Error: " << e.what() << "\n";
+            return 1;
         }
     }
 
@@ -316,6 +596,13 @@ int main(int argc, char** argv) {
             if (trench) tin::export_trench_csv(*trench, j(L"trench.csv"));
             if (phasing) tin::export_phasing_csv(*phasing, j(L"phasing.csv"));
             tin::export_ai_overlays_dxf(&res, &health, &uncert, &haul, nullptr, j(L"ai_overlays.dxf"));
+            if (run_svg) {
+                tin::export_publication_svg(
+                    proj, res, j(L"site_plan.svg"),
+                    &haul,
+                    mb ? &(*mb) : nullptr,
+                    flood ? &(*flood) : nullptr);
+            }
             if (pareto) tin::export_pareto_csv(*pareto, j(L"pareto.csv"));
             if (cor) tin::export_corridor_csv(*cor, j(L"corridor.csv"));
         }
@@ -323,6 +610,8 @@ int main(int argc, char** argv) {
         if (json_mode) {
             nlohmann::json js;
             js["project"] = proj.project_name;
+            js["version"] = tin::TIN_CASS_VERSION_STR;
+            js["svg_exported"] = (run_svg && !out_dir.empty());
             js["format"] = imp.detected_format;
             js["points"] = proj.points.size();
             js["design_elevation"] = used_z;

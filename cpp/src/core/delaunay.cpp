@@ -14,21 +14,134 @@ namespace tin {
 
 namespace {
 
-double orient2d(const XY& a, const XY& b, const XY& c) {
+struct DD {
+    double hi;
+    double lo;
+};
+
+inline DD two_sum(double a, double b) noexcept {
+    double s = a + b;
+    double bb = s - a;
+    double err = (a - (s - bb)) + (b - bb);
+    return {s, err};
+}
+
+inline DD two_diff(double a, double b) noexcept {
+    double s = a - b;
+    double bb = s - a;
+    double err = (a - (s - bb)) - (b + bb);
+    return {s, err};
+}
+
+inline DD two_prod(double a, double b) noexcept {
+    double p = a * b;
+    double err = std::fma(a, b, -p);
+    return {p, err};
+}
+
+inline DD dd_add(DD a, DD b) noexcept {
+    DD s = two_sum(a.hi, b.hi);
+    DD t = two_sum(a.lo, b.lo);
+    s.lo += t.hi;
+    s = two_sum(s.hi, s.lo);
+    s.lo += t.lo;
+    return two_sum(s.hi, s.lo);
+}
+
+inline DD dd_sub(DD a, DD b) noexcept {
+    return dd_add(a, {-b.hi, -b.lo});
+}
+
+inline DD dd_mul(DD a, DD b) noexcept {
+    DD p = two_prod(a.hi, b.hi);
+    p.lo += a.hi * b.lo + a.lo * b.hi;
+    return two_sum(p.hi, p.lo);
+}
+
+inline DD dd_sqr(DD a) noexcept {
+    DD p = two_prod(a.hi, a.hi);
+    p.lo += 2.0 * a.hi * a.lo;
+    return two_sum(p.hi, p.lo);
+}
+
+double dd_orient2d(const XY& a, const XY& b, const XY& c) noexcept {
+    DD dx1 = two_diff(b.x, a.x);
+    DD dy1 = two_diff(b.y, a.y);
+    DD dx2 = two_diff(c.x, a.x);
+    DD dy2 = two_diff(c.y, a.y);
+    DD det = dd_sub(dd_mul(dx1, dy2), dd_mul(dy1, dx2));
+    return det.hi + det.lo;
+}
+
+double dd_incircle_ccw(const XY& a, const XY& b, const XY& c, const XY& d) noexcept {
+    DD adx = two_diff(a.x, d.x), ady = two_diff(a.y, d.y);
+    DD bdx = two_diff(b.x, d.x), bdy = two_diff(b.y, d.y);
+    DD cdx = two_diff(c.x, d.x), cdy = two_diff(c.y, d.y);
+
+    DD ad2 = dd_add(dd_sqr(adx), dd_sqr(ady));
+    DD bd2 = dd_add(dd_sqr(bdx), dd_sqr(bdy));
+    DD cd2 = dd_add(dd_sqr(cdx), dd_sqr(cdy));
+
+    DD bc = dd_sub(dd_mul(bdx, cdy), dd_mul(bdy, cdx));
+    DD ca = dd_sub(dd_mul(cdx, ady), dd_mul(cdy, adx));
+    DD ab = dd_sub(dd_mul(adx, bdy), dd_mul(ady, bdx));
+
+    DD sum = dd_add(dd_add(dd_mul(ad2, bc), dd_mul(bd2, ca)), dd_mul(cd2, ab));
+    return sum.hi + sum.lo;
+}
+
+inline double fast_orient2d(const XY& a, const XY& b, const XY& c) noexcept {
     return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 }
 
-// a, b, c 逆时针时 > 0 表示 d 在外接圆内
-double in_circle_ccw(const XY& a, const XY& b, const XY& c, const XY& d) {
+inline double fast_incircle_ccw(const XY& a, const XY& b, const XY& c, const XY& d) noexcept {
     double adx = a.x - d.x, ady = a.y - d.y;
     double bdx = b.x - d.x, bdy = b.y - d.y;
     double cdx = c.x - d.x, cdy = c.y - d.y;
     double ad = adx * adx + ady * ady;
     double bd = bdx * bdx + bdy * bdy;
     double cd = cdx * cdx + cdy * cdy;
-    return adx * (bdy * cd - bd * cdy)
-         - ady * (bdx * cd - bd * cdx)
-         + ad  * (bdx * cdy - bdy * cdx);
+    return ad * (bdx * cdy - bdy * cdx)
+         + bd * (cdx * ady - cdy * adx)
+         + cd * (adx * bdy - ady * bdx);
+}
+
+inline double orient2d(const XY& a, const XY& b, const XY& c) noexcept {
+    double detleft = (b.x - a.x) * (c.y - a.y);
+    double detright = (b.y - a.y) * (c.x - a.x);
+    double det = detleft - detright;
+    if (det == 0.0 && ((b.x == a.x && c.x == a.x) || (b.y == a.y && c.y == a.y))) {
+        return 0.0;
+    }
+    double detsum = std::abs(detleft) + std::abs(detright);
+    if (std::abs(det) >= 3.3306690738754716e-16 * detsum) {
+        return det;
+    }
+    return dd_orient2d(a, b, c);
+}
+
+// a, b, c 逆时针时 > 0 表示 d 在外接圆内（自适应 FMA Double-Double 精确兜底）
+inline double in_circle_ccw(const XY& a, const XY& b, const XY& c, const XY& d) noexcept {
+    double adx = a.x - d.x, ady = a.y - d.y;
+    double bdx = b.x - d.x, bdy = b.y - d.y;
+    double cdx = c.x - d.x, cdy = c.y - d.y;
+    double ad = adx * adx + ady * ady;
+    double bd = bdx * bdx + bdy * bdy;
+    double cd = cdx * cdx + cdy * cdy;
+
+    double bdxcdy = bdx * cdy, bdycdx = bdy * cdx;
+    double cdxady = cdx * ady, cdyadx = cdy * adx;
+    double adxbdy = adx * bdy, adybdx = ady * bdx;
+    double det = ad * (bdxcdy - bdycdx)
+               + bd * (cdxady - cdyadx)
+               + cd * (adxbdy - adybdx);
+    double permanent = (std::abs(bdxcdy) + std::abs(bdycdx)) * ad
+                     + (std::abs(cdxady) + std::abs(cdyadx)) * bd
+                     + (std::abs(adxbdy) + std::abs(adybdx)) * cd;
+    if (std::abs(det) >= 1.1102230246251565e-14 * permanent) {
+        return det;
+    }
+    return dd_incircle_ccw(a, b, c, d);
 }
 
 struct LTri {
@@ -54,6 +167,14 @@ uint64_t hilbert_xy2d(uint32_t n_dim, uint32_t x, uint32_t y) {
 }
 
 } // namespace
+
+double robust_orient2d(const XY& a, const XY& b, const XY& c) {
+    return orient2d(a, b, c);
+}
+
+double robust_incircle_ccw(const XY& a, const XY& b, const XY& c, const XY& d) {
+    return in_circle_ccw(a, b, c, d);
+}
 
 std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
     int n = static_cast<int>(points.size());
@@ -183,9 +304,9 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
             const XY& a = norm[t.v[0]];
             const XY& b = norm[t.v[1]];
             const XY& c = norm[t.v[2]];
-            double o0 = orient2d(b, c, pt);
-            double o1 = orient2d(c, a, pt);
-            double o2 = orient2d(a, b, pt);
+            double o0 = fast_orient2d(b, c, pt);
+            double o1 = fast_orient2d(c, a, pt);
+            double o2 = fast_orient2d(a, b, pt);
             int next_k = -1;
             double worst = -1e-13;
             if (o0 < worst && t.nb[0] >= 0) { worst = o0; next_k = 0; }
@@ -204,9 +325,9 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
         if (!located) {
             for (int ti = 0; ti < static_cast<int>(tris.size()); ++ti) {
                 const LTri& t = tris[static_cast<size_t>(ti)];
-                double o0 = orient2d(norm[t.v[1]], norm[t.v[2]], pt);
-                double o1 = orient2d(norm[t.v[2]], norm[t.v[0]], pt);
-                double o2 = orient2d(norm[t.v[0]], norm[t.v[1]], pt);
+                double o0 = fast_orient2d(norm[t.v[1]], norm[t.v[2]], pt);
+                double o1 = fast_orient2d(norm[t.v[2]], norm[t.v[0]], pt);
+                double o2 = fast_orient2d(norm[t.v[0]], norm[t.v[1]], pt);
                 if (o0 >= -1e-11 && o1 >= -1e-11 && o2 >= -1e-11) {
                     cur = ti;
                     last_o[0] = o0;
@@ -310,7 +431,7 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
             int nk = find_nbr_corner(nti_id, ti_id);
             int d = nti.v[nk];
 
-            double ic = in_circle_ccw(norm[u], norm[d], norm[v], pt);
+            double ic = fast_incircle_ccw(norm[u], norm[d], norm[v], pt);
             if (ic <= 0.0) continue;
             double dux = norm[u].x - norm[d].x, duy = norm[u].y - norm[d].y;
             double dvx = norm[v].x - norm[d].x, dvy = norm[v].y - norm[d].y;
@@ -318,7 +439,7 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
             double thresh = (u < n && v < n && d < n) ? (1e-13 * l2 * l2) : 1e-13;
             if (ic <= thresh) continue;
             // 确保翻转后两个新三角形均有严格正面积（避免凸包/超三角形退化翻转）
-            if (orient2d(pt, norm[u], norm[d]) <= 1e-16 || orient2d(pt, norm[d], norm[v]) <= 1e-16) {
+            if (fast_orient2d(pt, norm[u], norm[d]) <= 1e-16 || fast_orient2d(pt, norm[d], norm[v]) <= 1e-16) {
                 continue;
             }
 
@@ -341,10 +462,14 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
 
     std::vector<TriIndex> result;
     result.reserve(tris.size());
+    const double area_eps = 1e-12 * scale * scale;
+    const bool use_fast = (scale <= 1e5);
     for (const auto& t : tris) {
         if (t.v[0] >= n || t.v[1] >= n || t.v[2] >= n) continue;
-        double area2 = orient2d(points[t.v[0]], points[t.v[1]], points[t.v[2]]);
-        if (std::abs(area2) <= 1e-12 * scale * scale) continue;
+        double area2 = use_fast
+            ? fast_orient2d(points[t.v[0]], points[t.v[1]], points[t.v[2]])
+            : orient2d(points[t.v[0]], points[t.v[1]], points[t.v[2]]);
+        if (std::abs(area2) <= area_eps) continue;
         if (area2 < 0.0) {
             result.push_back({t.v[0], t.v[2], t.v[1]});
         } else {

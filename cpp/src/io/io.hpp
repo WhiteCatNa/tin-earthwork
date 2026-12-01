@@ -125,4 +125,13 @@ void export_stakeout_csv(const StakeoutTableResult& stakeout, const std::string&
 void export_trench_csv(const PipeTrenchResult& trench, const std::string& utf8_path);
 void export_phasing_csv(const PhasingPlanResult& phasing, const std::string& utf8_path);
 
+// 论文出版级矢量图导出（SVG 1.1：坐标网、挖填分色、零线、等高线、比例尺、指北针、色带与可选专题叠层）
+void export_publication_svg(
+    const ProjectData& project,
+    const CalculationResult& result,
+    const std::string& utf8_path,
+    const HaulPlanResult* haul = nullptr,
+    const MultiBenchResult* multi_bench = nullptr,
+    const FloodSimResult* flood = nullptr);
+
 } // namespace tin

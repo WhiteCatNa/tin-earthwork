@@ -84,6 +84,7 @@ enum class AssistantAction {
     ExportStakeoutCsv,
     ExportTrenchCsv,
     ExportPhasingCsv,
+    ExportPublicationSvg,
     ImportLandXml,
     ImportDemAsc,
     Undo,

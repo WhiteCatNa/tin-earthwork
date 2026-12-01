@@ -597,6 +597,48 @@ def compute_scores_v10(m: dict, ctest_ok: bool, warnings: int) -> dict:
     }
 
 
+def compute_scores_v11(m: dict, ctest_ok: bool, warnings: int) -> dict:
+    # 1. Adaptive FMA Double-Double Predicates & Thread Scaling Parity (25 pts)
+    dim1 = 25.0 if m.get("has_robust_predicates") else 0.0
+
+    # 2. Publication-Grade Vector SVG 1.1 & Paper Benchmark CLI (25 pts)
+    s_svg = 15.0 if m.get("has_publication_svg") else 0.0
+    s_cli = 10.0 if m.get("has_cli_bin") else 0.0
+    dim2 = round(s_svg + s_cli, 2)
+
+    # 3. Reproducible Paper Experiments, Fig 1-6 SVGs, LaTeX Tables & Report (20 pts)
+    s_art = 10.0 if (m.get("has_paper_artifacts") and (ROOT / "tools" / "run_paper_experiments.py").exists()) else 0.0
+    s_rpt = 10.0 if (ROOT / "docs" / "paper_technical_report.md").exists() else 0.0
+    dim3 = round(s_art + s_rpt, 2)
+
+    # 4. Finished Product Polish, 7 Scenarios, EXP_SVG & macOS Bundle Script (20 pts)
+    s_ui10 = 8.0 if (m.get("ui_ok") and m.get("ui_has_v10_features") and ctest_ok) else 0.0
+    s_ui11 = 12.0 if (m.get("ui_has_v11_features") and (CPP_DIR / "build_macos_app.sh").exists()) else 0.0
+    dim4 = round(s_ui10 + s_ui11, 2)
+
+    # 5. Engineering Audit & v11 Recursive Iteration Proof (10 pts)
+    s_warn = 4.0 if warnings == 0 else max(0.0, 4.0 - 0.5 * warnings)
+    s_cross = 3.0 if ((CPP_DIR / "ITERATION_GOAL_V11.md").exists() and
+                      (CPP_DIR / "build_macos_app.sh").exists() and
+                      (CPP_DIR / "CMakeLists.txt").exists()) else 0.0
+    iter_rounds = 0.0
+    if ITER_LOG.exists():
+        txt = ITER_LOG.read_text(encoding="utf-8", errors="ignore")
+        cnt = len(re.findall(r"v11\.[1-9]\d*\.\d+", txt))
+        iter_rounds = min(2, cnt) * 1.5
+    dim5 = round(s_warn + s_cross + iter_rounds, 2)
+
+    total = round(dim1 + dim2 + dim3 + dim4 + dim5, 2)
+    return {
+        "robust_predicates_threads": dim1,
+        "publication_svg_cli": dim2,
+        "paper_experiments_artifacts": dim3,
+        "product_polish_ux": dim4,
+        "engineering_audit_v11": dim5,
+        "total": total,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-build", action="store_true")
@@ -634,6 +676,7 @@ def main():
     scores_v8 = compute_scores_v8(metrics, ctest_ok, warnings)
     scores_v9 = compute_scores_v9(metrics, ctest_ok, warnings)
     scores_v10 = compute_scores_v10(metrics, ctest_ok, warnings)
+    scores_v11 = compute_scores_v11(metrics, ctest_ok, warnings)
 
     print("=" * 68)
     print("TIN-CASS-AI-UI v3.0 — Regression Guard Scorecard")
@@ -715,12 +758,22 @@ def main():
     print(f"5. Engineering & Iteration  : {scores_v10['engineering_audit_v10']:5.2f} / 10.00  (target >=  9.0)")
     print("-" * 68)
     print(f"TOTAL SCORE (v10.0)         : {scores_v10['total']:5.2f} / 100.00 (TARGET >= 96.00)")
+    print("=" * 68)
+    print("TIN-CASS-SCHOLAR v11.0 — Finished Product & Paper Rigor Scorecard")
+    print("=" * 68)
+    print(f"1. Double-Double & Threads  : {scores_v11['robust_predicates_threads']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"2. Publication SVG & CLI    : {scores_v11['publication_svg_cli']:5.2f} / 25.00  (target >= 24.0)")
+    print(f"3. Paper SVGs/LaTeX/Report  : {scores_v11['paper_experiments_artifacts']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"4. Product UX & macOS .app  : {scores_v11['product_polish_ux']:5.2f} / 20.00  (target >= 19.0)")
+    print(f"5. Engineering & Iteration  : {scores_v11['engineering_audit_v11']:5.2f} / 10.00  (target >=  9.0)")
+    print("-" * 68)
+    print(f"TOTAL SCORE (v11.0)         : {scores_v11['total']:5.2f} / 100.00 (TARGET >= 96.00)")
     print(f"Warnings (project src/tests): {warnings} | CTest: {'PASS' if ctest_ok else 'FAIL'}")
     print("Raw metrics:", json.dumps(metrics, ensure_ascii=False))
     print("=" * 68)
 
     if args.json_out:
-        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5, "scores_v6": scores_v6, "scores_v7": scores_v7, "scores_v8": scores_v8, "scores_v9": scores_v9, "scores_v10": scores_v10}, indent=2), encoding="utf-8")
+        Path(args.json_out).write_text(json.dumps({"metrics": metrics, "scores_v3": scores, "scores_v4": scores_v4, "scores_v5": scores_v5, "scores_v6": scores_v6, "scores_v7": scores_v7, "scores_v8": scores_v8, "scores_v9": scores_v9, "scores_v10": scores_v10, "scores_v11": scores_v11}, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

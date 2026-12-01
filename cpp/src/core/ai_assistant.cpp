@@ -380,6 +380,10 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::ExportPhasingCsv;
         return out;
     }
+    if (up == "EXP_SVG" || up == "EXPORT_SVG" || up == "SVG") {
+        out.action = AssistantAction::ExportPublicationSvg;
+        return out;
+    }
     if (up == "IMPORT_LANDXML" || up == "IMP_XML") {
         out.action = AssistantAction::ImportLandXml;
         return out;
@@ -580,6 +584,11 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
     }
     if (contains_any(lo, {"导出分期", "export phasing"})) {
         out.action = AssistantAction::ExportPhasingCsv;
+        return out;
+    }
+    if (contains_any(lo, {"导出论文矢量图", "导出矢量图", "导出svg", "export svg", "publication svg"})) {
+        out.action = AssistantAction::ExportPublicationSvg;
+        out.reply = "AI助手: 导出论文出版级矢量图 (SVG 1.1)";
         return out;
     }
     if (contains_any(lo, {"洪水", "淹没", "内涝", "flood", "inundation"})) {
@@ -814,7 +823,7 @@ std::vector<std::string> suggest_command_completions(const std::string& prefix) 
     static const char* kCommands[] = {
         "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH", "BISHOP", "BOREHOLE", "BOXQUERY",
         "CALC", "CARBON", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "CORRIDOR", "DARK", "DAT",
-        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_DEM", "EXP_GEOJSON", "EXP_GLB", "EXP_PHASING", "EXP_REC", "EXP_STAKEOUT", "EXP_TRENCH", "FITPLANE", "FLEET", "FLOOD", "GEOJSON", "GEOSTRATA", "GLB", "GRID", "H0", "HAUL",
+        "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_DEM", "EXP_GEOJSON", "EXP_GLB", "EXP_PHASING", "EXP_REC", "EXP_STAKEOUT", "EXP_SVG", "EXP_TRENCH", "FITPLANE", "FLEET", "FLOOD", "GEOJSON", "GEOSTRATA", "GLB", "GRID", "H0", "HAUL",
         "HELP", "HELMERT", "HTMLRPT", "IMPORT_DEM", "IMPORT_LANDXML", "LANDXML", "LIGHT", "LOS", "MEASURE", "MULTIBENCH", "OBJ", "OPT", "OUTLINE", "PAD", "PARETO", "PHASING", "PIT", "PROFILE", "PROGRESS",
         "QUERYPT", "REDO", "RUNOFF", "SCURVE", "SECTIONS", "SENSITIVITY", "SIGNIF", "SLOPE", "SOLAR", "STABILITY", "STAKEOUT", "STL", "STOCKPILE", "STORAGE", "STORMWATER", "STRATA", "SWAP", "THIN", "TRENCH", "UNCERT",
         "UNDO", "VIEWSHED", "WALL", "ZE", "2D", "3D"

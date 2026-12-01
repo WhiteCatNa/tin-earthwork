@@ -2,7 +2,9 @@
 #include "core/ai_optimizer.hpp"
 #include "core/analysis.hpp"
 #include "core/calculator.hpp"
+#include "core/delaunay.hpp"
 #include "core/engineering.hpp"
+#include "core/version.hpp"
 #include "io/io.hpp"
 #include "ui/app.hpp"
 #include "ui/theme.hpp"
@@ -715,6 +717,10 @@ int main(int argc, char** argv) {
             htxt.find("23. 地质钻孔 IDW 三维基岩面与石方爆破算量") != std::string::npos;
     }
     bool ui_has_v10_features = false;
+    bool ui_has_v11_features = false;
+    bool has_robust_predicates = false;
+    bool has_publication_svg = false;
+    bool has_paper_artifacts = false;
 
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
     auto u0 = std::chrono::steady_clock::now();
@@ -1154,6 +1160,69 @@ int main(int argc, char** argv) {
         has_v10_3d_flood_and_2d = (vtx3f > 200) && (vtx2f > 200);
     }
 
+    // v11.0 成品与论文级指标探针
+    {
+        tin::XY u0{39500123.0, 4200456.0}, u1{39500133.0, 4200466.0};
+        double op = tin::robust_orient2d(u0, u1, {39500143.0, 4200476.0 + 1e-7});
+        double on = tin::robust_orient2d(u0, u1, {39500143.0, 4200476.0 - 1e-7});
+        double ip = tin::robust_incircle_ccw({1.0, 0.0}, {0.0, 1.0}, {-1.0, 0.0}, {0.0, -1.0 + 1e-11});
+        double in = tin::robust_incircle_ccw({1.0, 0.0}, {0.0, 1.0}, {-1.0, 0.0}, {0.0, -1.0 - 1e-11});
+
+        tin::TINEarthworkCalculator ct1(res.design_min), ct4(res.design_min);
+        ct1.set_num_threads(1);
+        ct4.set_num_threads(4);
+        auto tpts = make_grid_points(150, 150, 2.0, [](double x, double y) {
+            return 30.0 + 0.02 * x - 0.01 * y;
+        });
+        ct1.add_points(tpts);
+        ct4.add_points(tpts);
+        auto rt1 = ct1.run_full_calculation();
+        auto rt4 = ct4.run_full_calculation();
+        bool thread_parity = std::abs(rt1.total_cut - rt4.total_cut) < 1e-6 &&
+                             std::abs(rt1.total_fill - rt4.total_fill) < 1e-6;
+        has_robust_predicates = (op > 0.0 && on < 0.0 && ip > 0.0 && in < 0.0 && thread_parity);
+
+        auto tmp_v11 = std::filesystem::temp_directory_path() / L"tin_earthwork_bench_v11";
+        std::filesystem::create_directories(tmp_v11);
+        auto svg_path = tmp_v11 / L"v11_bench_site.svg";
+        std::string svg_utf8 = tin::wide_to_utf8(svg_path.wstring());
+        tin::export_publication_svg(app.project(), *app.result(), svg_utf8, app.haul_result(), nullptr, &fl_bench);
+        std::ifstream svgs(svg_path, std::ios::binary);
+        std::string svg_txt((std::istreambuf_iterator<char>(svgs)), std::istreambuf_iterator<char>());
+        has_publication_svg = svg_txt.find("viewBox=\"0 0 1200 880\"") != std::string::npos &&
+                              svg_txt.find("Scale Bar") != std::string::npos;
+
+        std::filesystem::path repo_root = std::filesystem::path(tin::utf8_to_wide(xlsx)).parent_path();
+        std::filesystem::path art = repo_root / "docs" / "paper_artifacts";
+        has_paper_artifacts =
+            std::filesystem::exists(art / "fig1_scalability_loglog.svg") &&
+            std::filesystem::exists(art / "fig2_parallel_speedup.svg") &&
+            std::filesystem::exists(art / "fig3_method_accuracy.svg") &&
+            std::filesystem::exists(art / "fig4_grade_optimization.svg") &&
+            std::filesystem::exists(art / "fig5_pareto_frontier.svg") &&
+            std::filesystem::exists(art / "fig6_site_plan_vector.svg") &&
+            std::filesystem::exists(art / "paper_tables.tex") &&
+            std::filesystem::exists(repo_root / "docs" / "paper_technical_report.md");
+
+        bool sc6 = app.load_preset_scenario(5);
+        bool sc7 = app.load_preset_scenario(6);
+        auto svg_act = tin::parse_engineering_intent("EXP_SVG");
+        io.DisplaySize = ImVec2(1440.0f, 900.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        app.render();
+        ImGui::Render();
+        ImDrawData* dd11 = ImGui::GetDrawData();
+        int vtx11 = 0;
+        if (dd11) {
+            for (int i = 0; i < dd11->CmdListsCount; ++i) vtx11 += dd11->CmdLists[i]->VtxBuffer.Size;
+        }
+        ui_has_v11_features = sc6 && sc7 &&
+                              (svg_act.action == tin::AssistantAction::ExportPublicationSvg) &&
+                              (std::string(tin::TIN_CASS_VERSION_STR) == "11.0.0") &&
+                              (vtx11 > 200);
+    }
+
     double contrast = tin::ui::contrast_ratio(
         ImGui::GetStyle().Colors[ImGuiCol_Text],
         ImGui::GetStyle().Colors[ImGuiCol_WindowBg]);
@@ -1275,7 +1344,11 @@ int main(int argc, char** argv) {
                   << "  \"borehole_ms\": " << borehole_ms << ",\n"
                   << "  \"has_v10_3d_flood_and_2d\": " << (has_v10_3d_flood_and_2d ? "true" : "false") << ",\n"
                   << "  \"has_phasing_csv_and_html23\": " << (has_phasing_csv_and_html23 ? "true" : "false") << ",\n"
-                  << "  \"ui_has_v10_features\": " << (ui_has_v10_features ? "true" : "false") << "\n"
+                  << "  \"ui_has_v10_features\": " << (ui_has_v10_features ? "true" : "false") << ",\n"
+                  << "  \"has_robust_predicates\": " << (has_robust_predicates ? "true" : "false") << ",\n"
+                  << "  \"has_publication_svg\": " << (has_publication_svg ? "true" : "false") << ",\n"
+                  << "  \"has_paper_artifacts\": " << (has_paper_artifacts ? "true" : "false") << ",\n"
+                  << "  \"ui_has_v11_features\": " << (ui_has_v11_features ? "true" : "false") << "\n"
                   << "}\n";
     } else {
         std::cout << "[BENCH] parity=" << (parity_ok ? "OK" : "FAIL")
