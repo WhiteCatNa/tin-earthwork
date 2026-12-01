@@ -60,6 +60,7 @@ struct LayerVisibility {
     bool trench = true;
     bool stockpile = true;
     bool viewshed = true;
+    bool flood = true;
 };
 
 struct CadCanvasCallbacks {
@@ -107,7 +108,8 @@ public:
                 const RunoffAnalysisResult* runoff_res = nullptr,
                 const PipeTrenchResult* trench = nullptr,
                 const StockpileResult* stockpile = nullptr,
-                const ViewshedResult* viewshed = nullptr);
+                const ViewshedResult* viewshed = nullptr,
+                const FloodSimResult* flood = nullptr);
 
     // 交互绘制草稿控制
     void clear_draft();

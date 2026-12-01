@@ -30,6 +30,8 @@ public:
     bool clip_enabled = false;
     int clip_axis = 0;       // 0=X轴剖切, 1=Y轴剖切
     float clip_ratio = 0.75f;
+    bool flood_enabled = false;
+    float flood_water_level = 0.0f;
 
     void reset_isometric();
     void set_top_view();
@@ -42,7 +44,8 @@ public:
                 const MultiBenchResult* multi_bench = nullptr,
                 const HaulPlanResult* haul = nullptr,
                 const CorridorResult* corridor = nullptr,
-                const PitResult* pit = nullptr);
+                const PitResult* pit = nullptr,
+                const FloodSimResult* flood = nullptr);
 
     int hovered_tri_id() const { return hovered_tri_id_; }
 

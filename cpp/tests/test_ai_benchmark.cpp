@@ -692,6 +692,28 @@ int main(int argc, char** argv) {
 
     bool has_v10_3d_flood_and_2d = false;
     bool has_phasing_csv_and_html23 = false;
+    {
+        auto b10_tmp = std::filesystem::temp_directory_path() / L"tin_bench_v10_io";
+        std::filesystem::create_directories(b10_tmp);
+        std::string ph_p_out = tin::wide_to_utf8((b10_tmp / L"phasing.csv").wstring());
+        std::string html23_out = tin::wide_to_utf8((b10_tmp / L"report23.html").wstring());
+        tin::export_phasing_csv(ph_bench, ph_p_out);
+        tin::ProjectData b_proj;
+        b_proj.project_name = "v10_bench";
+        b_proj.points = imp.points;
+        tin::export_ai_report_html(
+            b_proj, &res, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, html23_out,
+            nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+            nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+            &fl_bench, &ph_bench, &bh_bench);
+        std::ifstream hifs(std::filesystem::path(tin::utf8_to_wide(html23_out)), std::ios::binary);
+        std::string htxt((std::istreambuf_iterator<char>(hifs)), std::istreambuf_iterator<char>());
+        has_phasing_csv_and_html23 =
+            std::filesystem::exists(tin::utf8_to_wide(ph_p_out)) &&
+            std::filesystem::file_size(tin::utf8_to_wide(ph_p_out)) > 120 &&
+            htxt.find("21. 洪水淹没演进与水深风险分级") != std::string::npos &&
+            htxt.find("23. 地质钻孔 IDW 三维基岩面与石方爆破算量") != std::string::npos;
+    }
     bool ui_has_v10_features = false;
 
     // Iteration 2 基准：1) 不确定度评定 + 自适应补测推荐（含真值覆盖与 10% 补测比随机对比）
@@ -1067,6 +1089,49 @@ int main(int argc, char** argv) {
             for (int i = 0; i < dd2->CmdListsCount; ++i) vtx2 += dd2->CmdLists[i]->VtxBuffer.Size;
         }
         has_v9_2d_overlays = (vtx2 > 200);
+    }
+    {
+        tin::ui::Viewport3D vp10;
+        vp10.flood_enabled = true;
+        vp10.flood_water_level = static_cast<float>(fl_bench.water_level_m);
+        io.DisplaySize = ImVec2(900.0f, 650.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(900, 650));
+        ImGui::Begin("##vp3d_v10_flood", nullptr, ImGuiWindowFlags_NoDecoration);
+        vp10.render(app.project(), app.result(), app.health_report(), app.uncertainty_report(),
+                    app.multi_bench_result(), app.haul_result(), app.corridor_result(), app.pit_result(),
+                    &fl_bench);
+        ImGui::End();
+        ImGui::Render();
+        ImDrawData* dd3f = ImGui::GetDrawData();
+        int vtx3f = 0;
+        if (dd3f) {
+            for (int i = 0; i < dd3f->CmdListsCount; ++i) vtx3f += dd3f->CmdLists[i]->VtxBuffer.Size;
+        }
+
+        tin::ui::CadCanvas cv10;
+        cv10.fit_view(app.project().points, app.project().boundary, ImVec2(900.0f, 650.0f));
+        int sel10 = -1;
+        tin::ui::CadCanvasCallbacks cb10;
+        io.DisplaySize = ImVec2(900.0f, 650.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(900, 650));
+        ImGui::Begin("##cv2d_v10_flood", nullptr, ImGuiWindowFlags_NoDecoration);
+        cv10.render(app.project(), app.result(), std::nullopt, sel10, cb10,
+                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                    nullptr, nullptr, nullptr, &fl_bench);
+        ImGui::End();
+        ImGui::Render();
+        ImDrawData* dd2f = ImGui::GetDrawData();
+        int vtx2f = 0;
+        if (dd2f) {
+            for (int i = 0; i < dd2f->CmdListsCount; ++i) vtx2f += dd2f->CmdLists[i]->VtxBuffer.Size;
+        }
+        has_v10_3d_flood_and_2d = (vtx3f > 200) && (vtx2f > 200);
     }
 
     double contrast = tin::ui::contrast_ratio(

@@ -270,7 +270,8 @@ void CadCanvas::render(const ProjectData& project,
                        const RunoffAnalysisResult* runoff_res,
                        const PipeTrenchResult* trench,
                        const StockpileResult* stockpile,
-                       const ViewshedResult* viewshed) {
+                       const ViewshedResult* viewshed,
+                       const FloodSimResult* flood) {
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::BeginChild("CadViewportHost", ImVec2(-1, -1), true,
@@ -1229,6 +1230,33 @@ void CadCanvas::render(const ProjectData& project,
         dl->AddCircle(obs_s, 8.0f, col32(0xFF, 0xFF, 0xFF, 220), 16, 1.5f);
     }
 
+    // 10i5. 二维洪水淹没水深分级叠层与淹没岸线轮廓 (Flood Inundation)
+    if (layers.flood && flood != nullptr && flood->flooded_area_m2 > 0.0) {
+        if (result) {
+            const double wl = flood->water_level_m;
+            for (const auto& tri : result->triangles) {
+                if (tri.is_boundary || !tri_in_view(tri)) continue;
+                double mean_z = (tri.p0.z + tri.p1.z + tri.p2.z) / 3.0;
+                double d = wl - mean_z;
+                if (d <= 0.0) continue;
+                ImU32 fcol = (d < 0.5) ? col32(0x38, 0xBD, 0xF8, 85)
+                           : (d < 1.5) ? col32(0x02, 0x84, 0xC7, 125)
+                           : (d < 3.0) ? col32(0x1D, 0x4E, 0xD8, 155)
+                                       : col32(0x31, 0x2E, 0x81, 180);
+                ImVec2 a = world_to_screen(tri.p0.x, tri.p0.y, view_origin, view_size);
+                ImVec2 b = world_to_screen(tri.p1.x, tri.p1.y, view_origin, view_size);
+                ImVec2 c = world_to_screen(tri.p2.x, tri.p2.y, view_origin, view_size);
+                dl->AddTriangleFilled(a, b, c, fcol);
+            }
+        }
+        ImU32 sh_col = col32(0x67, 0xE8, 0xF9, 235);
+        for (const auto& sg : flood->shoreline_segments) {
+            ImVec2 a = world_to_screen(sg.first.x, sg.first.y, view_origin, view_size);
+            ImVec2 b = world_to_screen(sg.second.x, sg.second.y, view_origin, view_size);
+            dl->AddLine(a, b, sh_col, 1.8f);
+        }
+    }
+
     // 10j. 框选区域局部算量矩形与统计浮窗 (BoxQuery)
     if (box_query_result.has_value()) {
         const auto& bq = *box_query_result;
@@ -1457,6 +1485,7 @@ void CadCanvas::render(const ProjectData& project,
             {"管沟开挖", col32(0x06, 0xB6, 0xD4), layers.trench && trench != nullptr && trench->stations.size() >= 2},
             {"料堆坡脚", col32(0xEA, 0xB3, 0x08), layers.stockpile && stockpile != nullptr && stockpile->toe_ring.size() >= 3},
             {"视域雷达", col32(0x22, 0xC5, 0x5E), layers.viewshed && viewshed != nullptr && !viewshed->rays.empty()},
+            {"洪水淹没", col32(0x02, 0x84, 0xC7), layers.flood && flood != nullptr && flood->flooded_area_m2 > 0.0},
         };
         int active_cnt = 0;
         for (const auto& it : items) if (it.show) ++active_cnt;

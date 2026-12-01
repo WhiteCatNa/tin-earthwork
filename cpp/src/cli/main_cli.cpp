@@ -18,7 +18,7 @@
 namespace {
 
 void print_usage() {
-    std::cout << "TIN Earthwork CLI v9.0 (C++20 Batch, Digital Twin & Geospatial Engine)\n"
+    std::cout << "TIN Earthwork CLI v10.0 (C++20 Million-Tri, Flood, Phasing & Bedrock Engine)\n"
               << "Usage:\n"
               << "  tin_earthwork_cli --input <points.xlsx|csv|dat|las|xml|asc> [options]\n"
               << "Options:\n"
@@ -40,7 +40,10 @@ void print_usage() {
               << "  --stage-file <path>   Optional stage survey file for --progress\n"
               << "  --stockpile           Compute sloping-base stockpile volume & asset value\n"
               << "  --solar               Compute 360 viewshed & solar aspect suitability\n"
-              << "  --out-dir <dir>       Export BOQ/Trench/Stakeout CSV, HTML, GeoJSON, LandXML, OBJ, STL, GLB, DEM, DXF\n"
+              << "  --flood               Simulate flood inundation depth bands & shoreline\n"
+              << "  --phasing             Schedule phased construction zones & S-curve\n"
+              << "  --borehole            Compute 3D IDW borehole bedrock & rock blasting volumes\n"
+              << "  --out-dir <dir>       Export BOQ/Trench/Phasing/Stakeout CSV, HTML, GeoJSON, LandXML, OBJ, STL, GLB, DEM, DXF\n"
               << "  --json                Emit machine-readable JSON summary to stdout\n";
 }
 
@@ -73,6 +76,9 @@ int main(int argc, char** argv) {
     std::string stage_file;
     bool run_stockpile = false;
     bool run_solar = false;
+    bool run_flood = false;
+    bool run_phasing = false;
+    bool run_borehole = false;
     bool json_mode = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -120,6 +126,12 @@ int main(int argc, char** argv) {
             run_stockpile = true;
         } else if (a == "--solar") {
             run_solar = true;
+        } else if (a == "--flood") {
+            run_flood = true;
+        } else if (a == "--phasing") {
+            run_phasing = true;
+        } else if (a == "--borehole") {
+            run_borehole = true;
         } else if (a == "--json") {
             json_mode = true;
         }
@@ -247,6 +259,15 @@ int main(int argc, char** argv) {
             solar = tin::compute_solar_suitability(res);
         }
 
+        std::optional<tin::FloodSimResult> flood;
+        if (run_flood) flood = tin::compute_flood_simulation(res);
+
+        std::optional<tin::PhasingPlanResult> phasing;
+        if (run_phasing) phasing = tin::compute_earthwork_phasing(res);
+
+        std::optional<tin::BoreholeBedrockResult> borehole;
+        if (run_borehole) borehole = tin::compute_borehole_bedrock_volumes(res);
+
         auto fleet = tin::estimate_earthwork_fleet(res, &haul);
         auto diag = tin::generate_site_diagnosis(
             proj, &res, &health,
@@ -276,7 +297,10 @@ int main(int argc, char** argv) {
                 progress ? &(*progress) : nullptr,
                 stockpile ? &(*stockpile) : nullptr,
                 viewshed ? &(*viewshed) : nullptr,
-                solar ? &(*solar) : nullptr);
+                solar ? &(*solar) : nullptr,
+                flood ? &(*flood) : nullptr,
+                phasing ? &(*phasing) : nullptr,
+                borehole ? &(*borehole) : nullptr);
             tin::export_geojson(
                 proj, &res, &health, &uncert,
                 mb ? &(*mb) : nullptr,
@@ -290,6 +314,7 @@ int main(int argc, char** argv) {
             tin::export_dem_asc(res, j(L"terrain.asc"), 0.0, false);
             if (stakeout) tin::export_stakeout_csv(*stakeout, j(L"stakeout.csv"));
             if (trench) tin::export_trench_csv(*trench, j(L"trench.csv"));
+            if (phasing) tin::export_phasing_csv(*phasing, j(L"phasing.csv"));
             tin::export_ai_overlays_dxf(&res, &health, &uncert, &haul, nullptr, j(L"ai_overlays.dxf"));
             if (pareto) tin::export_pareto_csv(*pareto, j(L"pareto.csv"));
             if (cor) tin::export_corridor_csv(*cor, j(L"corridor.csv"));
@@ -330,6 +355,9 @@ int main(int argc, char** argv) {
             if (stockpile) js["stockpile_vol_m3"] = stockpile->volume_above_m3;
             if (viewshed) js["viewshed_visible_pct"] = viewshed->visible_ratio_pct;
             if (solar) js["solar_optimal_area_pct"] = solar->optimal_area_pct;
+            if (flood) js["flooded_ratio_pct"] = flood->flooded_ratio_pct;
+            if (phasing) js["phasing_days"] = phasing->total_days;
+            if (borehole) js["hard_rock_ratio_pct"] = borehole->hard_rock_ratio_pct;
             std::cout << js.dump(2) << "\n";
         } else {
             std::cout << "[" << proj.project_name << "] pts=" << proj.points.size()

@@ -785,3 +785,15 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - **0 个编译告警**，CTest 4/4（含 55 项核心测试）全部 PASS。
   - **`v3.0 ~ v9.0` 七榜保持 100.00 / 100.00**，`v10.0` 升至 **67.00 / 100.00**（第 2 维满分 `25.00/25.00`）。
 - **下一步持续迭代方向**：进入 `v10.3.0`（3D 视口半透明洪水淹没水面、2D 淹没风险叠层、HTML 第 21–23 节与 CLI v10）。
+
+## Iteration 46 — 3D 透明洪水淹没水面、2D 风险叠层、23节 HTML 与 CLI v10 (v10.3.0)
+- **修改文件**:
+  - `cpp/src/ui/viewport_3d.hpp` / `viewport_3d.cpp`：新增顶部控制条 `洪水面` 复选框及实时水位拖拽框（`flood_enabled` / `flood_water_level`），三维视口绘制半透明蓝色水体覆面与高亮青色淹没岸线轮廓。
+  - `cpp/src/ui/cad_canvas.hpp` / `cad_canvas.cpp`：新增图层开关 `flood`、2D 水深四档分级蓝靛叠层与零水深岸线轮廓线及右上角图例。
+  - `cpp/src/io/io.hpp` / `io.cpp`：升级 `export_ai_report_html`，新增第 21–23 节（洪水淹没风险、分期分区 S 曲线表、钻孔 IDW 三维基岩与爆破算量）。
+  - `cpp/src/cli/main_cli.cpp` & `cpp/CMakeLists.txt`：新增 `--flood`、`--phasing`、`--borehole` 与 `--out-dir/phasing.csv` 导出，补齐 JSON 指标并通过 `tin_earthwork_cli_smoke`。
+  - `cpp/tests/test_core.cpp` & `cpp/tests/test_ai_benchmark.cpp`：新增单测 `56_v10_html23_and_phasing_csv_export` 及 3D/2D 洪水无头基准探针（`has_v10_3d_flood_and_2d = true`、`has_phasing_csv_and_html23 = true`）。
+- **验证结果** (`python3 tools/eval_cpp_goal.py`):
+  - **0 个编译告警**，CTest 4/4（含 56 项核心测试）全部 PASS。
+  - **`v3.0 ~ v9.0` 七榜保持 100.00 / 100.00**，`v10.0` 升至 **88.00 / 100.00**（第 3 维满分 `20.00/20.00`）。
+- **下一步持续迭代方向**：进入 `v10.4.0`（Tab 6 洪水淹没风险堆叠条、分期 S 曲线柱线图与悬停探针、钻孔 IDW 爆破面板及无头 UI 回归，冲击八榜全 **100.00 / 100.00**）。

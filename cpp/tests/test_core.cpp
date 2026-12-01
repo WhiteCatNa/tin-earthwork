@@ -2072,6 +2072,39 @@ int main(int argc, char** argv) {
                    "Shallow bedrock boreholes produce higher rock blasting volume");
     });
 
+    run_test("56_v10_html23_and_phasing_csv_export", [&]() {
+        auto pts = make_grid_points(11, 11, 10.0, [](double x, double y) {
+            return 22.0 + 0.04 * x - 0.02 * y;
+        });
+        tin::TINEarthworkCalculator calc(21.0);
+        calc.add_points(pts);
+        auto res = calc.run_full_calculation();
+        tin::ProjectData proj;
+        proj.project_name = "v10_HTML23_Verify";
+        proj.points = pts;
+        proj.settings.design_elevation = 21.0;
+
+        auto fl = tin::compute_flood_simulation(res);
+        auto ph = tin::compute_earthwork_phasing(res);
+        auto bh = tin::compute_borehole_bedrock_volumes(res);
+
+        auto tmp = std::filesystem::temp_directory_path() / L"tin_earthwork_cpp_tests";
+        std::filesystem::create_directories(tmp);
+        std::string html_p = tin::wide_to_utf8((tmp / L"v10_report23.html").wstring());
+        tin::export_ai_report_html(
+            proj, &res, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, html_p,
+            nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+            nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+            &fl, &ph, &bh);
+
+        std::ifstream hfs(std::filesystem::path(tin::utf8_to_wide(html_p)), std::ios::binary);
+        std::string html((std::istreambuf_iterator<char>(hfs)), std::istreambuf_iterator<char>());
+        check_true(html.find("21. 洪水淹没演进与水深风险分级") != std::string::npos &&
+                   html.find("22. 分期分区施工计划与累计 S 曲线") != std::string::npos &&
+                   html.find("23. 地质钻孔 IDW 三维基岩面与石方爆破算量") != std::string::npos,
+                   "HTML report renders Sections 21-23 cleanly");
+    });
+
     std::cout << "=== Summary: PASSED " << g_passed << " / " << (g_passed + g_failed) << " ===\n";
     return g_failed == 0 ? 0 : 1;
 }

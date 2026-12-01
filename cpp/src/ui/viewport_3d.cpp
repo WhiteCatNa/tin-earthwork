@@ -95,7 +95,8 @@ void Viewport3D::render(const ProjectData& project,
                         const MultiBenchResult* multi_bench,
                         const HaulPlanResult* haul,
                         const CorridorResult* corridor,
-                        const PitResult* pit) {
+                        const PitResult* pit,
+                        const FloodSimResult* flood) {
     hovered_tri_id_ = -1;
     ImVec2 avail = ImGui::GetContentRegionAvail();
     if (avail.x < 40.0f || avail.y < 40.0f) return;
@@ -131,6 +132,13 @@ void Viewport3D::render(const ProjectData& project,
         ImGui::SameLine();
         ImGui::SetNextItemWidth(64.0f);
         ImGui::SliderFloat("##clipr", &clip_ratio, 0.10f, 1.0f, "%.2f");
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("洪水面", &flood_enabled);
+    if (flood_enabled) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(66.0f);
+        ImGui::DragFloat("##fwl", &flood_water_level, 0.2f, -500.0f, 5000.0f, "H:%.1fm");
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(82.0f);
@@ -498,6 +506,26 @@ void Viewport3D::render(const ProjectData& project,
                 ImVec2 stb = project_pt(to_norm(tb.x, tb.y, zmax), dtmp);
                 dl->AddLine(sta, stb, pt_col, 1.8f);
                 dl->AddLine(sba, sta, pt_col, 1.3f);
+            }
+        }
+    }
+    if (flood_enabled || (flood && flood->flooded_area_m2 > 0.0)) {
+        double wl = (flood_water_level > 1e-4f || flood == nullptr)
+                        ? ((flood_water_level == 0.0f) ? (zmin + 0.45 * (zmax - zmin)) : static_cast<double>(flood_water_level))
+                        : flood->water_level_m;
+        float dtmp = 0.0f;
+        ImVec2 w0 = project_pt(to_norm(xmin, ymin, wl), dtmp);
+        ImVec2 w1 = project_pt(to_norm(xmax, ymin, wl), dtmp);
+        ImVec2 w2 = project_pt(to_norm(xmax, ymax, wl), dtmp);
+        ImVec2 w3 = project_pt(to_norm(xmin, ymax, wl), dtmp);
+        dl->AddQuadFilled(w0, w1, w2, w3, IM_COL32(0x0E, 0xA5, 0xE9, 76));
+        dl->AddQuad(w0, w1, w2, w3, IM_COL32(0x38, 0xBD, 0xF8, 225), 1.6f);
+        if (flood && !flood->shoreline_segments.empty()) {
+            ImU32 sh_col = IM_COL32(0x67, 0xE8, 0xF9, 240);
+            for (const auto& sg : flood->shoreline_segments) {
+                ImVec2 a = project_pt(to_norm(sg.first.x, sg.first.y, wl), dtmp);
+                ImVec2 b = project_pt(to_norm(sg.second.x, sg.second.y, wl), dtmp);
+                dl->AddLine(a, b, sh_col, 1.8f);
             }
         }
     }

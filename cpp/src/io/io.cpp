@@ -1501,7 +1501,10 @@ void export_ai_report_html(
     const ProgressAuditResult* progress,
     const StockpileResult* stockpile,
     const ViewshedResult* viewshed,
-    const SolarSuitabilityResult* solar) {
+    const SolarSuitabilityResult* solar,
+    const FloodSimResult* flood,
+    const PhasingPlanResult* phasing,
+    const BoreholeBedrockResult* borehole) {
     auto esc = [](const std::string& s) {
         std::string r;
         r.reserve(s.size());
@@ -1787,6 +1790,44 @@ void export_ai_report_html(
                << solar->installable_mwp << " MWp / " << solar->annual_mwh << " MWh</div></div>";
         }
         os << "</div>";
+    }
+
+    if (flood && flood->total_area_m2 > 0.0) {
+        os << "<h2>21. 洪水淹没演进与水深风险分级</h2>"
+           << "<p>" << esc(flood->summary) << "</p>"
+           << "<div class=\"grid\">"
+           << "<div class=\"card\"><div class=\"k\">设定蓄洪水位</div><div class=\"v\">" << flood->water_level_m << " m</div></div>"
+           << "<div class=\"card\"><div class=\"k\">淹没面积 / 占比</div><div class=\"v\" style=\"font-size:16px\">"
+           << flood->flooded_area_m2 << " m² (" << flood->flooded_ratio_pct << "%)</div></div>"
+           << "<div class=\"card\"><div class=\"k\">总蓄洪量</div><div class=\"v\" style=\"color:#0284c7\">" << flood->flood_volume_m3 << " m³</div></div>"
+           << "<div class=\"card\"><div class=\"k\">最大 / 均淹没深</div><div class=\"v\" style=\"font-size:16px\">"
+           << flood->max_depth_m << " / " << flood->mean_depth_m << " m</div></div>"
+           << "</div>";
+    }
+
+    if (phasing && !phasing->phases.empty()) {
+        os << "<h2>22. 分期分区施工计划与累计 S 曲线</h2>"
+           << "<p>" << esc(phasing->summary) << "</p>"
+           << "<table><tr><th>期数</th><th>挖方(m³)</th><th>填方(m³)</th><th>工期(天)</th><th>累计进度</th><th>累计直接费</th></tr>";
+        for (const auto& ph : phasing->phases) {
+            os << "<tr><td>" << esc(ph.name) << "</td><td>" << ph.cut_m3 << "</td><td>" << ph.fill_m3
+               << "</td><td>" << ph.duration_days << "</td><td><b>" << ph.cum_volume_pct
+               << "%</b></td><td>¥" << ph.cum_cost << "</td></tr>";
+        }
+        os << "</table>";
+    }
+
+    if (borehole && borehole->borehole_count > 0) {
+        os << "<h2>23. 地质钻孔 IDW 三维基岩面与石方爆破算量</h2>"
+           << "<p>" << esc(borehole->summary) << "</p>"
+           << "<div class=\"grid\">"
+           << "<div class=\"card\"><div class=\"k\">一般土方开挖</div><div class=\"v\">" << borehole->soil_cut_m3 << " m³</div></div>"
+           << "<div class=\"card\"><div class=\"k\">风化岩开挖</div><div class=\"v\">" << borehole->weathered_rock_cut_m3 << " m³</div></div>"
+           << "<div class=\"card\"><div class=\"k\">坚硬岩爆破 (" << borehole->hard_rock_ratio_pct << "%)</div><div class=\"v\" style=\"color:#dc2626\">"
+           << borehole->hard_rock_cut_m3 << " m³</div></div>"
+           << "<div class=\"card\"><div class=\"k\">炮孔进尺 / 总造价</div><div class=\"v\" style=\"font-size:16px\">"
+           << borehole->blast_drill_meters << " m / ¥" << borehole->total_excavation_cost << "</div></div>"
+           << "</div>";
     }
 
     os << "</body></html>";

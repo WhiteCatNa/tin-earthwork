@@ -86,7 +86,10 @@ void export_ai_report_html(
     const ProgressAuditResult* progress = nullptr,
     const StockpileResult* stockpile = nullptr,
     const ViewshedResult* viewshed = nullptr,
-    const SolarSuitabilityResult* solar = nullptr);
+    const SolarSuitabilityResult* solar = nullptr,
+    const FloodSimResult* flood = nullptr,
+    const PhasingPlanResult* phasing = nullptr,
+    const BoreholeBedrockResult* borehole = nullptr);
 void export_boq_csv(
     const ProjectData& project,
     const CalculationResult& result,
