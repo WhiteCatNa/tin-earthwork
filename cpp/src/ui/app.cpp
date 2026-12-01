@@ -1401,6 +1401,34 @@ bool CassApp::run_solar_action() {
     return solar_result_->total_area_m2 > 0.0;
 }
 
+bool CassApp::run_flood_sim_action() {
+    if (!result_ && !run_calculation()) return false;
+    flood_result_ = compute_flood_simulation(*result_, flood_water_level_);
+    flood_water_level_ = flood_result_->water_level_m;
+    viewport_3d_.flood_water_level = static_cast<float>(flood_result_->water_level_m);
+    viewport_3d_.flood_enabled = true;
+    canvas_.layers.flood = true;
+    status_text_ = flood_result_->summary;
+    log_cmd("命令: _FLOOD -> " + flood_result_->summary);
+    return flood_result_->total_area_m2 > 0.0;
+}
+
+bool CassApp::run_phasing_action() {
+    if (!result_ && !run_calculation()) return false;
+    phasing_result_ = compute_earthwork_phasing(*result_, phasing_params_);
+    status_text_ = phasing_result_->summary;
+    log_cmd("命令: _PHASING -> " + phasing_result_->summary);
+    return !phasing_result_->phases.empty();
+}
+
+bool CassApp::run_borehole_action() {
+    if (!result_ && !run_calculation()) return false;
+    borehole_result_ = compute_borehole_bedrock_volumes(*result_, {}, borehole_pricing_);
+    status_text_ = borehole_result_->summary;
+    log_cmd("命令: _BOREHOLE -> " + borehole_result_->summary);
+    return borehole_result_->borehole_count > 0;
+}
+
 bool CassApp::apply_coord_transform(double dx, double dy, double dz, bool swap_xy) {
     if (project_.points.empty()) {
         status_text_ = "无测点可变换";
@@ -1479,6 +1507,10 @@ bool CassApp::load_preset_scenario(int scenario_idx) {
     stockpile_result_.reset();
     viewshed_result_.reset();
     solar_result_.reset();
+    flood_result_.reset();
+    phasing_result_.reset();
+    borehole_result_.reset();
+    flood_water_level_ = std::numeric_limits<double>::quiet_NaN();
     canvas_.clear_queries();
 
     auto make_grid = [&](int nx, int ny, double sx, double sy, auto z_fn) {
@@ -2037,10 +2069,19 @@ void CassApp::execute_command(const std::string& raw_cmd) {
         action_export_trench_csv();
         break;
     case AssistantAction::RunFloodSim:
+        run_flood_sim_action();
+        set_inspector_tab(5);
+        break;
     case AssistantAction::RunPhasing:
+        run_phasing_action();
+        set_inspector_tab(5);
+        break;
     case AssistantAction::RunBorehole:
+        run_borehole_action();
+        set_inspector_tab(5);
+        break;
     case AssistantAction::ExportPhasingCsv:
-        log_cmd("v10.x 洪水/分期/钻孔面板即将于下阶段开放");
+        action_export_phasing_csv();
         break;
     case AssistantAction::Undo:
         undo();
@@ -2313,7 +2354,10 @@ void CassApp::action_export_ai_report_html() {
                 progress_result_ ? &(*progress_result_) : nullptr,
                 stockpile_result_ ? &(*stockpile_result_) : nullptr,
                 viewshed_result_ ? &(*viewshed_result_) : nullptr,
-                solar_result_ ? &(*solar_result_) : nullptr);
+                solar_result_ ? &(*solar_result_) : nullptr,
+                flood_result_ ? &(*flood_result_) : nullptr,
+                phasing_result_ ? &(*phasing_result_) : nullptr,
+                borehole_result_ ? &(*borehole_result_) : nullptr);
             status_text_ = "已导出 HTML 智能决策报告: " + *p;
             log_cmd("命令: HTMLRPT -> " + status_text_);
         } catch (const std::exception& e) {
@@ -2583,6 +2627,21 @@ void CassApp::action_export_trench_csv() {
     }
 }
 
+void CassApp::action_export_phasing_csv() {
+    if (!phasing_result_ && !run_phasing_action()) return;
+    static const wchar_t filter[] = L"分期施工计划 CSV (*.csv)\0*.csv\0\0";
+    if (auto p = save_file_dialog(L"导出分期施工计划表 (CSV)", filter, L"csv", project_.project_name + "_分期计划.csv")) {
+        try {
+            export_phasing_csv(*phasing_result_, *p);
+            status_text_ = "已导出分期施工计划表 CSV: " + *p;
+            log_cmd("命令: EXP_PHASING -> " + status_text_);
+        } catch (const std::exception& e) {
+            status_text_ = std::string("导出分期表失败: ") + e.what();
+            log_cmd("错误: " + status_text_);
+        }
+    }
+}
+
 void CassApp::render() {
     // 全局快捷键处理
     if (!ImGui::GetIO().WantTextInput) {
@@ -2749,6 +2808,7 @@ void CassApp::render_menu_bar() {
         if (ImGui::MenuItem("导出 Esri ASCII DEM 高程栅格 (.asc)...")) action_export_dem_asc();
         if (ImGui::MenuItem("导出施工现场放样清单 (.csv)...")) action_export_stakeout_csv();
         if (ImGui::MenuItem("导出市政管沟土方表 (.csv)...")) action_export_trench_csv();
+        if (ImGui::MenuItem("导出分期施工计划表 (.csv)...")) action_export_phasing_csv();
         ImGui::EndMenu();
     }
 
@@ -3142,6 +3202,7 @@ void CassApp::render_layer_strip() {
     lchk("管沟", &canvas_.layers.trench, "叠加市政管沟开挖放坡廊道与支护高亮");
     lchk("料堆", &canvas_.layers.stockpile, "叠加料堆坡脚封闭多边形与峰值注记");
     lchk("视域", &canvas_.layers.viewshed, "叠加 360° 通视视域可达/遮挡雷达线");
+    lchk("洪水", &canvas_.layers.flood, "叠加洪水淹没水深分级叠层与岸线轮廓");
     lchk("捕捉", &canvas_.osnap_enabled, "自动吸附距离光标最近的实测点 (OSNAP)");
 
     ImGui::EndChild();
@@ -3186,10 +3247,11 @@ void CassApp::render_center_viewport(float width, float height) {
     const HaulPlanResult* haul_ptr = haul_result_ ? &(*haul_result_) : nullptr;
     const CorridorResult* corridor_ptr = corridor_result_ ? &(*corridor_result_) : nullptr;
     const PitResult* pit_ptr = pit_result_ ? &(*pit_result_) : nullptr;
+    const FloodSimResult* flood_ptr = flood_result_ ? &(*flood_result_) : nullptr;
     if (show_3d_view_) {
         viewport_3d_.dark_mode = canvas_.dark_mode;
         viewport_3d_.render(project_, res_ptr, health_ptr, uncert_ptr, mb_ptr,
-                            haul_ptr, corridor_ptr, pit_ptr);
+                            haul_ptr, corridor_ptr, pit_ptr, flood_ptr);
     } else {
         const SlopeGradingResult* slope_ptr = slope_result_ ? &(*slope_result_) : nullptr;
         const SteppedPlatformResult* stepped_ptr = stepped_result_ ? &(*stepped_result_) : nullptr;
@@ -3200,7 +3262,7 @@ void CassApp::render_center_viewport(float width, float height) {
         canvas_.render(project_, res_ptr, profile_line_, selected_tri_id_, callbacks,
                        haul_ptr, slope_ptr, health_ptr, uncert_ptr, stepped_ptr, mb_ptr,
                        corridor_ptr, pit_ptr, runoff_ptr,
-                       trench_ptr, stockpile_ptr, viewshed_ptr);
+                       trench_ptr, stockpile_ptr, viewshed_ptr, flood_ptr);
     }
 
     ImGui::EndChild();
@@ -4259,6 +4321,145 @@ void CassApp::render_tab_engineering() {
             ImGui::BeginTooltip();
             ImGui::Text("方位 %s (%.0f°): 面积 %.1f m² (占比 %.1f%%) | 均坡 %.1f°",
                         hsec.label.c_str(), hsec.center_deg, hsec.area_m2, hsec.area_pct, hsec.avg_slope_deg);
+            ImGui::EndTooltip();
+        }
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("洪水淹没演进与风险分级 (Flood Inundation)");
+    double cur_wl = std::isfinite(flood_water_level_) ? flood_water_level_ : avg_nat_z_;
+    if (ImGui::InputDouble("蓄洪控制水位(m)##fl", &cur_wl, 0.2, 1.0, "%.2f")) {
+        flood_water_level_ = cur_wl;
+    }
+    if (colored_button("洪水淹没演进推演", rgba(0x0E, 0x62, 0x8F), rgba(0x16, 0x80, 0xBA), rgba(0x0A, 0x4A, 0x6E), ImVec2(158, 0))) {
+        flood_water_level_ = cur_wl;
+        run_flood_sim_action();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("三维洪水视图", ImVec2(-1, 0))) {
+        if (!flood_result_) {
+            flood_water_level_ = cur_wl;
+            run_flood_sim_action();
+        }
+        set_3d_view(true);
+    }
+    if (flood_result_ && flood_result_->total_area_m2 > 0.0) {
+        const auto& fl = *flood_result_;
+        ImGui::TextWrapped("%s", fl.summary.c_str());
+        if (fl.flooded_area_m2 > 0.0 && fl.risk_bands.size() == 4) {
+            float cw = std::max(160.0f, ImGui::GetContentRegionAvail().x);
+            float ch = 22.0f;
+            ImVec2 fp0 = ImGui::GetCursorScreenPos();
+            ImVec2 fp1(fp0.x + cw, fp0.y + ch);
+            ImGui::InvisibleButton("##flood_risk_bar", ImVec2(cw, ch));
+            bool fl_hov = ImGui::IsItemHovered();
+            ImDrawList* fdl = ImGui::GetWindowDrawList();
+            const ImU32 bcols[4] = {
+                IM_COL32(0x38, 0xBD, 0xF8, 230), IM_COL32(0x02, 0x84, 0xC7, 230),
+                IM_COL32(0x1D, 0x4E, 0xD8, 230), IM_COL32(0x43, 0x38, 0xCA, 230)
+            };
+            float xcur = fp0.x;
+            for (int i = 0; i < 4; ++i) {
+                float wseg = cw * static_cast<float>(fl.risk_bands[static_cast<size_t>(i)].area_pct / 100.0);
+                if (wseg > 1.0f) {
+                    fdl->AddRectFilled(ImVec2(xcur, fp0.y), ImVec2(std::min(fp1.x, xcur + wseg), fp1.y), bcols[i]);
+                    xcur += wseg;
+                }
+            }
+            fdl->AddRect(fp0, fp1, IM_COL32(0x38, 0x3C, 0x43, 255), 1.0f);
+            if (fl_hov) {
+                ImGui::BeginTooltip();
+                for (const auto& rb : fl.risk_bands) {
+                    ImGui::Text("%s: %.1f m² (%.1f%%) | 水体 %.1f m³",
+                                rb.label.c_str(), rb.area_m2, rb.area_pct, rb.volume_m3);
+                }
+                ImGui::EndTooltip();
+            }
+        }
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("分期分区施工计划与累计 S 曲线 (Phasing S-Curve)");
+    ImGui::SliderInt("施工分期数##ph", &phasing_params_.num_phases, 2, 8);
+    ImGui::InputDouble("日施工产能(m³/d)##ph", &phasing_params_.daily_capacity_m3, 200.0, 500.0, "%.0f");
+    if (colored_button("编排分期施工 S 曲线", rgba(0x2E, 0x62, 0x4A), rgba(0x3B, 0x7D, 0x5E), rgba(0x21, 0x4A, 0x38), ImVec2(168, 0))) {
+        run_phasing_action();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("导出分期 CSV", ImVec2(-1, 0))) action_export_phasing_csv();
+    if (phasing_result_ && !phasing_result_->phases.empty()) {
+        const auto& ph = *phasing_result_;
+        ImGui::TextWrapped("%s", ph.summary.c_str());
+        float cw = std::max(160.0f, ImGui::GetContentRegionAvail().x);
+        float ch = 94.0f;
+        ImVec2 pp0 = ImGui::GetCursorScreenPos();
+        ImVec2 pp1(pp0.x + cw, pp0.y + ch);
+        ImGui::InvisibleButton("##phasing_scurve_canvas", ImVec2(cw, ch));
+        bool ph_hov = ImGui::IsItemHovered();
+        ImDrawList* pdl = ImGui::GetWindowDrawList();
+        pdl->AddRectFilled(pp0, pp1, IM_COL32(0x16, 0x18, 0x1C, 255), 1.0f);
+        pdl->AddRect(pp0, pp1, IM_COL32(0x38, 0x3C, 0x43, 255), 1.0f);
+
+        const float pad = 10.0f;
+        const float pw = cw - 2.0f * pad;
+        const float chart_h = ch - 2.0f * pad - 14.0f;
+        const size_t np = ph.phases.size();
+        const float slot = pw / static_cast<float>(np);
+        double vmax = std::max(ph.peak_phase_volume_m3, 1.0);
+
+        ImVec2 prev_s;
+        for (size_t i = 0; i < np; ++i) {
+            const auto& zi = ph.phases[i];
+            float x0 = pp0.x + pad + static_cast<float>(i) * slot;
+            float cx = x0 + slot * 0.5f;
+            float hc = static_cast<float>(zi.cut_m3 / vmax) * chart_h;
+            float hf = static_cast<float>(zi.fill_m3 / vmax) * chart_h;
+            pdl->AddRectFilled(ImVec2(cx - slot * 0.28f, pp1.y - pad - hc),
+                               ImVec2(cx - 1.0f, pp1.y - pad), IM_COL32(0xDC, 0x5B, 0x4E, 200));
+            pdl->AddRectFilled(ImVec2(cx + 1.0f, pp1.y - pad - hf),
+                               ImVec2(cx + slot * 0.28f, pp1.y - pad), IM_COL32(0x2D, 0x9D, 0xA8, 200));
+            ImVec2 cur_s(cx, pp1.y - pad - static_cast<float>(zi.cum_volume_pct / 100.0) * chart_h);
+            if (i > 0) pdl->AddLine(prev_s, cur_s, IM_COL32(0xFA, 0xCC, 0x15, 240), 2.2f);
+            pdl->AddCircleFilled(cur_s, 3.0f, IM_COL32(0xFA, 0xCC, 0x15, 255));
+            prev_s = cur_s;
+        }
+        pdl->AddText(ImVec2(pp0.x + 8.0f, pp0.y + 4.0f), IM_COL32(0xD8, 0xE0, 0xE8, 245), "分期挖填柱 + 累计 S 曲线");
+        if (ph_hov) {
+            float fx = std::clamp((ImGui::GetIO().MousePos.x - (pp0.x + pad)) / std::max(pw, 1.0f), 0.0f, 0.999f);
+            size_t idx = std::min(np - 1, static_cast<size_t>(fx * static_cast<float>(np)));
+            const auto& hz = ph.phases[idx];
+            ImGui::BeginTooltip();
+            ImGui::Text("%s: 挖 %.1f m³ / 填 %.1f m³ | 工期 %.1f 天 | 累计进度 %.1f%% (¥%.0f)",
+                        hz.name.c_str(), hz.cut_m3, hz.fill_m3, hz.duration_days, hz.cum_volume_pct, hz.cum_cost);
+            ImGui::EndTooltip();
+        }
+    }
+
+    ImGui::Spacing();
+    draw_section_bar("地质钻孔 IDW 三维基岩与爆破算量 (Borehole Bedrock)");
+    if (colored_button("钻孔 IDW 基岩分层与爆破核算", rgba(0x63, 0x4E, 0x7A), rgba(0x7C, 0x62, 0x99), rgba(0x4D, 0x3C, 0x60), ImVec2(-1, 0))) {
+        run_borehole_action();
+    }
+    if (borehole_result_ && borehole_result_->borehole_count > 0) {
+        const auto& bh = *borehole_result_;
+        ImGui::TextWrapped("%s", bh.summary.c_str());
+        double tot = std::max(bh.total_cut_m3, 1e-6);
+        float cw = std::max(160.0f, ImGui::GetContentRegionAvail().x);
+        float ch = 18.0f;
+        ImVec2 bp0 = ImGui::GetCursorScreenPos();
+        ImVec2 bp1(bp0.x + cw, bp0.y + ch);
+        ImGui::InvisibleButton("##bh_strata_bar", ImVec2(cw, ch));
+        ImDrawList* bdl = ImGui::GetWindowDrawList();
+        float ws = cw * static_cast<float>(bh.soil_cut_m3 / tot);
+        float ww = cw * static_cast<float>(bh.weathered_rock_cut_m3 / tot);
+        bdl->AddRectFilled(bp0, ImVec2(bp0.x + ws, bp1.y), IM_COL32(0xB4, 0x8A, 0x4E, 230));
+        bdl->AddRectFilled(ImVec2(bp0.x + ws, bp0.y), ImVec2(bp0.x + ws + ww, bp1.y), IM_COL32(0xD9, 0x77, 0x06, 230));
+        bdl->AddRectFilled(ImVec2(bp0.x + ws + ww, bp0.y), bp1, IM_COL32(0xDC, 0x26, 0x26, 230));
+        bdl->AddRect(bp0, bp1, IM_COL32(0x38, 0x3C, 0x43, 255), 1.0f);
+        if (ImGui::IsItemHovered()) {
+            ImGui::BeginTooltip();
+            ImGui::Text("一般土方: %.1f m³ | 风化岩: %.1f m³ | 坚硬岩爆破: %.1f m³ (总造价 ¥%.0f)",
+                        bh.soil_cut_m3, bh.weathered_rock_cut_m3, bh.hard_rock_cut_m3, bh.total_excavation_cost);
             ImGui::EndTooltip();
         }
     }

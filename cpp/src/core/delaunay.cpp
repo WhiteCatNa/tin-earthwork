@@ -84,11 +84,10 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
     norm[s1] = {200.0, -100.0};
     norm[s2] = {50.0, 200.0};
 
-    // 确定性 BRIO + 16-bit Hilbert 空间填充曲线排序：兼具全局分级去级联效应与极强局部性，期望 O(N) 构网
+    // 确定性 BRIO + 16-bit Hilbert 空间填充曲线排序：O(N) 4趟 LSD 基数排序 + 局部性行走
     const int rounds = (n >= 256) ? std::clamp(static_cast<int>(std::log2(static_cast<double>(n))) - 5, 2, 8) : 1;
     struct SortItem {
-        int round;
-        uint64_t hkey;
+        uint64_t key;
         int idx;
     };
     std::vector<SortItem> items(static_cast<size_t>(n));
@@ -96,27 +95,51 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
         uint32_t hx = static_cast<uint32_t>(std::clamp(static_cast<int>(norm[static_cast<size_t>(i)].x * 65535.0), 0, 65535));
         uint32_t hy = static_cast<uint32_t>(std::clamp(static_cast<int>(norm[static_cast<size_t>(i)].y * 65535.0), 0, 65535));
         uint64_t hkey = hilbert_xy2d(65536U, hx, hy);
-        int round = 0;
+        uint64_t round = 0;
         if (rounds > 1) {
             uint32_t h = (static_cast<uint32_t>(i) + 1U) * 2654435761U;
             h ^= (h >> 16);
             int tz = 0;
             while (tz < rounds - 1 && ((h >> tz) & 1U) != 0U) ++tz;
-            round = (rounds - 1) - tz;
-            if ((round & 1) != 0) {
+            round = static_cast<uint64_t>((rounds - 1) - tz);
+            if ((round & 1ULL) != 0ULL) {
                 hkey = ((1ULL << 32) - 1ULL) - hkey;
             }
         }
-        items[static_cast<size_t>(i)] = {round, hkey, i};
+        items[static_cast<size_t>(i)] = {(round << 32) | hkey, i};
     }
-    std::sort(items.begin(), items.end(), [&](const SortItem& a, const SortItem& b) {
-        if (a.round != b.round) return a.round < b.round;
-        if (a.hkey != b.hkey) return a.hkey < b.hkey;
-        if (norm[static_cast<size_t>(a.idx)].x != norm[static_cast<size_t>(b.idx)].x) {
-            return norm[static_cast<size_t>(a.idx)].x < norm[static_cast<size_t>(b.idx)].x;
-        }
-        return norm[static_cast<size_t>(a.idx)].y < norm[static_cast<size_t>(b.idx)].y;
-    });
+    if (n >= 4096) {
+        std::vector<SortItem> tmp(static_cast<size_t>(n));
+        auto radix_pass = [&](const std::vector<SortItem>& src, std::vector<SortItem>& dst, int shift, uint64_t mask) {
+            uint32_t counts[2048]{};
+            for (int i = 0; i < n; ++i) {
+                ++counts[(src[static_cast<size_t>(i)].key >> shift) & mask];
+            }
+            uint32_t sum = 0;
+            const size_t buckets = static_cast<size_t>(mask) + 1;
+            for (size_t b = 0; b < buckets; ++b) {
+                uint32_t c = counts[b];
+                counts[b] = sum;
+                sum += c;
+            }
+            for (int i = 0; i < n; ++i) {
+                const SortItem& it = src[static_cast<size_t>(i)];
+                dst[counts[(it.key >> shift) & mask]++] = it;
+            }
+        };
+        radix_pass(items, tmp, 0, 2047ULL);
+        radix_pass(tmp, items, 11, 2047ULL);
+        radix_pass(items, tmp, 22, 1023ULL);
+        radix_pass(tmp, items, 32, 15ULL);
+    } else {
+        std::sort(items.begin(), items.end(), [&](const SortItem& a, const SortItem& b) {
+            if (a.key != b.key) return a.key < b.key;
+            if (norm[static_cast<size_t>(a.idx)].x != norm[static_cast<size_t>(b.idx)].x) {
+                return norm[static_cast<size_t>(a.idx)].x < norm[static_cast<size_t>(b.idx)].x;
+            }
+            return norm[static_cast<size_t>(a.idx)].y < norm[static_cast<size_t>(b.idx)].y;
+        });
+    }
     std::vector<int> order(static_cast<size_t>(n));
     for (int i = 0; i < n; ++i) order[static_cast<size_t>(i)] = items[static_cast<size_t>(i)].idx;
 
@@ -154,6 +177,7 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
         int steps = 0;
         const int max_steps = std::min<int>(2048, static_cast<int>(tris.size()) + 16);
         bool located = false;
+        double last_o[3] = {0.0, 0.0, 0.0};
         while (steps < max_steps) {
             const LTri& t = tris[static_cast<size_t>(cur)];
             const XY& a = norm[t.v[0]];
@@ -168,6 +192,9 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
             if (o1 < worst && t.nb[1] >= 0) { worst = o1; next_k = 1; }
             if (o2 < worst && t.nb[2] >= 0) { worst = o2; next_k = 2; }
             if (next_k < 0) {
+                last_o[0] = o0;
+                last_o[1] = o1;
+                last_o[2] = o2;
                 located = true;
                 break;
             }
@@ -177,10 +204,14 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
         if (!located) {
             for (int ti = 0; ti < static_cast<int>(tris.size()); ++ti) {
                 const LTri& t = tris[static_cast<size_t>(ti)];
-                if (orient2d(norm[t.v[1]], norm[t.v[2]], pt) >= -1e-11 &&
-                    orient2d(norm[t.v[2]], norm[t.v[0]], pt) >= -1e-11 &&
-                    orient2d(norm[t.v[0]], norm[t.v[1]], pt) >= -1e-11) {
+                double o0 = orient2d(norm[t.v[1]], norm[t.v[2]], pt);
+                double o1 = orient2d(norm[t.v[2]], norm[t.v[0]], pt);
+                double o2 = orient2d(norm[t.v[0]], norm[t.v[1]], pt);
+                if (o0 >= -1e-11 && o1 >= -1e-11 && o2 >= -1e-11) {
                     cur = ti;
+                    last_o[0] = o0;
+                    last_o[1] = o1;
+                    last_o[2] = o2;
                     located = true;
                     break;
                 }
@@ -194,20 +225,19 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
         double min_norm_d2 = 1e30;
         for (int k = 0; k < 3; ++k) {
             if (tcopy.nb[k] < 0) continue;
+            double o = last_o[k];
+            double o2 = o * o;
+            if (o2 >= 1e-16) continue;
             const XY& eu = norm[tcopy.v[(k + 1) % 3]];
             const XY& ev = norm[tcopy.v[(k + 2) % 3]];
             double edx = ev.x - eu.x;
             double edy = ev.y - eu.y;
             double elen2 = edx * edx + edy * edy;
-            if (elen2 > 1e-28) {
-                double o = orient2d(eu, ev, pt);
-                double o2 = o * o;
-                if (o2 < 1e-22 * elen2) {
-                    double d2 = o2 / elen2;
-                    if (d2 < min_norm_d2) {
-                        min_norm_d2 = d2;
-                        edge_k = k;
-                    }
+            if (elen2 > 1e-28 && o2 < 1e-22 * elen2) {
+                double d2 = o2 / elen2;
+                if (d2 < min_norm_d2) {
+                    min_norm_d2 = d2;
+                    edge_k = k;
                 }
             }
         }
@@ -280,11 +310,12 @@ std::vector<TriIndex> build_delaunay(const std::vector<XY>& points) {
             int nk = find_nbr_corner(nti_id, ti_id);
             int d = nti.v[nk];
 
+            double ic = in_circle_ccw(norm[u], norm[d], norm[v], pt);
+            if (ic <= 0.0) continue;
             double dux = norm[u].x - norm[d].x, duy = norm[u].y - norm[d].y;
             double dvx = norm[v].x - norm[d].x, dvy = norm[v].y - norm[d].y;
             double l2 = std::max({dux * dux + duy * duy, dvx * dvx + dvy * dvy, 1e-12});
             double thresh = (u < n && v < n && d < n) ? (1e-13 * l2 * l2) : 1e-13;
-            double ic = in_circle_ccw(norm[u], norm[d], norm[v], pt);
             if (ic <= thresh) continue;
             // 确保翻转后两个新三角形均有严格正面积（避免凸包/超三角形退化翻转）
             if (orient2d(pt, norm[u], norm[d]) <= 1e-16 || orient2d(pt, norm[d], norm[v]) <= 1e-16) {
@@ -792,12 +823,12 @@ std::pair<std::vector<XY>, double> outline_from_points(const std::vector<XY>& po
 
 void TinSurface::build(const std::vector<XY>& pts,
                        const std::vector<TriIndex>& simplices,
-                       const std::vector<double>& natural_z,
-                       const std::vector<double>& design_z) {
+                       std::vector<double> natural_z,
+                       std::vector<double> design_z) {
     pts_ = pts;
     simplices_ = simplices;
-    nat_z_ = natural_z;
-    des_z_ = design_z;
+    nat_z_ = std::move(natural_z);
+    des_z_ = std::move(design_z);
     cell_offsets_.clear();
     cell_indices_.clear();
     grid_ready_ = false;

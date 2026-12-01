@@ -40,8 +40,8 @@ class TinSurface {
 public:
     void build(const std::vector<XY>& pts,
                const std::vector<TriIndex>& simplices,
-               const std::vector<double>& natural_z,
-               const std::vector<double>& design_z);
+               std::vector<double> natural_z,
+               std::vector<double> design_z);
 
     // 返回 {natural, design}，网外返回 {NaN, NaN}
     std::pair<double, double> interpolate(double x, double y) const;

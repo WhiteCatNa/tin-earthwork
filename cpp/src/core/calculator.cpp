@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -63,6 +64,26 @@ TINEarthworkCalculator::TINEarthworkCalculator(double design_elevation)
     : design_elevation_(design_elevation) {}
 
 void TINEarthworkCalculator::apply_design() {
+    if (design_overrides_.empty() && !design_plane_.has_value()) {
+        const double dz = design_elevation_;
+        for (auto& pt : points_) {
+            pt.design_z = dz;
+            pt.delta_z = pt.z - dz;
+        }
+        for (auto& pt : extra_points_) {
+            pt.design_z = dz;
+            pt.delta_z = pt.z - dz;
+        }
+        if (compare_points_.empty()) {
+            for (auto& tri : triangles_) {
+                tri.p0.design_z = dz; tri.p0.delta_z = tri.p0.z - dz;
+                tri.p1.design_z = dz; tri.p1.delta_z = tri.p1.z - dz;
+                tri.p2.design_z = dz; tri.p2.delta_z = tri.p2.z - dz;
+            }
+        }
+        return;
+    }
+
     auto update = [&](SurveyPoint& pt, bool check_override) {
         if (check_override) {
             auto it = design_overrides_.find(pt.id);
@@ -172,51 +193,61 @@ void TINEarthworkCalculator::set_soil_factors(const SoilFactors& factors) {
 }
 
 std::vector<int> TINEarthworkCalculator::unique_point_indices(const std::vector<SurveyPoint>& pts, const std::string& label) {
-    struct KeyIdx {
+    const int n = static_cast<int>(pts.size());
+    size_t cap = 16;
+    while (cap < pts.size() * 2 + 8) cap <<= 1;
+    const size_t mask = cap - 1;
+    std::vector<int> slots(cap, -1);
+
+    struct Key {
         long long kx;
         long long ky;
-        int idx;
     };
-    std::vector<KeyIdx> items;
-    items.reserve(pts.size());
-    for (int i = 0; i < static_cast<int>(pts.size()); ++i) {
-        items.push_back({
-            static_cast<long long>(std::llround(pts[i].x / DUPLICATE_TOL)),
-            static_cast<long long>(std::llround(pts[i].y / DUPLICATE_TOL)),
-            i
-        });
-    }
-    std::sort(items.begin(), items.end(), [](const KeyIdx& a, const KeyIdx& b) {
-        if (a.kx != b.kx) return a.kx < b.kx;
-        if (a.ky != b.ky) return a.ky < b.ky;
-        return a.idx < b.idx;
-    });
+    std::vector<Key> keys(pts.size());
+
+    auto mix64 = [](uint64_t x) -> uint64_t {
+        x += 0x9e3779b97f4a7c15ULL;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        return x ^ (x >> 31);
+    };
 
     std::vector<int> keep;
-    keep.reserve(items.size());
+    keep.reserve(pts.size());
     int ignored_count = 0;
-    size_t i = 0;
-    while (i < items.size()) {
-        size_t j = i + 1;
-        while (j < items.size() && items[j].kx == items[i].kx && items[j].ky == items[i].ky) {
-            ++j;
-        }
-        int first_idx = items[i].idx;
-        keep.push_back(first_idx);
-        const auto& first = pts[first_idx];
-        for (size_t k = i + 1; k < j; ++k) {
-            const auto& other = pts[items[k].idx];
-            if (std::abs(other.z - first.z) > ELEVATION_TOL ||
-                std::abs(other.design_z - first.design_z) > ELEVATION_TOL) {
-                throw std::runtime_error(
-                    label + "测点坐标重复但高程不同: " + first.id + "(" + fmt3(first.z) + ") 与 " +
-                    other.id + "(" + fmt3(other.z) + ") @ (" + fmt3(first.x) + ", " + fmt3(first.y) + ")");
+
+    for (int i = 0; i < n; ++i) {
+        const auto& p = pts[static_cast<size_t>(i)];
+        long long kx = static_cast<long long>(std::llround(p.x / DUPLICATE_TOL));
+        long long ky = static_cast<long long>(std::llround(p.y / DUPLICATE_TOL));
+        keys[static_cast<size_t>(i)] = {kx, ky};
+
+        uint64_t h = mix64(static_cast<uint64_t>(kx)) ^
+                     (mix64(static_cast<uint64_t>(ky)) * 0x9e3779b97f4a7c15ULL);
+        size_t pos = static_cast<size_t>(h) & mask;
+        while (true) {
+            int first_idx = slots[pos];
+            if (first_idx < 0) {
+                slots[pos] = i;
+                keep.push_back(i);
+                break;
             }
-            ++ignored_count;
+            const Key& fk = keys[static_cast<size_t>(first_idx)];
+            if (fk.kx == kx && fk.ky == ky) {
+                const auto& first = pts[static_cast<size_t>(first_idx)];
+                if (std::abs(p.z - first.z) > ELEVATION_TOL ||
+                    std::abs(p.design_z - first.design_z) > ELEVATION_TOL) {
+                    throw std::runtime_error(
+                        label + "测点坐标重复但高程不同: " + first.id + "(" + fmt3(first.z) + ") 与 " +
+                        p.id + "(" + fmt3(p.z) + ") @ (" + fmt3(first.x) + ", " + fmt3(first.y) + ")");
+                }
+                ++ignored_count;
+                break;
+            }
+            pos = (pos + 1) & mask;
         }
-        i = j;
     }
-    std::sort(keep.begin(), keep.end());
+
     if (ignored_count > 0) {
         warnings_.push_back("已忽略 " + std::to_string(ignored_count) + " 个完全重复的" + label + "测点");
     }
@@ -264,18 +295,27 @@ void TINEarthworkCalculator::triangulate_design(
     std::vector<TriIndex> simplices_raw;
 
     if (local_bl.empty()) {
-        // 零冗余拷贝直通路径：十万点级构网直接从 uniq 一次填充并调用 build_delaunay
+        // 零冗余拷贝直通路径：十万点级构网直接一次填充并在无重复点时复用 points_ 避免 36MB+ SurveyPoint 拷贝
         const size_t nu = uniq.size();
-        out_pts.reserve(nu);
-        out_local.reserve(nu);
+        out_local.resize(nu);
         nat_z.resize(nu);
         des_z.resize(nu);
-        for (size_t i = 0; i < nu; ++i) {
-            const SurveyPoint& gp = points_[static_cast<size_t>(uniq[i])];
-            out_local.push_back({gp.x - ox, gp.y - oy});
-            nat_z[i] = gp.z;
-            des_z[i] = gp.design_z;
-            out_pts.push_back(gp);
+        if (nu == points_.size()) {
+            for (size_t i = 0; i < nu; ++i) {
+                const SurveyPoint& gp = points_[i];
+                out_local[i] = {gp.x - ox, gp.y - oy};
+                nat_z[i] = gp.z;
+                des_z[i] = gp.design_z;
+            }
+        } else {
+            out_pts.reserve(nu);
+            for (size_t i = 0; i < nu; ++i) {
+                const SurveyPoint& gp = points_[static_cast<size_t>(uniq[i])];
+                out_local[i] = {gp.x - ox, gp.y - oy};
+                nat_z[i] = gp.z;
+                des_z[i] = gp.design_z;
+                out_pts.push_back(gp);
+            }
         }
         simplices_raw = build_delaunay(out_local);
     } else {
@@ -313,10 +353,12 @@ void TINEarthworkCalculator::triangulate_design(
     }
 
     // 过滤超长外缘三角形
-    out_tris.clear();
-    out_tris.reserve(simplices_raw.size());
-    for (const auto& t : simplices_raw) {
-        if (max_edge_length_ > 0.0) {
+    if (max_edge_length_ <= 0.0) {
+        out_tris = std::move(simplices_raw);
+    } else {
+        out_tris.clear();
+        out_tris.reserve(simplices_raw.size());
+        for (const auto& t : simplices_raw) {
             const XY& a = out_local[t.a];
             const XY& b = out_local[t.b];
             const XY& c = out_local[t.c];
@@ -327,15 +369,15 @@ void TINEarthworkCalculator::triangulate_design(
                 trimmed_triangles_.push_back({to_global(a), to_global(b), to_global(c)});
                 continue;
             }
+            out_tris.push_back(t);
         }
-        out_tris.push_back(t);
     }
 
     if (out_tris.empty()) {
         throw std::runtime_error("所有三角形均因最大边长限制被剔除，请增大最大边长阈值");
     }
 
-    tin_a_.build(out_local, out_tris, nat_z, des_z);
+    tin_a_.build(out_local, out_tris, std::move(nat_z), std::move(des_z));
     tin_b_ = TinSurface{};
     overlap_ratio_.reset();
 }
@@ -652,10 +694,12 @@ void TINEarthworkCalculator::classify(
         }
     }
 
-    for (int i = 0; i < nt; ++i) {
-        if (outside[i]) {
-            hole_regions_.erase(i);
-            regions_.erase(i);
+    if (!regions_.empty() || !hole_regions_.empty()) {
+        for (int i = 0; i < nt; ++i) {
+            if (outside[i]) {
+                hole_regions_.erase(i);
+                regions_.erase(i);
+            }
         }
     }
 
@@ -716,7 +760,8 @@ void TINEarthworkCalculator::build_tin() {
     } else {
         triangulate_design(pts, local, simplices);
     }
-    classify(pts, local, simplices);
+    const auto& pts_ref = (compare_points_.empty() && pts.empty()) ? points_ : pts;
+    classify(pts_ref, local, simplices);
 }
 
 void TINEarthworkCalculator::build_from_mesh(
@@ -974,7 +1019,9 @@ CalculationResult TINEarthworkCalculator::calculate_volumes() {
             if (tri.is_mixed) result.mixed_triangle_count += 1;
             if (tri.is_clipped) result.clipped_triangle_count += 1;
         }
+        result.triangles = triangles_;
     } else {
+        result.triangles.resize(nt);
         struct ChunkAcc {
             double cut = 0.0, fill = 0.0, area = 0.0;
             int tris = 0, mixed = 0, clipped = 0;
@@ -997,7 +1044,10 @@ CalculationResult TINEarthworkCalculator::calculate_volumes() {
                     if (!tri.cut_polygon.empty()) tri.cut_polygon.clear();
                     if (!tri.fill_polygon.empty()) tri.fill_polygon.clear();
                     if (!tri.zero_segments.empty()) tri.zero_segments.clear();
-                    if (tri.is_boundary) continue;
+                    if (tri.is_boundary) {
+                        result.triangles[i] = tri;
+                        continue;
+                    }
 
                     calculate_triangle(tri);
                     local.cut += tri.cut_volume;
@@ -1006,6 +1056,7 @@ CalculationResult TINEarthworkCalculator::calculate_volumes() {
                     local.tris += 1;
                     if (tri.is_mixed) local.mixed += 1;
                     if (tri.is_clipped) local.clipped += 1;
+                    result.triangles[i] = tri;
                 }
                 accs[tid] = local;
             });
@@ -1022,7 +1073,6 @@ CalculationResult TINEarthworkCalculator::calculate_volumes() {
     }
 
     result.net_volume = result.total_cut - result.total_fill;
-    result.triangles = triangles_;
     result.soil_balance = SoilBalance{result.total_cut, result.total_fill, soil_factors_};
 
     if (!points_.empty()) {

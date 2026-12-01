@@ -1026,6 +1026,26 @@ int main(int argc, char** argv) {
         (app.solar_result() != nullptr && app.solar_result()->sectors.size() == 8) &&
         (vtx9 > 200);
 
+    app.execute_command("FLOOD");
+    app.execute_command("PHASING");
+    app.execute_command("BOREHOLE");
+    app.set_inspector_tab(5);
+    io.DisplaySize = ImVec2(1440.0f, 900.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    app.render();
+    ImGui::Render();
+    ImDrawData* dd10 = ImGui::GetDrawData();
+    int vtx10 = 0;
+    if (dd10) {
+        for (int i = 0; i < dd10->CmdListsCount; ++i) vtx10 += dd10->CmdLists[i]->VtxBuffer.Size;
+    }
+    ui_has_v10_features =
+        (app.flood_result() != nullptr && app.flood_result()->risk_bands.size() == 4) &&
+        (app.phasing_result() != nullptr && app.phasing_result()->phases.size() == 4) &&
+        (app.borehole_result() != nullptr && app.borehole_result()->borehole_count >= 4) &&
+        (vtx10 > 200);
+
     // 3D 视口悬停拾取 + 剖切面与 Hillshade 模式渲染验证
     bool has_3d_hover = false;
     bool has_3d_clip_and_hillshade = false;

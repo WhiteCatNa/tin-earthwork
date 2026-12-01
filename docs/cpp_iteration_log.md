@@ -797,3 +797,16 @@ _以下各轮记录均由 `python3 tools/eval_cpp_goal.py` 真实编译、运行
   - **0 个编译告警**，CTest 4/4（含 56 项核心测试）全部 PASS。
   - **`v3.0 ~ v9.0` 七榜保持 100.00 / 100.00**，`v10.0` 升至 **88.00 / 100.00**（第 3 维满分 `20.00/20.00`）。
 - **下一步持续迭代方向**：进入 `v10.4.0`（Tab 6 洪水淹没风险堆叠条、分期 S 曲线柱线图与悬停探针、钻孔 IDW 爆破面板及无头 UI 回归，冲击八榜全 **100.00 / 100.00**）。
+
+
+## Iteration 47 — Tab 6 洪水风险/分期S曲线/钻孔IDW面板与百万面 O(N) 引擎内存带宽优化 (v10.4.0)
+- **修改文件**:
+  - `cpp/src/core/delaunay.hpp` / `delaunay.cpp`：将 `build_delaunay` BRIO + 16-bit Hilbert 排序升级为 **O(N) 4 趟 LSD 基数排序**（替代 `std::sort`），复用步行定位阶段 `last_o[3]` 消除 99.99% 共线边几何重算并提前按 `in_circle_ccw <= 0` 剪枝；为 `TinSurface::build` 增加右值移动接收，避免百万点级标高数组额外拷贝。
+  - `cpp/src/core/calculator.cpp`：将 `unique_point_indices` 重构为 **单趟 O(N) 开放寻址平铺哈希表**（消除两轮 `std::sort`）；`apply_design()` 增加均一设计标高直通快路径；`triangulate_design()` 在无重复点且无特征线/最大边长过滤时零拷贝复用 `points_` 与 `std::move(simplices_raw)` 省去约 `48 MB` 无效内存写入；`calculate_volumes()` 改为 Worker 线程就地并行写入 `result.triangles[i]`（消除末尾单线程 `~240 MB` 二次拷贝）。
+  - `cpp/src/ui/app.hpp` / `app.cpp`：新增 `run_flood_sim_action()`、`run_phasing_action()`、`run_borehole_action()`、`action_export_phasing_csv()` 及菜单项 `导出分期施工计划表 (.csv)...`；补充 2D 图层条 `洪水` 开关及 3D/2D `flood_ptr` 实时联动与 HTML 23 节报表参数直连；在 Tab 6 新增三组高密度交互工程面板（洪水四档水深堆叠风险条 + 水位联动滑块与悬停浮窗、分期施工挖填分组柱状图 + 累计 S 曲线折线 DrawList + 悬停明细、地质钻孔 IDW 覆土/风化/硬岩爆破构成条 + 悬停浮窗）。
+  - `cpp/tests/test_ui_headless.cpp` & `cpp/tests/test_ai_benchmark.cpp`：补齐 `FLOOD` / `PHASING` / `BOREHOLE` 无头指令与 Tab 6 全栈渲染验证（`ui_has_v10_features = true`）。
+- **验证结果** (`python3 tools/eval_cpp_goal.py`):
+  - **0 个编译告警**，CTest 4/4（含 56 项核心测试 + 无头 UI + AI 基准 + CLI 冒烟）全部 PASS；
+  - 核心引擎性能大幅跃升：`tin_500k_total_ms = 189.0702 ms`（远优于 `<= 420 ms` 目标）、`tin_250k_total_ms = 82.4856 ms`、`tin_100k_total_ms = 34.6506 ms`、`outline_20k_ms = 8.9344 ms`、`flood_ms = 0.2323 ms`、`phasing_ms = 0.0788 ms`、`borehole_ms = 0.0957 ms`；
+  - **八榜全部首次达到 100.00 / 100.00**（`v3.0` / `v4.0` / `v5.0` / `v6.0` / `v7.0` / `v8.0` / `v9.0` / `v10.0` = `100.00`）。
+- **下一步持续迭代方向**：进入 `v10.5.0` 全栈 ASan+UBSan 内存与线程安全审计，更新 `README.md` 与八榜收口报告。

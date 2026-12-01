@@ -232,6 +232,22 @@ int main(int argc, char** argv) {
     app.set_inspector_tab(5);
     check_true(render_one_frame(app) > 200, "Engineering tab with v9 Trench, Progress, Stockpile & Solar Rose renders");
 
+    // v10.4 洪水淹没风险、分期施工 S 曲线与钻孔 IDW 三维基岩面板回归验证
+    app.execute_command("FLOOD");
+    app.execute_command("PHASING");
+    app.execute_command("BOREHOLE");
+    check_true(app.flood_result() != nullptr && app.flood_result()->risk_bands.size() == 4,
+               "FLOOD UI command populates inundation & 4 risk bands");
+    check_true(app.phasing_result() != nullptr && app.phasing_result()->phases.size() == 4,
+               "PHASING UI command populates 4 phases & S-curve");
+    check_true(app.borehole_result() != nullptr && app.borehole_result()->borehole_count >= 4,
+               "BOREHOLE UI command populates IDW bedrock excavation");
+    app.set_inspector_tab(5);
+    check_true(render_one_frame(app) > 200, "Engineering tab with v10 Flood, Phasing S-Curve & Borehole renders");
+    app.set_3d_view(true);
+    check_true(render_one_frame(app) > 200, "3D viewport with flood water plane renders cleanly");
+    app.set_3d_view(false);
+
     auto comps = tin::suggest_command_completions("AI");
     check_true(comps.size() >= 2, "Tab completion returns AI commands");
 

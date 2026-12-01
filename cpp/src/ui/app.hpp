@@ -79,6 +79,9 @@ public:
     bool run_stockpile_action();
     bool run_viewshed_action();
     bool run_solar_action();
+    bool run_flood_sim_action();
+    bool run_phasing_action();
+    bool run_borehole_action();
     bool load_preset_scenario(int scenario_idx);
     bool apply_coord_transform(double dx, double dy, double dz, bool swap_xy);
     bool run_ai_full_workflow_action();
@@ -124,6 +127,9 @@ public:
     const StockpileResult* stockpile_result() const { return stockpile_result_ ? &(*stockpile_result_) : nullptr; }
     const ViewshedResult* viewshed_result() const { return viewshed_result_ ? &(*viewshed_result_) : nullptr; }
     const SolarSuitabilityResult* solar_result() const { return solar_result_ ? &(*solar_result_) : nullptr; }
+    const FloodSimResult* flood_result() const { return flood_result_ ? &(*flood_result_) : nullptr; }
+    const PhasingPlanResult* phasing_result() const { return phasing_result_ ? &(*phasing_result_) : nullptr; }
+    const BoreholeBedrockResult* borehole_result() const { return borehole_result_ ? &(*borehole_result_) : nullptr; }
     const DiagnosisSummary* diagnosis_summary() const { return diagnosis_summary_ ? &(*diagnosis_summary_) : nullptr; }
     const ProjectData& project() const { return project_; }
     double min_z() const { return min_nat_z_; }
@@ -193,6 +199,7 @@ private:
     void action_export_dem_asc();
     void action_export_stakeout_csv();
     void action_export_trench_csv();
+    void action_export_phasing_csv();
     void action_import_landxml();
     void action_import_dem_asc();
 
@@ -237,6 +244,9 @@ private:
     std::optional<StockpileResult> stockpile_result_;
     std::optional<ViewshedResult> viewshed_result_;
     std::optional<SolarSuitabilityResult> solar_result_;
+    std::optional<FloodSimResult> flood_result_;
+    std::optional<PhasingPlanResult> phasing_result_;
+    std::optional<BoreholeBedrockResult> borehole_result_;
     std::optional<DiagnosisSummary> diagnosis_summary_;
     std::optional<std::string> current_project_path_;
 
@@ -303,6 +313,9 @@ private:
     StockpileParams stockpile_params_;
     ViewshedParams viewshed_params_;
     SolarSuitabilityParams solar_params_;
+    double flood_water_level_ = std::numeric_limits<double>::quiet_NaN();
+    PhasingParams phasing_params_;
+    BoreholePricingParams borehole_pricing_;
     int stockpile_preset_idx_ = 1;
     double tx_dx_ = 0.0;
     double tx_dy_ = 0.0;
