@@ -61,16 +61,20 @@ class BoundaryFrame(ttk.Frame):
     def __init__(self, parent, points: List[SurveyPoint], on_boundary_set: Callable[[List[XY], List[List[XY]]], None],
                  notify: Optional[Callable[[str], None]] = None,
                  on_breaklines_changed: Optional[Callable[[List[Breakline]], None]] = None,
-                 on_holes_changed: Optional[Callable[[List[List[XY]]], None]] = None):
+                 on_holes_changed: Optional[Callable[[List[List[XY]]], None]] = None,
+                 on_boundary_changed: Optional[Callable[[], None]] = None):
         super().__init__(parent)
         self.points = points
         self.on_boundary_set = on_boundary_set
         self.on_breaklines_changed = on_breaklines_changed
         self.on_holes_changed = on_holes_changed
+        self.on_boundary_changed = on_boundary_changed
         self.notify = notify or (lambda message: messagebox.showinfo("提示", message))
+        self._closing = False
         self.boundary: List[Tuple[float, float]] = []
         self.breaklines: List[Breakline] = []
         self.drawing: List[XY] = []  # 正在绘制的特征线顶点
+        self._drawing_redo: List[XY] = []
         self.holes: List[List[XY]] = []
         self.drawing_hole: List[XY] = []
         self._hole_history: List[List[XY]] = []
@@ -326,26 +330,33 @@ class BoundaryFrame(ttk.Frame):
 
         表头和行高随平台字体不同（Windows 上明显更高），所以按坐标列表的实际行高计算。
         """
-        tree = self.tree_boundary
-        row_height = tree.winfo_reqheight() // max(int(tree.cget("height")), 1)
+        if self._closing:
+            return
         try:
-            row_height = int(ttk.Style(tree).lookup("Treeview", "rowheight")) or row_height
-        except (tk.TclError, ValueError):
-            pass
-        list_min = tree.winfo_reqheight() - (int(tree.cget("height")) - self.LIST_MIN_ROWS) * row_height + 2
-        # 按保留优先级排列：标题比操作说明重要；两者 grid 时都是 pady=(10, 0)
-        optional = [(self.list_title_label, self.list_title_label.winfo_reqheight() + 10),
-                    (self.info_label, self.info_label.winfo_reqheight() + 10)]
-        base = self.ctrl_frame.winfo_reqheight() - self.list_frame.winfo_reqheight()
-        base -= sum(height for widget, height in optional if widget.winfo_manager())
-        budget = self.ctrl_frame.winfo_height() - base - list_min
-        for widget, height in optional:
-            show = budget >= height
-            budget = budget - height if show else -1   # 前一项放不下，后面的也不显示
-            if show and not widget.winfo_manager():
-                widget.grid()
-            elif not show and widget.winfo_manager():
-                widget.grid_remove()
+            tree = self.tree_boundary
+            if not tree.winfo_exists():
+                return
+            row_height = tree.winfo_reqheight() // max(int(tree.cget("height")), 1)
+            try:
+                row_height = int(ttk.Style(tree).lookup("Treeview", "rowheight")) or row_height
+            except (tk.TclError, ValueError):
+                pass
+            list_min = tree.winfo_reqheight() - (int(tree.cget("height")) - self.LIST_MIN_ROWS) * row_height + 2
+            # 按保留优先级排列：标题比操作说明重要；两者 grid 时都是 pady=(10, 0)
+            optional = [(self.list_title_label, self.list_title_label.winfo_reqheight() + 10),
+                        (self.info_label, self.info_label.winfo_reqheight() + 10)]
+            base = self.ctrl_frame.winfo_reqheight() - self.list_frame.winfo_reqheight()
+            base -= sum(height for widget, height in optional if widget.winfo_manager())
+            budget = self.ctrl_frame.winfo_height() - base - list_min
+            for widget, height in optional:
+                show = budget >= height
+                budget = budget - height if show else -1   # 前一项放不下，后面的也不显示
+                if show and not widget.winfo_manager():
+                    widget.grid()
+                elif not show and widget.winfo_manager():
+                    widget.grid_remove()
+        except tk.TclError:
+            return
 
     def _toggle_edit_mode(self):
         self._press = None
@@ -378,6 +389,7 @@ class BoundaryFrame(ttk.Frame):
             return
         self._press = {
             "button": event.button,
+            "event": event,
             "x": event.x,
             "y": event.y,
             "view": self.plotter.get_view(),
@@ -404,6 +416,8 @@ class BoundaryFrame(ttk.Frame):
             shift_x, shift_y = dx * press["scale"], dy * press["scale"]
             self.plotter.set_view((x0 - shift_x, x1 - shift_x), (y0 - shift_y, y1 - shift_y))
         elif event.inaxes == self.plotter.ax and event.xdata is not None and event.ydata is not None:
+            if not (0 <= press["vertex"] < len(self.boundary)):
+                return
             position, point_index = self._snap(event.xdata, event.ydata)
             preview = list(self.boundary)
             preview[press["vertex"]] = position
@@ -422,7 +436,7 @@ class BoundaryFrame(ttk.Frame):
                 self._refresh_point_labels()
                 return
             preview = press["preview"]
-            moved = preview is not None and preview != self.boundary
+            moved = preview is not None and len(preview) == len(self.boundary) and preview != self.boundary
             if moved and len(set(preview)) == len(preview):
                 self._selected = press["vertex"]
                 self._apply_boundary(preview)
@@ -431,10 +445,11 @@ class BoundaryFrame(ttk.Frame):
                     self.notify("这个位置已经有边界点了，顶点没有移动")
                 self._refresh_plot()
             return
+        click_event = press.get("event", event)
         if press["button"] == 1 and self._pick_mode:
-            self._pick_backdrop(event)
+            self._pick_backdrop(click_event)
         elif press["button"] == 1 and self.edit_mode:
-            self._click(event)
+            self._click(click_event)
 
     def _click(self, event):
         """左键单击：点中顶点是选中它，点在边上是插入，其余是接着往后加点。"""
@@ -618,6 +633,8 @@ class BoundaryFrame(ttk.Frame):
         return bool(self._backdrop) and self.backdrop_var.get()
 
     def _refresh_plot(self):
+        if self._closing:
+            return
         self._problems = self._find_problems()
         crossings, duplicates, uncovered = self._problems
         self.plotter.plot_boundary_edit(
@@ -682,6 +699,7 @@ class BoundaryFrame(ttk.Frame):
         snapped = tuple(float(value) for value in self._point_xy[point_index])
         if not self.drawing or self.drawing[-1] != snapped:
             self.drawing.append(snapped)
+            self._drawing_redo.clear()
         self.current_point = None
         self._refresh_plot()
         return True
@@ -692,12 +710,14 @@ class BoundaryFrame(ttk.Frame):
                                              name=f"特征线{len(self.breaklines) + 1}"))
             self._notify_breaklines()
         self.drawing = []
+        self._drawing_redo.clear()
         self.current_point = None
         self._refresh_plot()
 
     def _delete_last_breakline(self):
         if self.drawing:
             self.drawing = []
+            self._drawing_redo.clear()
         elif self.breaklines:
             self.breaklines.pop()
             self._notify_breaklines()
@@ -705,6 +725,7 @@ class BoundaryFrame(ttk.Frame):
 
     def _clear_breaklines(self):
         self.drawing = []
+        self._drawing_redo.clear()
         if self.breaklines:
             self.breaklines = []
             self._notify_breaklines()
@@ -714,6 +735,7 @@ class BoundaryFrame(ttk.Frame):
         """外部设置特征线（打开工程时）。"""
         self.breaklines = list(lines)
         self.drawing = []
+        self._drawing_redo.clear()
         self.current_point = None
         self._press = None
         try:
@@ -830,15 +852,20 @@ class BoundaryFrame(ttk.Frame):
         return True
 
     def _clear_holes(self):
-        if (self.holes or self.drawing_hole) and not messagebox.askyesno("清空挖空区", "删除全部挖空区？"):
+        if not self.holes and not self.drawing_hole:
             return
+        if not messagebox.askyesno("清空挖空区", "删除全部挖空区？"):
+            return
+        had_holes = bool(self.holes)
         self.holes = []
         self.drawing_hole = []
         self._hole_history.clear()
         self._hole_redo.clear()
         self.current_point = None
+        self._press = None
         self._selected = None
-        self._notify_holes()
+        if had_holes:
+            self._notify_holes()
         self._refresh_plot()
         self._update_boundary_list()
 
@@ -851,8 +878,11 @@ class BoundaryFrame(ttk.Frame):
         self.current_point = None
         self._press = None
         self._selected = None
-        self._refresh_plot()
-        self._update_boundary_list()
+        try:
+            self._refresh_plot()
+            self._update_boundary_list()
+        except tk.TclError:
+            pass
 
     def _notify_holes(self):
         if self.on_holes_changed is not None:
@@ -867,23 +897,35 @@ class BoundaryFrame(ttk.Frame):
             self._hole_redo.clear()
         self.drawing_hole = ring
         self.current_point = None
+        self._press = None
         if self._selected is not None and self._selected >= len(ring):
             self._selected = None
         self._refresh_plot()
         self._update_boundary_list()
 
+    def _boundary_has_finite_coords(self) -> bool:
+        return all(math.isfinite(float(x)) and math.isfinite(float(y)) for x, y in self.boundary)
+
+    def _boundary_area(self) -> float:
+        """大坐标安全（原点平移后）计算边界多边形面积；非法坐标返回 0.0。"""
+        if len(self.boundary) < 3 or not self._boundary_has_finite_coords():
+            return 0.0
+        arr = np.asarray(self.boundary, dtype=float)
+        area = abs(signed_area(arr - arr[0]))
+        return float(area) if math.isfinite(area) else 0.0
+
     def _find_problems(self):
         """当前边界的问题：交叉的边、重合的点、落在测点范围以外的面积。"""
         from core.boundary_check import covered_area, duplicate_vertices, find_crossings
 
-        if len(self.boundary) < 3:
+        if len(self.boundary) < 3 or not self._boundary_has_finite_coords():
             return [], [], 0.0
         duplicates = duplicate_vertices(self.boundary)
         crossings = find_crossings(self.boundary)
         uncovered = 0.0
         hull = self._points_hull()
         if hull and not duplicates and not crossings:
-            area = abs(signed_area(np.asarray(self.boundary, dtype=float)))
+            area = self._boundary_area()
             covered = covered_area(self.boundary, hull)
             if area > 0 and covered < area * FULL_COVERAGE:
                 uncovered = area - covered
@@ -912,9 +954,15 @@ class BoundaryFrame(ttk.Frame):
         crossings, duplicates, uncovered = self._problems
         if count < 3:
             self.boundary_status_var.set(f"当前 {count} 个点；至少还需 {3 - count} 个点")
+        elif not self._boundary_has_finite_coords():
+            self.boundary_status_var.set("边界无效：坐标包含非有限数字，请修改或清空后重绘")
         elif duplicates:
             index = duplicates[0]
-            first = self.boundary.index(self.boundary[index])
+            target_xy = (float(self.boundary[index][0]), float(self.boundary[index][1]))
+            first = next(
+                (i for i, pt in enumerate(self.boundary) if (float(pt[0]), float(pt[1])) == target_xy),
+                0,
+            )
             self.boundary_status_var.set(
                 f"边界无效：第 {index + 1} 点与第 {first + 1} 点重合（图中 ×），请删掉一个")
         elif crossings:
@@ -924,19 +972,36 @@ class BoundaryFrame(ttk.Frame):
                 f"边界无效：第 {i + 1}→{(i + 1) % count + 1} 点与第 {j + 1}→{(j + 1) % count + 1} 点的连线交叉"
                 f"{more}（图中红线）；可点“理顺顺序”或拖动顶点")
         else:
-            area = abs(signed_area(np.asarray(self.boundary, dtype=float)))
-            text = f"当前 {count} 个点，面积 {area:.1f} m²；边界有效，确认后可计算"
-            if uncovered > 0:
-                text += (f"\n其中 {uncovered:.1f} m²（{uncovered / area * 100:.1f}%）不在测点范围内"
-                         f"（图中斜线），这部分不计方量")
-            self.boundary_status_var.set(text)
+            area = self._boundary_area()
+            if area <= 0.0:
+                self.boundary_status_var.set("边界无效：顶点共线，围不成面积；请调整顶点位置")
+            else:
+                text = f"当前 {count} 个点，面积 {area:.1f} m²；边界有效，确认后可计算"
+                if uncovered > 0 and area > 0:
+                    text += (f"\n其中 {uncovered:.1f} m²（{uncovered / area * 100:.1f}%）不在测点范围内"
+                             f"（图中斜线），这部分不计方量")
+                self.boundary_status_var.set(text)
+        # 状态栏单/双行折行变化会触发画布高度重排，映射态下即时排空布局并同步 figure.bbox，
+        # 避免异步 <Configure> 滞后到下一次点击的按下/松开间隙引起坐标跳变。
+        if not self._closing and hasattr(self, "canvas") and hasattr(self, "plotter"):
+            try:
+                widget = self.canvas.get_tk_widget()
+                if widget.winfo_exists() and widget.winfo_ismapped():
+                    self.status_label.update_idletasks()
+                    self.plotter.sync_canvas_geometry(redraw=False)
+            except Exception:
+                pass
 
     def _boundary_is_valid(self) -> bool:
         if len(self.boundary) < 3:
             return False
-        if len(set(self.boundary)) != len(self.boundary):
+        if not self._boundary_has_finite_coords():
             return False
-        return not ring_self_intersects(self.boundary)
+        if len({(float(x), float(y)) for x, y in self.boundary}) != len(self.boundary):
+            return False
+        if ring_self_intersects(self.boundary):
+            return False
+        return self._boundary_area() > 0.0
 
     def _overlaps_points(self) -> bool:
         """边界外包矩形是否与测点范围重叠。"""
@@ -971,7 +1036,9 @@ class BoundaryFrame(ttk.Frame):
 
     def _on_tree_select(self, _event=None):
         selection = self.tree_boundary.selection()
-        index = int(selection[0]) if selection else None
+        index = int(selection[0]) if selection and selection[0].isdigit() else None
+        if index is not None and index >= len(self._target()):
+            index = None
         if index != self._selected:
             self._selected = index
             if self.target_var.get() != TARGET_HOLE:
@@ -983,7 +1050,11 @@ class BoundaryFrame(ttk.Frame):
         if self._pick_mode:
             self._set_pick_mode(False)
         self.current_point = None
-        self.plotter.update_boundary_preview(self.boundary, None)
+        target = self.target_var.get()
+        preview_ring = self.drawing if target == TARGET_BREAKLINE else (
+            self.drawing_hole if target == TARGET_HOLE else self.boundary
+        )
+        self.plotter.update_boundary_preview(preview_ring, None)
         self._select_vertex(None)
 
     # ------------------------------------------------------------------ 修改边界
@@ -991,27 +1062,36 @@ class BoundaryFrame(ttk.Frame):
     def _apply_boundary(self, boundary, fit_view: bool = False, message: Optional[str] = None):
         """所有修改边界的操作都走这里：记入撤销历史，刷新图、列表和状态。"""
         new_boundary = [(float(x), float(y)) for x, y in boundary]
-        if new_boundary != self.boundary:
+        changed = new_boundary != self.boundary
+        if changed:
             self._history.append(list(self.boundary))
             del self._history[:-HISTORY_LIMIT]
             self._redo.clear()
         self.boundary = new_boundary
         self.current_point = None
+        self._press = None
         if self._selected is not None and self._selected >= len(new_boundary):
             self._selected = None
         if fit_view:
             self._view = None
         self._refresh_plot()
         self._update_boundary_list()
+        if changed and self.on_boundary_changed is not None:
+            self.on_boundary_changed()
         if message:
             self.notify(message)
 
     def _restore(self, boundary: List[XY]):
-        self.boundary = boundary
+        new_boundary = [(float(x), float(y)) for x, y in boundary]
+        changed = new_boundary != self.boundary
+        self.boundary = new_boundary
         self.current_point = None
+        self._press = None
         self._selected = None
         self._refresh_plot()
         self._update_boundary_list()
+        if changed and self.on_boundary_changed is not None:
+            self.on_boundary_changed()
 
     def _remove_vertices(self, indices):
         doomed = set(indices)
@@ -1049,11 +1129,13 @@ class BoundaryFrame(ttk.Frame):
         if self.holes:
             self._notify_holes()
         self.drawing = [func(x, y) for x, y in self.drawing]
+        self._drawing_redo = [func(x, y) for x, y in self._drawing_redo]
         if self.breaklines:
             self.breaklines = [Breakline([(*func(x, y), z) for x, y, z in line.vertices], name=line.name)
                                for line in self.breaklines]
             self._notify_breaklines()
         self.current_point = None
+        self._press = None
         self._view = None
         self._update_boundary_list()
         try:
@@ -1063,14 +1145,38 @@ class BoundaryFrame(ttk.Frame):
 
     def shutdown(self):
         """断开画布事件并释放嵌入式绘图资源。"""
+        if self._closing:
+            return
+        self._closing = True
         for connection_id in getattr(self, "_canvas_connection_ids", []):
-            self.canvas.mpl_disconnect(connection_id)
+            try:
+                self.canvas.mpl_disconnect(connection_id)
+            except Exception:
+                pass
         self._canvas_connection_ids = []
-        self.plotter.close()
-        try:
-            self.canvas.get_tk_widget().destroy()
-        except tk.TclError:
-            pass
+        if hasattr(self, "plotter"):
+            try:
+                self.plotter.close()
+            except Exception:
+                pass
+        if hasattr(self, "canvas"):
+            try:
+                from gui.view3d_window import cancel_idle_draw
+                cancel_idle_draw(self.canvas)
+            except Exception:
+                pass
+        if hasattr(self, "canvas"):
+            try:
+                widget = self.canvas.get_tk_widget()
+                if widget.winfo_exists():
+                    widget.destroy()
+            except tk.TclError:
+                pass
+        self.on_boundary_set = lambda *_args: None
+        self.on_breaklines_changed = None
+        self.on_holes_changed = None
+        self.on_boundary_changed = None
+        self.notify = lambda _message: None
 
     def _create_auto_boundary(self):
         if not self.points:
@@ -1085,6 +1191,9 @@ class BoundaryFrame(ttk.Frame):
 
     def _create_outline_boundary(self):
         """沿测点外轮廓生成边界；“最长边”留空时按测点疏密自动取值并填回输入框。"""
+        if not self.points:
+            messagebox.showwarning("提示", "请先导入测量点")
+            return
         from core.outline import outline_with_edge
 
         text = self.outline_edge_var.get().strip()
@@ -1092,6 +1201,9 @@ class BoundaryFrame(ttk.Frame):
             max_edge = float(text) if text else None
         except ValueError:
             messagebox.showwarning("沿测点外轮廓生成", "“最长边”请填数字（米）。\n留空由程序按测点疏密取值，填 0 不收缩（凸包）。")
+            return
+        if max_edge is not None and (not math.isfinite(max_edge) or max_edge < 0):
+            messagebox.showwarning("沿测点外轮廓生成", "“最长边”请填非负数字（米）。\n留空由程序按测点疏密取值，填 0 不收缩（凸包）。")
             return
         try:
             ring, used_edge = outline_with_edge([(point.x, point.y) for point in self.points], max_edge)
@@ -1124,29 +1236,52 @@ class BoundaryFrame(ttk.Frame):
         )
 
     def _undo_last_point(self):
-        """撤销上一步修改（加点、移动、删点、导入、生成都算一步）。"""
-        if self.target_var.get() == TARGET_HOLE:
+        """撤销上一步修改（按当前绘制目标隔离：边界、挖空区、特征线互不误伤）。"""
+        target = self.target_var.get()
+        if target == TARGET_BREAKLINE:
+            if self.drawing:
+                self._drawing_redo.append(self.drawing.pop())
+                del self._drawing_redo[:-HISTORY_LIMIT]
+                self.current_point = None
+                self._press = None
+                self._refresh_plot()
+            return
+        if target == TARGET_HOLE:
             if self._hole_history:
                 self._hole_redo.append(list(self.drawing_hole))
+                del self._hole_redo[:-HISTORY_LIMIT]
                 self._apply_hole(self._hole_history.pop(), remember=False)
             elif self.drawing_hole:
-                self._apply_hole(self.drawing_hole[:-1])
+                self._hole_redo.append(list(self.drawing_hole))
+                del self._hole_redo[:-HISTORY_LIMIT]
+                self._apply_hole(self.drawing_hole[:-1], remember=False)
             return
         if not self._history:
             return
         self._redo.append(list(self.boundary))
+        del self._redo[:-HISTORY_LIMIT]
         self._restore(self._history.pop())
 
     def _redo_last(self):
-        """重做刚撤销的那一步。"""
-        if self.target_var.get() == TARGET_HOLE:
+        """重做刚撤销的那一步（按当前绘制目标隔离）。"""
+        target = self.target_var.get()
+        if target == TARGET_BREAKLINE:
+            if self._drawing_redo:
+                self.drawing.append(self._drawing_redo.pop())
+                self.current_point = None
+                self._press = None
+                self._refresh_plot()
+            return
+        if target == TARGET_HOLE:
             if self._hole_redo:
                 self._hole_history.append(list(self.drawing_hole))
+                del self._hole_history[:-HISTORY_LIMIT]
                 self._apply_hole(self._hole_redo.pop(), remember=False)
             return
         if not self._redo:
             return
         self._history.append(list(self.boundary))
+        del self._history[:-HISTORY_LIMIT]
         self._restore(self._redo.pop())
 
     def _untangle(self):
@@ -1173,10 +1308,12 @@ class BoundaryFrame(ttk.Frame):
         else:
             selection = self.tree_boundary.selection()
             row = selection[0] if selection else ""
-        if not row:
+        if not row or not row.isdigit():
             return
         index = int(row)
         target = self._target()
+        if index < 0 or index >= len(target):
+            return
         x, y = target[index]
         answer = simpledialog.askstring(
             "修改边界点", f"第 {index + 1} 点的新坐标（X, Y），或填一个测点点号：",
@@ -1250,7 +1387,7 @@ class BoundaryFrame(ttk.Frame):
             else:
                 from utils.boundary_io import write_boundary_csv
                 write_boundary_csv(filepath, self.boundary, self.points)
-        except OSError as error:
+        except Exception as error:
             messagebox.showerror("导出边界", f"导出失败: {error}")
             return
         self.notify(f"边界已导出：{filepath}")
@@ -1352,8 +1489,12 @@ class BoundaryFrame(ttk.Frame):
         self.backdrop_check.configure(state="normal" if lines else "disabled")
 
     def _backdrop_overlaps_points(self) -> bool:
+        if not len(self._backdrop_xy) or not self.points:
+            return True
         low, high = self._backdrop_xy.min(axis=0), self._backdrop_xy.max(axis=0)
         self._ensure_point_cache()
+        if not len(self._point_xy):
+            return True
         plow, phigh = self._point_xy.min(axis=0), self._point_xy.max(axis=0)
         return bool(np.all(low <= phigh) and np.all(plow <= high))
 
@@ -1412,11 +1553,16 @@ class BoundaryFrame(ttk.Frame):
         if not selection:
             self.notify("先在列表里或图上选中要删除的边界点")
             return
-        self._remove_vertices([int(item) for item in selection])
+        indices = [int(item) for item in selection if item.isdigit()]
+        if indices:
+            self._remove_vertices(indices)
 
     def _confirm_boundary(self):
         if not self._boundary_is_valid():
-            messagebox.showwarning("提示", "边界至少需要 3 个不重复点，且边线不能交叉。可使用“撤销”或“理顺顺序”修正。")
+            messagebox.showwarning(
+                "提示",
+                "边界无效：至少需要 3 个不重复且不共线的有限坐标点，且边线不能交叉。可使用“撤销”或“理顺顺序”修正。",
+            )
             return
         if not self._overlaps_points() and not messagebox.askokcancel(
             "边界与测点不重叠",
@@ -1425,6 +1571,8 @@ class BoundaryFrame(ttk.Frame):
             "可在数据导入页点击“X/Y 互换”。\n\n仍要使用这个边界吗？",
         ):
             return
+        if len(self.drawing) >= 2:
+            self._finish_drawing()
         if self.drawing_hole and not self._finish_hole():
             return
         try:
@@ -1444,8 +1592,11 @@ class BoundaryFrame(ttk.Frame):
         self._redo = []
         self._selected = None
         self._view = None
-        self._refresh_plot()
-        self._update_boundary_list()
+        try:
+            self._refresh_plot()
+            self._update_boundary_list()
+        except tk.TclError:
+            pass
 
 
 def ask_layers(parent, layers: dict) -> Optional[List[str]]:

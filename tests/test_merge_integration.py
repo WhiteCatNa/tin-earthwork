@@ -99,6 +99,7 @@ def _load_gui(app):
     return app.calc_frame, lines
 
 
+@pytest.mark.gui
 def test_combined_project_round_trip_and_new_setting_dirty_tracking(main_window, tmp_path, monkeypatch):
     for name in ("showinfo", "showwarning", "showerror"):
         monkeypatch.setattr(f"tkinter.messagebox.{name}", lambda *a, **k: "ok")
@@ -138,6 +139,7 @@ def test_combined_project_round_trip_and_new_setting_dirty_tracking(main_window,
         assert app.title().startswith("* "), name
 
 
+@pytest.mark.gui
 def test_new_theme_preserves_save_notification_restore_and_step_navigation(main_window, tmp_path, monkeypatch):
     from gui.theme import COLORS
 

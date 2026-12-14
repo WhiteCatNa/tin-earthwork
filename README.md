@@ -11,7 +11,9 @@
   - **BRIO + Hilbert 4 趟 LSD 基数排序 O(N) 构网、单趟平铺哈希去重与 `std::thread` 8 线程零二次拷贝并行算量**：实测 `1,000` 测点 **`~0.89 ms`**、`10,201` 测点（`20,000` 面片）**`~3.86 ms`**、`100,489` 测点（`317×317`，`199,712` 面片）**`~34.65 ms`**、`250,000` 测点（`500×500`，`498,002` 面片）**`~82.49 ms`**、**`499,849` 测点（`707×707`，`996,872` 三角面片）真实端到端全流程 `add_points + build_tin + calculate_volumes` 仅 `~189.07 ms`**；`20,164` 点 `O(N log N)` `outline_from_points` 凹包外轮廓提取仅 **`~8.93 ms`**；SPFA 最小费用最大流土方调配 `< 0.06 ms`。
   - **双 O(1) CSR 空间网格索引 + 惰性网格 + 2D 视锥裁剪 + 3D LOD**：`TinSurface` 惰性 CSR 网格消除未插值大规模构网冗余开销，`TriangleSpatialIndex`（加速 **> 1,900×**）与 `PointSpatialIndex` OSNAP 捕捉加速（加速 **> 1,400×**）配合 2D 视锥世界包围盒快速剔除与 3D 视口跨度自适应 LOD，保障超大规模地形交互流畅。
 - **v3.x ~ v11.x 学术论文级成品、百万面引擎与全地形工程矩阵**（见 [cpp/ITERATION_GOAL.md](cpp/ITERATION_GOAL.md) ~ [cpp/ITERATION_GOAL_V11.md](cpp/ITERATION_GOAL_V11.md)、[docs/paper_technical_report.md](docs/paper_technical_report.md) 与 [docs/cpp_iteration_log.md](docs/cpp_iteration_log.md)）：
-  - **自适应 FMA Double-Double 精确几何谓词与多线程强扩展**（`v11.1`）：`robust_orient2d` / `robust_incircle_ccw` 采用 Shewchuk 误差界快速过滤与 106-bit Dekker Double-Double 无误差补偿算术，在 7-8 位 CGCS2000 大坐标近共线/近共圆微扰下保证精确求号；新增 `set_num_threads(N)` 控核接口，1–8 线程算量误差 `0.000000 m³` 且 4 线程在 500k 规模体积积分核实测加速 **7.13×**。
+  - **自适应 FMA Double-Double 精确几何谓词、退化统计与多线程强扩展**（`v11.1`）：`robust_orient2d` / `robust_incircle_ccw` 采用 Shewchuk 误差界快速过滤与 106-bit Dekker Double-Double 无误差补偿算术，内置轴对齐共圆快路径，在 7-8 位 CGCS2000 大坐标近共线/近共圆微扰下保证精确求号；提供 `PredicateStats`（`get_predicate_stats` / `reset_predicate_stats`）实时观测谓词调用与 Double-Double 降级次数（同步输出至 CLI `--json`、`--paper-bench` 及“关于”弹窗）；新增 `set_num_threads(N)` 控核接口，1–8 线程算量误差 `0.000000 m³` 且 4 线程在 500k 规模体积积分核实测加速 **7.13×**。
+  - **解析雅可比与 IDW 边口耦合 / 空间相关不确定度传播**（`analyze_jacobian_uncertainty` / `--sigma-z` / `--corr-len`）：基于逐三角面解析偏导 $\partial V/\partial z_i$ 自动识别边界 IDW 加密插值点并构建耦合敏感度向量，支持垂直测误差 $\sigma_z$、指数核空间相关长度 $L$ 与基准系统漂移方差传播，输出 95% 置信区间及 Top-K 高敏测点（已集成至 UI AI 页签与 CLI `--json`）。
+  - **精确凹边界/挖空裁剪平行横断面、棱柱体公式与超薄层零线加固**（`run_sections_ex` / `--sections` / `--azimuth` / `--prismoidal`）：支持任意推进方位角平行断面精准裁剪、平均断面法与棱柱体公式 $V=\frac{L}{6}(A_1+4A_m+A_2)$ 切换、铁路绝对里程整桩号锚定与反向推进；加固 0–20 mm 超薄整平层零线插值 `std::clamp` 守恒及 NaN/Inf/超大坐标/亚毫米近重合点输入防御。
   - **论文出版级矢量图 (SVG 1.1) 与可复现论文实验工具链**（`EXP_SVG` / `--svg` / `--paper-bench` / `tools/run_paper_experiments.py`，`v11.2`–`v11.3`）：原生导出含 5×5 坐标网刻度、连续高差色标、虚线零填挖线、洪水岸线、多级挡墙与调配流向箭头的白底 SVG 1.1 总图；`run_paper_experiments.py` 自动驱动 C++20 引擎生成 `docs/paper_artifacts/` 下 Fig.1–6 矢量插图、LaTeX `booktabs` 三线表（`paper_tables.tex`）及 [技术参考报告](docs/paper_technical_report.md)；新增 macOS `.app` 一键打包脚本 `cpp/build_macos_app.sh`（输出至 `dist/TIN土方工作站.app`）与 7 个预置科研工程示范场景。
   - **洪水淹没演进、水深四档风险区与 3D/2D 岸线渲染**（`FLOOD` / `--flood`，`v10.2`–`v10.4`）：基于逐三角面四档淹没水位解析积分核算淹没面积、淹没水容积、4 档水深风险分级（`<0.5m` / `0.5~1.5m` / `1.5~3.0m` / `>=3.0m`）与零水深岸线轮廓提取（`~0.23 ms`）；支持 3D 半透明蓝靛水面、2D 四档水深叠层、Tab 6 水位滑块联动与风险带悬停探针（HTML 第 21 节）。
   - **协方差主轴分期分区施工排产与累计 S 曲线**（`PHASING` / `EXP_PHASING` / `--phasing` / `phasing.csv`，`v10.2`–`v10.4`）：按场地坐标协方差主轴投影等面积切分分期施工区（`K=2..6`），核算各期挖填/调配工期与累计 S 曲线进度百分比及现金流（`~0.08 ms`），支持 UTF-8 BOM `export_phasing_csv` 导出及 Tab 6 分组柱线交互 S 曲线图（HTML 第 22 节）。
@@ -40,7 +42,7 @@
   - **分裂共形显著性 LoD / 保精度点云抽稀 / 排水积水检查 / 17 档标高敏感性曲线**（`SIGNIF` / `THIN` / `DRAIN` / `SENSITIVITY`）。
 - **跨平台构建、九榜目标评测（`v3.0` ~ `v11.0` 全部 100/100）、独立 `.app` 打包与论文实验复现**：
   ```bash
-  # macOS / Linux（运行 58 项核心单测 + 无头 UI 回归 + AI 基准 + CLI 冒烟，同步输出 v3.0~v11.0 九榜评分）
+  # macOS / Linux（运行 61 项核心单测 + 无头 UI 回归 + AI 基准 + CLI 冒烟，同步输出 v3.0~v11.0 九榜评分）
   python3 tools/eval_cpp_goal.py
 
   # 一键运行论文对比实验并生成 Fig.1-6 SVG 矢量插图、LaTeX 三线表与技术参考报告
@@ -52,6 +54,9 @@
 
   # 独立无头批处理 CLI 示例（含论文矢量 SVG、洪水、分期、钻孔、管沟及全格式导出）
   ./cpp/build/tin_earthwork_cli --input test_data_1000.xlsx --balance --strata --bishop --stormwater --carbon --storage --pad --stakeout --trench --progress --stockpile --solar --flood --phasing --borehole --svg --out-dir ./out_scholar --json
+
+  # 解析雅可比空间相关不确定度（--sigma-z / --corr-len）与棱柱体平行横断面（--sections / --azimuth / --prismoidal）CLI 示例
+  ./cpp/build/tin_earthwork_cli --input test_data_1000.xlsx --balance --sigma-z 0.03 --corr-len 15 --sections 20 --azimuth 15 --prismoidal --out-dir ./out_scholar --svg --json
 
   # 地址/未定义行为消毒器 (ASan + UBSan) 全量审计
   cmake -S cpp -B cpp/build_asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
@@ -330,4 +335,4 @@ python tests/gui_stress_test.py
 
 ---
 
-上海上铁建筑工程（集团）有限公司
+安徽铁建工程有限公司 蒋志伟

@@ -1,13 +1,16 @@
 """
 主窗口和数据导入页面
 """
+import math
 import os
+import queue
+import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import pandas as pd
-from typing import List, Optional, Callable
+from typing import List, Optional, Callable, Union
 from core.calculator import SurveyPoint
-from gui.theme import COLORS
+from gui.theme import COLORS, font
 from gui.widgets import WrappingButtonRow, fixed_request_box
 from gui.terrain_dialog import ask_dxf_options, ask_las_options
 from utils import terrain_import
@@ -34,6 +37,47 @@ NOT_USED = "（不使用）"
 COMPACT_BUTTON = -8
 
 
+_VIRTUAL_SOURCES = frozenset({"工程测点", "手工录入", "表格数据", "导入数据"})
+
+
+def _normalize_source(source: Optional[Union[str, os.PathLike]]) -> Optional[str]:
+    if source is None:
+        return None
+    if isinstance(source, (str, bytes, os.PathLike)):
+        return os.fsdecode(source)
+    return str(source)
+
+
+def _empty_issues() -> dict:
+    return {
+        "missing_values": [],
+        "duplicate_coords": [],
+        "duplicate_ids": [],
+        "coord_outliers": [],
+        "elevation_outliers": [],
+        "format_errors": [],
+    }
+
+
+def _clone_issues(issues: Optional[dict]) -> dict:
+    base = _empty_issues()
+    if not issues:
+        return base
+    for key in base:
+        base[key] = list(issues.get(key) or [])
+    for key, val in issues.items():
+        if key not in base and isinstance(val, list):
+            base[key] = list(val)
+    return base
+
+
+def _clone_points(points: List[SurveyPoint]) -> List[SurveyPoint]:
+    return [
+        SurveyPoint(p.id, p.x, p.y, p.z, p.design_z, p.delta_z, p.has_design_z)
+        for p in points
+    ]
+
+
 class DataImportFrame(ttk.Frame):
     """数据导入与检查页面"""
     
@@ -47,12 +91,224 @@ class DataImportFrame(ttk.Frame):
         self.points: List[SurveyPoint] = []
         self.raw_df: Optional[pd.DataFrame] = None
         self.column_mapping = {}
+        self.loaded_source: Optional[str] = None
+        self._import_state: str = "idle"
+        self._pending_source: Optional[str] = None
+        self._last_error: Optional[str] = None
+        self._import_generation: int = 0
+        self._last_issues: dict = _empty_issues()
+        self._import_skipped_issues: dict = {"format_errors": [], "missing_values": []}
+        self._candidate_unconfirmed: bool = False
+        self._committed_backup: Optional[dict] = None
+        self._syncing_file_var: bool = False
+        self._import_queue: queue.Queue = queue.Queue()
+        self._import_poll_after_id: Optional[str] = None
+        self._import_thread: Optional[threading.Thread] = None
         self._edit_entry = None
         self._mapping_editor = None
+        self._closing = False
+        self._importing = False
         self.ask_dxf_options = ask_dxf_options     # 可替换（测试中直接给出选项）
         self.ask_las_options = ask_las_options
 
         self._create_widgets()
+
+    def _cancel_import_poll(self) -> None:
+        if self._import_poll_after_id is not None:
+            try:
+                self.after_cancel(self._import_poll_after_id)
+            except tk.TclError:
+                pass
+            self._import_poll_after_id = None
+
+    def _schedule_import_poll(self) -> None:
+        if self._closing or self._import_poll_after_id is not None:
+            return
+        try:
+            self._import_poll_after_id = self.after(20, self._poll_import_queue)
+        except tk.TclError:
+            self._import_poll_after_id = None
+
+    def _poll_import_queue(self) -> None:
+        self._import_poll_after_id = None
+        if self._closing:
+            return
+        while True:
+            try:
+                item = self._import_queue.get_nowait()
+            except queue.Empty:
+                break
+            kind = item[0]
+            if kind == "ok":
+                _, gen, src, points, issues, raw_df = item
+                self._on_import_complete(points, issues, raw_df, gen=gen, source_path=src)
+            elif kind == "err":
+                _, gen, src, message = item
+                self._on_import_error(message, gen=gen, source_path=src)
+        thread_alive = self._import_thread is not None and self._import_thread.is_alive()
+        if not thread_alive:
+            self._import_thread = None
+        if not self._closing and (self._importing or thread_alive):
+            self._schedule_import_poll()
+
+    def shutdown(self) -> None:
+        """停止导入状态、取消主线程轮询、等待后台线程收敛并清理内联编辑器。"""
+        self._closing = True
+        self._import_generation += 1
+        self._importing = False
+        self._cancel_import_poll()
+        thread = self._import_thread
+        if thread is not None and thread is not threading.current_thread() and thread.is_alive():
+            thread.join(timeout=1.5)
+        self._import_thread = None
+        self._import_queue = queue.Queue()
+        self._destroy_edit_entry()
+        self._destroy_mapping_editor()
+        if self.progress_bar is not None:
+            try:
+                self.progress_bar.stop()
+            except tk.TclError:
+                pass
+
+    @staticmethod
+    def _is_file_source(source: Optional[Union[str, os.PathLike]]) -> bool:
+        norm = _normalize_source(source)
+        return bool(norm) and norm not in _VIRTUAL_SOURCES
+
+    @classmethod
+    def _display_source(cls, source: Optional[Union[str, os.PathLike]]) -> str:
+        norm = _normalize_source(source)
+        if not norm:
+            return ""
+        if cls._is_file_source(norm) and (os.sep in norm or "/" in norm or "\\" in norm):
+            return os.path.basename(norm) or norm
+        return norm
+
+    def _set_file_var(self, value: Optional[Union[str, os.PathLike]]) -> None:
+        self._syncing_file_var = True
+        try:
+            self.file_var.set(_normalize_source(value) or "")
+        finally:
+            self._syncing_file_var = False
+
+    def _snapshot_current_data(self) -> Optional[dict]:
+        if not self.points:
+            return None
+        return {
+            "points": _clone_points(self.points),
+            "raw_df": self.raw_df.copy() if self.raw_df is not None else None,
+            "column_mapping": dict(self.column_mapping),
+            "loaded_source": _normalize_source(self.loaded_source),
+            "last_issues": _clone_issues(self._last_issues),
+            "skipped_issues": {
+                "format_errors": list(self._import_skipped_issues.get("format_errors") or []),
+                "missing_values": list(self._import_skipped_issues.get("missing_values") or []),
+            },
+        }
+
+    def mark_committed(self) -> None:
+        """将当前导入页数据标记为已确认提交，并刷新已确认工程快照。"""
+        self._candidate_unconfirmed = False
+        self._committed_backup = self._snapshot_current_data()
+        self._sync_action_states()
+        if not self._importing and self._import_state not in ("loading", "error") and not self.has_unimported_path_change():
+            self._update_issues(self._last_issues)
+            self._update_stats()
+
+    def has_unimported_path_change(self) -> bool:
+        """路径输入框被手工改为另一路径但尚未点“导入”时返回 True。"""
+        if not self.points or self._importing or self._import_state in ("loading", "error"):
+            return False
+        typed = self.file_var.get().strip()
+        if not typed:
+            return False
+        expected = _normalize_source(self.loaded_source) if self._is_file_source(self.loaded_source) else ""
+        if not expected:
+            return True
+        return os.path.normpath(typed) != os.path.normpath(expected)
+
+    def _on_file_var_changed(self, *_args) -> None:
+        if self._closing or self._syncing_file_var:
+            return
+        if self._importing or self._import_state in ("loading", "error"):
+            return
+        self._sync_action_states()
+        if self.has_unimported_path_change():
+            typed_label = self._display_source(self.file_var.get().strip())
+            loaded_label = self._display_source(self.loaded_source) or "原数据"
+            self._show_error_banner(
+                "文件路径已修改但尚未导入",
+                f"输入框路径已改为「{typed_label}」，但尚未执行导入；当前表格仍为原数据"
+                f"（真实来源：{loaded_label}，共 {len(self.points)} 点）。\n"
+                "请点击“导入”载入新文件，或点击“恢复原数据”还原路径后再继续。",
+                show_restore=True,
+            )
+        else:
+            self._update_issues(self._last_issues)
+
+    def _skipped_row_messages(self) -> List[str]:
+        msgs: List[str] = []
+        for key in ("format_errors", "missing_values"):
+            for item in self._import_skipped_issues.get(key) or ():
+                if item not in msgs:
+                    msgs.append(item)
+            for item in self._last_issues.get(key) or ():
+                if item not in msgs:
+                    msgs.append(item)
+        return msgs
+
+    def _sync_action_states(self) -> None:
+        loading = self._importing or self._import_state == "loading"
+        blocked = loading or self._import_state == "error" or self.has_unimported_path_change()
+        btn_state = "disabled" if blocked else "normal"
+        for btn_name in ("confirm_btn", "apply_map_btn", "auto_map_btn"):
+            btn = getattr(self, btn_name, None)
+            if btn is not None:
+                try:
+                    btn.config(state=btn_state)
+                except tk.TclError:
+                    pass
+        browse_btn = getattr(self, "browse_btn", None)
+        if browse_btn is not None:
+            try:
+                browse_btn.config(state="disabled" if loading else "normal")
+            except tk.TclError:
+                pass
+        file_entry = getattr(self, "file_entry", None)
+        if file_entry is not None:
+            try:
+                file_entry.config(state="readonly" if loading else "normal")
+            except tk.TclError:
+                pass
+
+    def _guard_mutable(self, action: str = "修改测点") -> bool:
+        if self._importing or self._import_state == "loading":
+            messagebox.showwarning("正在导入", f"新文件正在导入中，暂不可{action}，请等待导入完成。")
+            return False
+        if self._import_state == "error":
+            messagebox.showwarning(
+                "导入失败状态",
+                f"最近一次导入失败，请先重新导入有效文件或点击“恢复原数据”后再{action}。",
+            )
+            return False
+        if self.has_unimported_path_change():
+            typed_label = self._display_source(self.file_var.get().strip())
+            loaded_label = self._display_source(self.loaded_source) or "原数据"
+            messagebox.showwarning(
+                "文件路径已修改但尚未导入",
+                f"输入框路径已改为「{typed_label}」，但尚未执行导入（当前数据仍来自：{loaded_label}）。\n"
+                f"请先点击“导入”或点击“恢复原数据”后再{action}。",
+            )
+            return False
+        return True
+
+    def _require_mutable_state(self, action: str = "修改测点") -> None:
+        if self._importing or self._import_state == "loading":
+            raise RuntimeError(f"正在导入新文件，暂不可{action}")
+        if self._import_state == "error":
+            raise RuntimeError(f"最近一次导入失败，请先重新导入有效文件或恢复原数据后再{action}")
+        if self.has_unimported_path_change():
+            raise RuntimeError(f"文件路径已修改但尚未导入，请先导入或恢复原数据后再{action}")
         
     def _create_widgets(self):
         # 左侧：文件操作和列映射
@@ -65,10 +321,12 @@ class DataImportFrame(ttk.Frame):
 
         ttk.Label(self.file_frame, text="数据文件:").pack(side=tk.LEFT)
         self.file_var = tk.StringVar()
-        file_entry = ttk.Entry(self.file_frame, textvariable=self.file_var, width=20)
-        file_entry.pack(side=tk.LEFT, padx=8, fill=tk.X, expand=True)
-        file_entry.bind("<Return>", lambda _event: self._import_file())
-        ttk.Button(self.file_frame, text="浏览...", width=COMPACT_BUTTON, command=self._browse_file).pack(side=tk.LEFT)
+        self.file_var.trace_add("write", self._on_file_var_changed)
+        self.file_entry = ttk.Entry(self.file_frame, textvariable=self.file_var, width=20)
+        self.file_entry.pack(side=tk.LEFT, padx=8, fill=tk.X, expand=True)
+        self.file_entry.bind("<Return>", lambda _event: self._import_file())
+        self.browse_btn = ttk.Button(self.file_frame, text="浏览...", width=COMPACT_BUTTON, command=self._browse_file)
+        self.browse_btn.pack(side=tk.LEFT)
         self.import_btn = ttk.Button(self.file_frame, text="导入", width=COMPACT_BUTTON, command=self._import_file,
                                      style="Accent.TButton")
         self.import_btn.pack(side=tk.LEFT, padx=(8, 0))
@@ -90,8 +348,10 @@ class DataImportFrame(ttk.Frame):
         # 映射编辑按钮放在表格右侧，省出一行高度
         map_btn_frame = ttk.Frame(self.mapping_body)
         map_btn_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
-        ttk.Button(map_btn_frame, text="应用映射", command=self._apply_mapping).pack(fill=tk.X)
-        ttk.Button(map_btn_frame, text="重置自动识别", command=self._auto_detect_mapping).pack(fill=tk.X, pady=(8, 0))
+        self.apply_map_btn = ttk.Button(map_btn_frame, text="应用映射", command=self._apply_mapping)
+        self.apply_map_btn.pack(fill=tk.X)
+        self.auto_map_btn = ttk.Button(map_btn_frame, text="重置自动识别", command=self._auto_detect_mapping)
+        self.auto_map_btn.pack(fill=tk.X, pady=(8, 0))
 
         # 表格放在固定请求尺寸的容器里：列宽被拉伸后不会反过来把左栏越撑越宽、挤没右栏
         map_box = fixed_request_box(self.mapping_body, width=320, height=1)
@@ -154,13 +414,82 @@ class DataImportFrame(ttk.Frame):
         # 右侧：数据检查结果
         right_frame = ttk.LabelFrame(self, text="数据质量检查", padding=12)
         right_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=(6, 10), pady=10)
+
+        # 内联错误/异常横幅：默认隐藏（0 px），导入失败或检出严重格式/缺失异常时即时展示，不阻塞界面
+        self.error_banner = tk.Frame(
+            right_frame,
+            bg=COLORS["error_bg"],
+            highlightthickness=1,
+            highlightbackground=COLORS["error_border"],
+            padx=10,
+            pady=8,
+        )
+        self.error_banner_title_var = tk.StringVar(value="")
+        self.error_banner_var = tk.StringVar(value="")
+        banner_head = tk.Frame(self.error_banner, bg=COLORS["error_bg"])
+        banner_head.pack(fill=tk.X)
+        tk.Label(
+            banner_head,
+            textvariable=self.error_banner_title_var,
+            bg=COLORS["error_bg"],
+            fg=COLORS["error"],
+            font=font(10, "bold"),
+            anchor=tk.W,
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._banner_close_btn = tk.Button(
+            banner_head,
+            text="×",
+            command=self._hide_error_banner,
+            bg=COLORS["error_bg"],
+            fg=COLORS["error"],
+            activebackground=COLORS["cut_bg"],
+            activeforeground=COLORS["error"],
+            font=font(10, "bold"),
+            borderwidth=0,
+            highlightthickness=0,
+            cursor="hand2",
+            padx=4,
+            pady=0,
+        )
+        self._banner_close_btn.pack(side=tk.RIGHT)
+        self.restore_btn = tk.Button(
+            banner_head,
+            text="恢复原数据",
+            command=self.restore_previous_data,
+            bg=COLORS["surface"],
+            fg=COLORS["accent"],
+            activebackground=COLORS["accent_soft"],
+            activeforeground=COLORS["accent"],
+            font=font(9, "bold"),
+            relief="solid",
+            borderwidth=1,
+            highlightthickness=0,
+            cursor="hand2",
+            padx=8,
+            pady=1,
+        )
+        self.error_banner_label = tk.Label(
+            self.error_banner,
+            textvariable=self.error_banner_var,
+            bg=COLORS["error_bg"],
+            fg=COLORS["ink"],
+            font=font(10),
+            justify=tk.LEFT,
+            anchor=tk.W,
+            wraplength=360,
+        )
+        self.error_banner_label.pack(fill=tk.X, pady=(4, 0))
+        self.error_banner.bind(
+            "<Configure>",
+            lambda event: self.error_banner_label.configure(wraplength=max(event.width - 24, 160)),
+        )
         
         # 底部按钮和统计信息先 pack（side=BOTTOM），窗口偏矮时由检查列表收缩，按钮不被挤掉
         # 窗口较窄时两个按钮上下排列（主按钮在上），不会被挤掉
         btn_frame = WrappingButtonRow(right_frame, align="right", gap=8)
         btn_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(4, 0))
         btn_frame.add("导出检查报告", self._export_issues)
-        btn_frame.add("确认无误，进入下一步", self._confirm_points, style="Accent.TButton")
+        self.confirm_btn = btn_frame.add("确认无误，进入下一步", self._confirm_points, style="Accent.TButton")
 
         # 统计信息（大地坐标时一行放不下，按宽度自动换行）
         stats_frame = ttk.Frame(right_frame)
@@ -172,7 +501,7 @@ class DataImportFrame(ttk.Frame):
         stats_label.bind("<Configure>", lambda event: stats_label.configure(wraplength=max(event.width - 6, 40)))
 
         # 检查结果列表
-        issues_box = fixed_request_box(right_frame, width=260, height=240)
+        self._issues_box = issues_box = fixed_request_box(right_frame, width=260, height=240)
         issues_box.pack(fill=tk.BOTH, expand=True)
         self.tree_issues = ttk.Treeview(issues_box, columns=('type', 'detail'), show='headings', height=20)
         self.tree_issues.heading('type', text='检查项')
@@ -182,6 +511,9 @@ class DataImportFrame(ttk.Frame):
         self.tree_issues.pack(fill=tk.BOTH, expand=True)
 
     def _browse_file(self):
+        if self._closing or self._importing or self._import_state == "loading":
+            messagebox.showwarning("正在导入", "当前文件正在导入中，请等待导入完成后再选择新文件。")
+            return
         filepath = filedialog.askopenfilename(
             title="选择测量数据文件",
             filetypes=[("所有支持格式", "*.xlsx *.xls *.csv *.txt *.dat *.dxf *.las"),
@@ -192,11 +524,13 @@ class DataImportFrame(ttk.Frame):
                       ("LAS 点云", "*.las")]
         )
         if filepath:
-            self.file_var.set(filepath)
+            self._set_file_var(filepath)
             self._import_file()  # 选好文件直接导入，省去再点一次“导入”
 
     def _import_file(self):
-        filepath = self.file_var.get()
+        if self._closing or self._importing:
+            return
+        filepath = self.file_var.get().strip()
         if not filepath:
             messagebox.showwarning("提示", "请先选择文件")
             return
@@ -205,27 +539,41 @@ class DataImportFrame(ttk.Frame):
             self._import_terrain(filepath, suffix)
             return
 
-        # 禁用按钮，显示进度条
+        # 递增代数令牌，屏蔽任何乱序过期异步回调；加载中锁定“进入下一步”与列映射按钮
+        self._import_generation += 1
+        gen = self._import_generation
+        self._importing = True
+        self._import_state = "loading"
+        self._pending_source = filepath
+        self._last_error = None
         self.import_btn.config(state='disabled', text="导入中...")
+        self._sync_action_states()
         if self.progress_bar is None:
             self.progress_bar = ttk.Progressbar(self.file_frame, mode='indeterminate', length=120)
             self.progress_bar.pack(side=tk.LEFT, padx=5)
         self.progress_bar.start(10)
 
+        import_queue = self._import_queue
+
         def import_worker():
+            # 后台线程严禁直接调用任何 Tk API（避免 Python 3.13/Linux 下 main loop 异常丢回调），
+            # 仅投递纯 Python 元组到线程安全队列，由主线程 _poll_import_queue 排空并分发。
             try:
                 points, issues, raw_df = DataImporter.import_file(filepath)
-                self.after(0, lambda: self._on_import_complete(points, issues, raw_df))
+                import_queue.put(("ok", gen, filepath, points, issues, raw_df))
             except Exception as error:
-                # 异常变量在 except 块结束后即被删除，先取出文字再交给主线程
-                message = str(error)
-                self.after(0, lambda: self._on_import_error(message))
+                import_queue.put(("err", gen, filepath, str(error)))
 
-        import threading
-        threading.Thread(target=import_worker, daemon=True).start()
+        self._import_thread = threading.Thread(target=import_worker, daemon=True)
+        self._import_thread.start()
+        self._schedule_import_poll()
 
-    def _import_terrain(self, filepath: str, suffix: str):
+    def _import_terrain(self, filepath: Union[str, os.PathLike], suffix: str):
         """地形图 DXF 或 LAS 点云：先读取、选择选项，再取点。"""
+        filepath = _normalize_source(filepath) or ""
+        self._import_generation += 1
+        gen = self._import_generation
+        prev_file = _normalize_source(self.loaded_source) if self._is_file_source(self.loaded_source) else ""
         try:
             if suffix == ".dxf":
                 data = terrain_import.scan_dxf_terrain(filepath)
@@ -236,9 +584,14 @@ class DataImportFrame(ttk.Frame):
                 data = terrain_import.read_las(filepath)
                 options = self.ask_las_options(self, data)
         except Exception as error:
-            messagebox.showerror("错误", f"导入失败: {error}")
+            self._on_import_error(str(error), gen=gen, source_path=filepath)
             return
         if options is None:
+            # 用户取消选项对话框：属正常取消，保留原数据且不进入 error 态
+            self._set_file_var(prev_file)
+            self._sync_action_states()
+            self._update_issues(self._last_issues)
+            self._update_stats()
             return
         try:
             if suffix == ".dxf":
@@ -249,13 +602,20 @@ class DataImportFrame(ttk.Frame):
                 self.config(cursor="watch")
                 self.update_idletasks()
                 points = terrain_import.cloud_points(data, *options)
-        except ValueError as error:
-            messagebox.showerror("错误", f"导入失败: {error}")
+        except Exception as error:
+            self._on_import_error(str(error), gen=gen, source_path=filepath)
             return
         finally:
-            self.config(cursor="")
+            try:
+                self.config(cursor="")
+            except tk.TclError:
+                pass
         issues = DataValidator.validate_points(points)
-        self._on_import_complete(points, issues, terrain_import.points_frame(points), quiet=True)
+        self._on_import_complete(
+            points, issues, terrain_import.points_frame(points), quiet=True, gen=gen, source_path=filepath
+        )
+        if self._import_state == "error":
+            return
         message = f"导入完成，共 {len(points)} 个测量点"
         if built is None and len(options) > 3 and options[1] == terrain_import.THIN_ADAPTIVE:
             message += (f"\n\n保精度抽稀：保留点云中 {len(points) / max(data.count, 1):.2%} 的点，"
@@ -269,27 +629,186 @@ class DataImportFrame(ttk.Frame):
         else:
             messagebox.showinfo("成功", message)
 
-    def _on_import_complete(self, points, issues, raw_df, quiet: bool = False):
+    def _on_import_complete(self, points, issues, raw_df, quiet: bool = False, *,
+                            gen: Optional[int] = None,
+                            source_path: Optional[Union[str, os.PathLike]] = None):
         """导入完成，回主线程更新 UI"""
+        if gen is not None and gen != self._import_generation:
+            return
+        if self._closing:
+            self._importing = False
+            return
+        resolved_source = (
+            _normalize_source(source_path)
+            or _normalize_source(self._pending_source)
+            or self.file_var.get().strip()
+            or _normalize_source(self.loaded_source)
+            or "导入数据"
+        )
+        # 新文件解析出 0 个有效点时按导入失败处理：绝不清空已加载的旧工程/原数据
+        if not points:
+            fmt_errs = list((issues or {}).get("format_errors") or [])
+            detail = "；".join(fmt_errs[:2]) if fmt_errs else "未解析出任何有效测点（请检查必需列 X / Y / 高程）"
+            self._on_import_error(detail, gen=gen, source_path=resolved_source)
+            return
+
+        self._importing = False
         if self.progress_bar is not None:
             self.progress_bar.stop()
             self.progress_bar.pack_forget()
         self.import_btn.config(state='normal', text="导入")
 
+        # 若当前是已确认工程，先完整克隆快照再进入候选未确认态，防止未确认预览编辑污染原工程
+        if not self._candidate_unconfirmed and self.points:
+            self._committed_backup = self._snapshot_current_data()
+
         self.points = points
         self.raw_df = raw_df
+        self.loaded_source = resolved_source
+        self._pending_source = None
+        self._last_error = None
+        self._import_state = "loaded"
+        self._candidate_unconfirmed = True
+        cloned = _clone_issues(issues)
+        self._import_skipped_issues = {
+            "format_errors": list(cloned["format_errors"]),
+            "missing_values": list(cloned["missing_values"]),
+        }
+        self._last_issues = cloned
+        # 强制将路径输入框同步为本次实际落地的来源路径，防止在途篡改残留不一致路径
+        self._set_file_var(self.loaded_source if self._is_file_source(self.loaded_source) else "")
+        self._sync_action_states()
         self._update_mapping_display()
         self._update_preview()
-        self._update_issues(issues)
+        self._update_issues(cloned)
         self._update_stats()
         if not quiet:
-            self.notify(f"导入完成，共 {len(self.points)} 个测量点 - 核对检查结果后点“确认无误，进入下一步”")
+            src_name = self._display_source(self.loaded_source)
+            self.notify(f"导入完成（{src_name}），共 {len(self.points)} 个测量点 - 核对检查结果后点“确认无误，进入下一步”")
 
-    def _on_import_error(self, error_msg):
-        """导入失败，回主线程显示错误"""
-        self.progress_bar.stop()
-        self.progress_bar.pack_forget()
+    def _show_error_banner(self, title: str, detail: str, *, show_restore: bool = False) -> None:
+        self.error_banner_title_var.set(f"⚠ {title}")
+        self.error_banner_var.set(detail)
+        if show_restore:
+            if self._banner_close_btn.winfo_manager():
+                self._banner_close_btn.pack_forget()
+            if not self.restore_btn.winfo_manager():
+                self.restore_btn.pack(side=tk.RIGHT, padx=(6, 0))
+        else:
+            if self.restore_btn.winfo_manager():
+                self.restore_btn.pack_forget()
+            if not self._banner_close_btn.winfo_manager():
+                self._banner_close_btn.pack(side=tk.RIGHT)
+        if not self.error_banner.winfo_manager():
+            self.error_banner.pack(side=tk.TOP, fill=tk.X, pady=(0, 8), before=self._issues_box)
+
+    def _hide_error_banner(self) -> None:
+        if self.restore_btn.winfo_manager():
+            self.restore_btn.pack_forget()
+        if self.error_banner.winfo_manager():
+            self.error_banner.pack_forget()
+        self.error_banner_title_var.set("")
+        self.error_banner_var.set("")
+
+    def restore_previous_data(self) -> bool:
+        """恢复原数据：
+        1. 导入失败态或输入框路径已修改未导入时，还原路径并退出阻断态，切回当前有效数据；
+        2. 处于未确认候选预览态且存在已确认工程备份时，放弃候选预览并完整恢复已确认原工程。
+        """
+        if self._importing or self._import_state == "loading":
+            return False
+        if self._import_state == "error" or self.has_unimported_path_change():
+            if not self.points:
+                return False
+            self._set_file_var(self.loaded_source if self._is_file_source(self.loaded_source) else "")
+            self._pending_source = None
+            self._last_error = None
+            self._import_state = "loaded"
+            self._sync_action_states()
+            self._update_issues(self._last_issues)
+            self._update_stats()
+            src_name = self._display_source(self.loaded_source) or "原数据"
+            self.notify(f"已恢复原数据（来源：{src_name}，共 {len(self.points)} 个测量点）")
+            return True
+
+        if self._candidate_unconfirmed and self._committed_backup is not None:
+            backup = self._committed_backup
+            self.points = _clone_points(backup["points"])
+            self.raw_df = backup["raw_df"].copy() if backup["raw_df"] is not None else None
+            self.column_mapping = dict(backup["column_mapping"])
+            self.loaded_source = backup["loaded_source"]
+            self._last_issues = _clone_issues(backup["last_issues"])
+            self._import_skipped_issues = {
+                "format_errors": list(backup["skipped_issues"].get("format_errors") or []),
+                "missing_values": list(backup["skipped_issues"].get("missing_values") or []),
+            }
+            self._pending_source = None
+            self._last_error = None
+            self._candidate_unconfirmed = False
+            self._import_state = "loaded" if self.points else "idle"
+            self._set_file_var(self.loaded_source if self._is_file_source(self.loaded_source) else "")
+            self._sync_action_states()
+            self._update_mapping_display(self.column_mapping if self.raw_df is not None else None)
+            self._update_preview()
+            self._update_issues(self._last_issues)
+            self._update_stats()
+            src_name = self._display_source(self.loaded_source) or "原工程数据"
+            self.notify(f"已放弃未确认预览并恢复原工程数据（来源：{src_name}，共 {len(self.points)} 个测量点）")
+            return True
+
+        return False
+
+    def _on_import_error(self, error_msg, *, gen: Optional[int] = None,
+                         source_path: Optional[Union[str, os.PathLike]] = None):
+        """导入失败，回主线程显示内联错误横幅、保全原数据并锁定进入下一步"""
+        if gen is not None and gen != self._import_generation:
+            return
+        self._importing = False
+        if self._closing:
+            return
+        if self.progress_bar is not None:
+            self.progress_bar.stop()
+            self.progress_bar.pack_forget()
         self.import_btn.config(state='normal', text="导入")
+
+        failed_src = (
+            _normalize_source(source_path)
+            or _normalize_source(self._pending_source)
+            or self.file_var.get().strip()
+            or "目标文件"
+        )
+        failed_label = self._display_source(failed_src)
+        self._pending_source = failed_src
+        self._last_error = str(error_msg)
+        self._import_state = "error"
+        # 绝不清空 self.points / self.raw_df / self.column_mapping / self.loaded_source / self._last_issues
+        self._sync_action_states()
+
+        self.tree_issues.delete(*self.tree_issues.get_children())
+        self.tree_issues.insert('', 'end', values=('导入错误', f"{failed_label}: {error_msg}"), tags=('err',))
+        if self.points:
+            loaded_label = self._display_source(self.loaded_source) or "原数据"
+            self._show_error_banner(
+                "导入失败 — 已保全原数据",
+                f"文件「{failed_label}」导入失败：{error_msg}\n"
+                f"已保全原数据（真实来源：{loaded_label}，共 {len(self.points)} 点），"
+                f"已暂停进入下一步；请重新导入有效文件或点击“恢复原数据”。",
+                show_restore=True,
+            )
+            self.tree_issues.insert(
+                '', 'end',
+                values=('原数据已保全', f"当前仍为 {loaded_label}（共 {len(self.points)} 点），点击“恢复原数据”可继续使用"),
+                tags=('warn',),
+            )
+            self.stats_var.set(
+                f"导入失败（{failed_label}）  |  已保全原数据（来源: {loaded_label}，{len(self.points)} 点）"
+            )
+        else:
+            self._show_error_banner("数据导入失败", f"文件「{failed_label}」导入失败：{error_msg}", show_restore=False)
+            self.stats_var.set("导入失败 — 请检查文件格式与必需列（X / Y / 高程）")
+        self.tree_issues.tag_configure('err', foreground=COLORS['error'], background=COLORS['error_bg'])
+        self.tree_issues.tag_configure('warn', foreground=COLORS['zero'])
+        self.notify(f"导入失败（{failed_label}）：{error_msg}")
         messagebox.showerror("错误", f"导入失败: {error_msg}")
             
     def _update_mapping_display(self, mapping: Optional[dict] = None):
@@ -297,6 +816,8 @@ class DataImportFrame(ttk.Frame):
         self._destroy_mapping_editor()
         self.tree_map.delete(*self.tree_map.get_children())
         if self.raw_df is None:
+            self.column_mapping = {}
+            self.mapping_summary_var.set("已载入工程测点" if self.points else "尚未导入数据")
             return
         if mapping is None:
             mapping = DataImporter.complete_column_mapping(
@@ -327,6 +848,8 @@ class DataImportFrame(ttk.Frame):
         self.set_mapping_expanded(not self.mapping_body.winfo_manager())
 
     def _auto_detect_mapping(self):
+        if not self._guard_mutable("重置列映射"):
+            return
         self._update_mapping_display()
 
     def _destroy_mapping_editor(self):
@@ -339,7 +862,7 @@ class DataImportFrame(ttk.Frame):
 
     def _on_mapping_double_click(self, event):
         """双击“源列名”弹出下拉框，从原始表格的列中选择。"""
-        if self.raw_df is None:
+        if self.raw_df is None or not self._guard_mutable("修改列映射"):
             return
         target = self.tree_map.identify_row(event.y)
         if not target or self.tree_map.identify_column(event.x) != "#2":
@@ -379,6 +902,8 @@ class DataImportFrame(ttk.Frame):
 
     def _apply_mapping(self):
         """应用当前映射重新解析数据"""
+        if not self._guard_mutable("应用列映射"):
+            return
         if self.raw_df is None:
             return
         mapping = dict(self.column_mapping)
@@ -391,21 +916,67 @@ class DataImportFrame(ttk.Frame):
             messagebox.showwarning("提示", "X、Y、实测高程不能选同一列")
             return
 
-        self.points, format_errors = DataImporter.points_from_dataframe(self.raw_df, mapping)
-        issues = DataValidator.validate_points(self.points)
+        try:
+            new_points, format_errors = DataImporter.points_from_dataframe(self.raw_df, mapping)
+        except Exception as error:
+            messagebox.showerror("错误", f"应用映射失败: {error}")
+            return
+        # 若此前是已确认工程，先保存原快照再进入候选未确认态，未点确认前绝不覆盖已确认工程
+        if not self._candidate_unconfirmed and self.points:
+            self._committed_backup = self._snapshot_current_data()
+        self.points = new_points
+        issues = DataValidator.validate_points(self.points) if self.points else _empty_issues()
         issues["format_errors"].extend(format_errors)
+        # 重读整张原始表后，按新解析结果刷新跳行记录（改对列映射后旧格式错误自然消除）
+        cloned = _clone_issues(issues)
+        self._import_skipped_issues = {
+            "format_errors": list(format_errors),
+            "missing_values": list(cloned["missing_values"]),
+        }
+        self._last_issues = cloned
+        if self.loaded_source is None:
+            self.loaded_source = self.file_var.get().strip() or "表格数据"
+        self._import_state = "loaded" if self.points else "idle"
+        self._candidate_unconfirmed = True
+        self._sync_action_states()
         self._update_preview()
-        self._update_issues(issues)
+        self._update_issues(cloned)
         self._update_stats()
-        self.notify(f"映射应用完成，共 {len(self.points)} 个有效点")
+        self.notify(f"映射应用完成，共 {len(self.points)} 个有效点（待确认进入下一步）")
 
-    def load_points(self, points: List[SurveyPoint]) -> None:
-        """直接载入测点（打开工程时使用），刷新表格、检查结果和统计。"""
-        self.points = points
+    def load_points(self, points: List[SurveyPoint],
+                    source: Optional[Union[str, os.PathLike]] = None) -> None:
+        """直接载入测点（打开工程或脚本加载时使用），递增代数令牌屏蔽在途旧异步导入并同步路径栏。"""
+        self._import_generation += 1
+        self._importing = False
+        self._pending_source = None
+        self._last_error = None
+        if self.progress_bar is not None:
+            try:
+                self.progress_bar.stop()
+                self.progress_bar.pack_forget()
+            except tk.TclError:
+                pass
+        try:
+            self.import_btn.config(state='normal', text="导入")
+        except tk.TclError:
+            pass
+
+        self.points = _clone_points(points)
         self.raw_df = None
+        norm_source = _normalize_source(source)
+        self.loaded_source = norm_source if norm_source is not None else ("工程测点" if points else None)
+        self._import_state = "loaded" if points else "idle"
+        self._candidate_unconfirmed = False
+        self._import_skipped_issues = {"format_errors": [], "missing_values": []}
+        self._set_file_var(self.loaded_source if self._is_file_source(self.loaded_source) else "")
         self._update_mapping_display()
         self._update_preview()
-        self._update_issues(DataValidator.validate_points(points))
+        issues = DataValidator.validate_points(self.points) if self.points else _empty_issues()
+        self._last_issues = _clone_issues(issues)
+        self._committed_backup = self._snapshot_current_data()
+        self._sync_action_states()
+        self._update_issues(self._last_issues)
         self._update_stats()
 
     def _update_preview(self):
@@ -436,32 +1007,46 @@ class DataImportFrame(ttk.Frame):
                 self.tree_preview.tag_configure('info', foreground=COLORS['dim'])
 
     def _refresh_after_edit(self, kind: str = "edit", dx: float = 0.0, dy: float = 0.0, dz: float = 0.0):
-        issues = DataValidator.validate_points(self.points) if self.points else {
-            "missing_values": [], "duplicate_coords": [], "duplicate_ids": [],
-            "coord_outliers": [], "elevation_outliers": [], "format_errors": [],
-        }
+        if self.loaded_source is None and self.points:
+            self.loaded_source = "手工录入"
+        issues = DataValidator.validate_points(self.points) if self.points else _empty_issues()
+        # 持久合并导入读取阶段跳过的格式/缺失异常：编辑其他有效点绝不掩盖原跳行提示
+        for key in ("format_errors", "missing_values"):
+            merged = list(self._import_skipped_issues.get(key) or [])
+            for item in issues.get(key) or []:
+                if item not in merged:
+                    merged.append(item)
+            issues[key] = merged
+        self._last_issues = _clone_issues(issues)
+        if not self._candidate_unconfirmed:
+            self._committed_backup = self._snapshot_current_data()
         self._update_preview()
-        self._update_issues(issues)
+        self._update_issues(self._last_issues)
         self._update_stats()
-        if self.on_points_mutated:
+        # 候选未确认态下的编辑严格隔离在导入页，绝不同步覆盖已确认工程的测点/边界/孔/算量结果
+        if self.on_points_mutated and not self._candidate_unconfirmed:
             self.on_points_mutated(kind, dx, dy, dz)
 
     def add_survey_point(self, point: SurveyPoint) -> SurveyPoint:
+        self._require_mutable_state("添加测点")
         append_survey_point(self.points, point)
         self._refresh_after_edit("edit")
         return point
 
     def delete_survey_point_at(self, index: int) -> SurveyPoint:
+        self._require_mutable_state("删除测点")
         removed = remove_survey_point_at(self.points, index)
         self._refresh_after_edit("edit")
         return removed
 
     def update_survey_point_at(self, index: int, **changes) -> SurveyPoint:
+        self._require_mutable_state("修改测点")
         updated = mutate_survey_point(self.points, index, **changes)
         self._refresh_after_edit("edit")
         return updated
 
     def apply_coordinate_offset(self, dx: float, dy: float, dz: float) -> None:
+        self._require_mutable_state("平移坐标")
         if not self.points:
             raise ValueError("没有可平移的测量点")
         offset_survey_data(self.points, dx, dy, dz)
@@ -476,6 +1061,8 @@ class DataImportFrame(ttk.Frame):
             self._edit_entry = None
 
     def _on_preview_double_click(self, event):
+        if not self._guard_mutable("编辑测点"):
+            return
         if self.tree_preview.identify("region", event.x, event.y) != "cell":
             return
         item = self.tree_preview.identify_row(event.y)
@@ -487,6 +1074,8 @@ class DataImportFrame(ttk.Frame):
             return
         col_index = int(column.replace("#", "")) - 1
         columns = list(self.tree_preview["columns"])
+        if col_index < 0 or col_index >= len(columns):
+            return
         field = columns[col_index]
         self._destroy_edit_entry()
         x, y, width, height = bbox
@@ -504,7 +1093,7 @@ class DataImportFrame(ttk.Frame):
             self._destroy_edit_entry()
             try:
                 self._commit_cell_edit(int(item), field, text)
-            except (ValueError, IndexError) as error:
+            except (ValueError, IndexError, RuntimeError) as error:
                 messagebox.showerror("错误", str(error))
 
         def cancel(_event=None):
@@ -514,22 +1103,31 @@ class DataImportFrame(ttk.Frame):
         entry.bind("<FocusOut>", commit)
         entry.bind("<Escape>", cancel)
 
+    @staticmethod
+    def _parse_finite_float(text: str, label: str = "数值") -> float:
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError(f"{label}必须是有限数字")
+        return value
+
     def _commit_cell_edit(self, index: int, field: str, text: str):
         if field == "点号":
             self.update_survey_point_at(index, point_id=text)
         elif field == "X坐标":
-            self.update_survey_point_at(index, x=float(text))
+            self.update_survey_point_at(index, x=self._parse_finite_float(text, "X坐标"))
         elif field == "Y坐标":
-            self.update_survey_point_at(index, y=float(text))
+            self.update_survey_point_at(index, y=self._parse_finite_float(text, "Y坐标"))
         elif field == "实测高程":
-            self.update_survey_point_at(index, z=float(text))
+            self.update_survey_point_at(index, z=self._parse_finite_float(text, "实测高程"))
         elif field == "设计高程":
             if text == "":
                 self.update_survey_point_at(index, clear_design_z=True)
             else:
-                self.update_survey_point_at(index, design_z=float(text))
+                self.update_survey_point_at(index, design_z=self._parse_finite_float(text, "设计高程"))
 
     def _add_point_dialog(self):
+        if not self._guard_mutable("添加测点"):
+            return
         if self.points:
             last = self.points[-1]
             default = SurveyPoint(id=f"P{len(self.points) + 1}", x=last.x, y=last.y, z=last.z)
@@ -552,12 +1150,12 @@ class DataImportFrame(ttk.Frame):
             try:
                 self.add_survey_point(SurveyPoint(
                     id=values["点号"].get().strip(),
-                    x=float(values["X"].get()),
-                    y=float(values["Y"].get()),
-                    z=float(values["Z"].get()),
+                    x=self._parse_finite_float(values["X"].get(), "X坐标"),
+                    y=self._parse_finite_float(values["Y"].get(), "Y坐标"),
+                    z=self._parse_finite_float(values["Z"].get(), "高程"),
                 ))
                 dialog.destroy()
-            except ValueError as error:
+            except (ValueError, RuntimeError) as error:
                 messagebox.showerror("错误", f"无法添加测点: {error}")
 
         ttk.Button(dialog, text="确定", command=save, style="Accent.TButton").grid(
@@ -565,6 +1163,8 @@ class DataImportFrame(ttk.Frame):
         )
 
     def _delete_selected(self):
+        if not self._guard_mutable("删除测点"):
+            return
         selection = self.tree_preview.selection()
         if not selection:
             messagebox.showwarning("提示", "请先选中要删除的测点")
@@ -602,26 +1202,35 @@ class DataImportFrame(ttk.Frame):
         messagebox.showwarning("提示", f"没有点号 {target}")
 
     def _apply_offset_clicked(self):
+        if not self._guard_mutable("平移坐标"):
+            return
         try:
-            dx = float(self.dx_var.get() or 0)
-            dy = float(self.dy_var.get() or 0)
-            dz = float(self.dz_var.get() or 0)
+            dx = self._parse_finite_float(self.dx_var.get().strip() or "0", "ΔX")
+            dy = self._parse_finite_float(self.dy_var.get().strip() or "0", "ΔY")
+            dz = self._parse_finite_float(self.dz_var.get().strip() or "0", "ΔZ")
         except ValueError:
-            messagebox.showerror("错误", "平移量必须是数字")
+            messagebox.showerror("错误", "平移量必须是有限数字")
             return
         if not self.points:
             messagebox.showwarning("提示", "请先导入测量点")
             return
-        self.apply_coordinate_offset(dx, dy, dz)
+        try:
+            self.apply_coordinate_offset(dx, dy, dz)
+        except (ValueError, RuntimeError) as error:
+            messagebox.showerror("错误", str(error))
+            return
         self.notify(f"已平移 ΔX={dx}  ΔY={dy}  ΔZ={dz}")
 
     def swap_xy(self) -> None:
+        self._require_mutable_state("互换 X/Y 坐标")
         if not self.points:
             raise ValueError("没有可互换的测量点")
         swap_survey_xy(self.points)
         self._refresh_after_edit("swap")
 
     def _swap_xy_clicked(self):
+        if not self._guard_mutable("互换 X/Y 坐标"):
+            return
         if not self.points:
             messagebox.showwarning("提示", "请先导入测量点")
             return
@@ -632,22 +1241,52 @@ class DataImportFrame(ttk.Frame):
         """更新检查结果"""
         self.tree_issues.delete(*self.tree_issues.get_children())
         total = 0
+        critical = 0
         for key, items in issues.items():
             if items:
+                tag = 'err' if key in ('format_errors', 'missing_values') else 'warn'
                 for item in items:
-                    self.tree_issues.insert('', 'end', values=(ISSUE_NAMES.get(key, key), item))
+                    self.tree_issues.insert('', 'end', values=(ISSUE_NAMES.get(key, key), item), tags=(tag,))
                 total += len(items)
-                
+                if tag == 'err':
+                    critical += len(items)
+
         if total == 0:
             self.tree_issues.insert('', 'end', values=('✓ 通过', '未发现异常数据'), tags=('ok',))
+            self._hide_error_banner()
+        elif critical > 0:
+            can_restore = self._candidate_unconfirmed and self._committed_backup is not None
+            suffix = (
+                "（当前为预览待确认态，尚未覆盖原工程；可修正重导，或点击“恢复原数据”放弃本次预览。）"
+                if can_restore
+                else "请核对下方检查表、修正源文件或重设列映射后重新导入。"
+            )
+            self._show_error_banner(
+                "读取时跳过了部分记录",
+                f"共检出 {total} 条数据质量问题（其中跳过/格式缺失异常 {critical} 条），{suffix}",
+                show_restore=can_restore,
+            )
+        else:
+            self._hide_error_banner()
         self.tree_issues.tag_configure('ok', foreground=COLORS['fill'])
+        self.tree_issues.tag_configure('err', foreground=COLORS['error'], background=COLORS['error_bg'])
+        self.tree_issues.tag_configure('warn', foreground=COLORS['zero'])
         
     def _update_stats(self):
         if self.points:
             xs = [p.x for p in self.points]
             ys = [p.y for p in self.points]
             zs = [p.z for p in self.points]
+            src_name = self._display_source(self.loaded_source)
+            if self._candidate_unconfirmed and self._committed_backup is not None:
+                cand_tag = "（预览待确认，未覆盖原工程）"
+            elif self._candidate_unconfirmed:
+                cand_tag = "（待确认）"
+            else:
+                cand_tag = ""
+            src_prefix = f"来源: {src_name}{cand_tag}  |  " if src_name else ""
             self.stats_var.set(
+                f"{src_prefix}"
                 f"点数: {len(self.points)}  |  "
                 f"X范围: {min(xs):.2f}~{max(xs):.2f}  |  "
                 f"Y范围: {min(ys):.2f}~{max(ys):.2f}  |  "
@@ -662,12 +1301,60 @@ class DataImportFrame(ttk.Frame):
             self.stats_var.set("无数据")
             
     def _confirm_points(self):
+        if self._importing or self._import_state == "loading":
+            messagebox.showwarning("正在导入", "新文件正在导入中，请等待导入完成后再进入下一步。")
+            return
+        if self._import_state == "error":
+            failed_name = self._display_source(self._pending_source or self.file_var.get().strip()) or "目标文件"
+            loaded_name = self._display_source(self.loaded_source) or "原数据"
+            if self.points:
+                messagebox.showwarning(
+                    "导入失败，已阻止进入下一步",
+                    f"文件「{failed_name}」导入失败，当前仍保留原数据（来源：{loaded_name}，共 {len(self.points)} 点）。\n\n"
+                    "请重新导入有效文件，或先点击“恢复原数据”明确切回原数据后再继续。",
+                )
+            else:
+                messagebox.showwarning("导入失败", f"文件「{failed_name}」导入失败，请先导入有效的测量数据文件。")
+            return
+        if self.has_unimported_path_change():
+            typed_name = self._display_source(self.file_var.get().strip())
+            loaded_name = self._display_source(self.loaded_source) or "原数据"
+            messagebox.showwarning(
+                "文件路径已修改但尚未导入",
+                f"路径输入框已改为「{typed_name}」但尚未执行导入；当前表格数据仍来自「{loaded_name}」（共 {len(self.points)} 点）。\n\n"
+                "请先点击“导入”载入新文件，或点击“恢复原数据”还原路径后再进入下一步。",
+            )
+            return
         if not self.points:
             messagebox.showwarning("提示", "没有有效数据")
             return
+        # 仅在导入/解析阶段发生跳过记录（format_errors / missing_values）时显式要求用户知情确认；
+        # 一般离群值与重复提示不弹窗锁死，保持正常流程顺畅。
+        skipped = self._skipped_row_messages()
+        if skipped:
+            src_name = self._display_source(self.loaded_source) or "当前数据"
+            preview = "\n".join(f"• {msg}" for msg in skipped[:8])
+            if len(skipped) > 8:
+                preview += f"\n• ……等共 {len(skipped)} 条异常记录"
+            proceed = messagebox.askyesno(
+                "读取时跳过了部分记录",
+                f"「{src_name}」在读取时跳过了 {len(skipped)} 条记录：\n\n"
+                f"{preview}\n\n"
+                f"当前保留有效测点 {len(self.points)} 个。选择“否”可返回修正源文件或列映射后重导；\n"
+                "是否明确知情并沿用剩余有效测点进入下一步？",
+            )
+            if not proceed:
+                self.notify("已返回检查页，请修正源文件或列映射后重新导入")
+                return
         self.on_points_loaded(self.points)
+        if not self._importing and self._import_state not in ("loading", "error") and not self.has_unimported_path_change():
+            self.mark_committed()
         
     def _export_issues(self):
+        children = self.tree_issues.get_children()
+        if not children:
+            messagebox.showwarning("提示", "暂无检查结果可导出")
+            return
         filepath = filedialog.asksaveasfilename(
             title="导出检查报告",
             defaultextension=".txt",
@@ -678,9 +1365,10 @@ class DataImportFrame(ttk.Frame):
                 with open(filepath, 'w', encoding='utf-8') as f:
                     f.write("数据质量检查报告\n")
                     f.write("="*50 + "\n\n")
-                    for item in self.tree_issues.get_children():
+                    for item in children:
                         vals = self.tree_issues.item(item)['values']
-                        f.write(f"[{vals[0]}] {vals[1]}\n")
+                        if len(vals) >= 2:
+                            f.write(f"[{vals[0]}] {vals[1]}\n")
                 self.notify(f"检查报告已导出：{filepath}")
             except Exception as e:
                 messagebox.showerror("错误", f"导出失败: {e}")

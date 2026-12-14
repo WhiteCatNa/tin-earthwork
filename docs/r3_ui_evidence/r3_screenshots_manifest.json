@@ -1,0 +1,60 @@
+{
+  "display": ":100",
+  "screenshots": {
+    "main": {
+      "file": "/content/r3_ui_evidence/r3_ui_main.png",
+      "bytes": 145501,
+      "width": 1360,
+      "height": 840,
+      "mean_rgb": 244.7,
+      "std_rgb": 31.51,
+      "method": "libX11.XGetImage",
+      "dataset": {
+        "source": "test_data_1000.xlsx",
+        "path": "/content/tin-earthwork/test_data_1000.xlsx",
+        "sha256_16": "419a182ad885e3ca",
+        "count": 1000,
+        "issue_count": 3
+      }
+    },
+    "import_error": {
+      "file": "/content/r3_ui_evidence/r3_ui_import_error.png",
+      "bytes": 180816,
+      "width": 1360,
+      "height": 840,
+      "mean_rgb": 242.81,
+      "std_rgb": 33.8,
+      "method": "libX11.XGetImage",
+      "hard_error_verified": "文件读取失败: 文件为空",
+      "issues_detected": {
+        "duplicate_coords": 1,
+        "duplicate_ids": 1,
+        "format_errors": 3
+      }
+    },
+    "results": {
+      "file": "/content/r3_ui_evidence/r3_ui_results.png",
+      "bytes": 480711,
+      "width": 1360,
+      "height": 840,
+      "mean_rgb": 230.56,
+      "std_rgb": 52.51,
+      "method": "libX11.XGetImage",
+      "dataset": {
+        "source": "test_data_1000.xlsx",
+        "path": "/content/tin-earthwork/test_data_1000.xlsx",
+        "sha256_16": "419a182ad885e3ca",
+        "count": 1000,
+        "issue_count": 3
+      },
+      "result_summary": {
+        "total_cut_m3": 3569.367,
+        "total_fill_m3": 3876.404,
+        "net_volume_m3": -307.037,
+        "computed_area_m2": 30016.077,
+        "triangle_count": 1984,
+        "mixed_triangle_count": 1154
+      }
+    }
+  }
+}

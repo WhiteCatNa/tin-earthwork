@@ -1,0 +1,692 @@
+=== WAVE 2 PYTHON FIX RETEST (COLAB tin-opt-test) ===
+TimestampUTC : 2026-12-13T03:04:53.127116+00:00
+
+==================== Step 1: Non-GUI Full Pytest (-m 'not gui') ====================
+>>> $ /usr/bin/python3 -m pytest -q -rs -m not gui --ignore=tests/gui_stress_test.py --ignore=tests/test_boundary_editor.py --ignore=tests/test_calculation_frame.py --ignore=tests/test_gui_breaklines.py --ignore=tests/test_gui_flow.py --ignore=tests/test_gui_v20.py --ignore=tests/test_gui_v21.py --ignore=tests/test_gui_v22.py --ignore=tests/test_layout.py --ignore=tests/test_theme.py --ignore=tests/test_window_fixture.py
+........................................................................ [ 17%]
+........................................................................ [ 34%]
+........................................................................ [ 51%]
+........................................................................ [ 69%]
+........................................................................ [ 86%]
+.............FFF.F......FF.FF.F..F...F....F..FF.........s                [100%]
+=================================== FAILURES ===================================
+________ test_dedup_across_half_mm_boundary_diagonal_and_range_conflict ________
+
+    def test_dedup_across_half_mm_boundary_diagonal_and_range_conflict():
+        # 1) 跨 0.5mm 取整边界（间距 0.02mm <= 1mm）：同高程合并并告警，不同高程抛冲突
+        p_base = [
+            SurveyPoint("B1", CGCS_OX + 10.0, CGCS_OY + 0.0, 50.0),
+            SurveyPoint("B2", CGCS_OX + 0.0, CGCS_OY + 10.0, 50.0),
+        ]
+        same_z = [
+            SurveyPoint("D1", CGCS_OX + 0.00049, CGCS_OY + 0.0, 50.0),
+            SurveyPoint("D2", CGCS_OX + 0.00051, CGCS_OY + 0.0, 50.0),
+        ] + p_base
+        c1 = TINEarthworkCalculator(49.0)
+        c1.add_points(same_z)
+        r1 = c1.run_full_calculation()
+>       assert r1.computed_area == pytest.approx(50.0, rel=1e-9)
+E       assert 49.99754998832941 == 50.0 ± 5.0e-08
+E         
+E         comparison failed
+E         Obtained: 49.99754998832941
+E         Expected: 50.0 ± 5.0e-08
+
+tests/test_wave1_calc_surf_adversarial.py:57: AssertionError
+_____ test_identical_inverted_holes_is_mixed_reset_and_cgcs2000_zero_chain _____
+
+    def test_identical_inverted_holes_is_mixed_reset_and_cgcs2000_zero_chain():
+        # 1) 两个完全相同的倒置三角形孔洞在局部与 CGCS2000 坐标均必拦截“重叠”
+        bnd = [(0.0, 0.0), (50.0, 0.0), (50.0, 50.0), (0.0, 50.0)]
+        inv_tri = [(10.0, 30.0), (30.0, 30.0), (20.0, 10.0)]
+        with pytest.raises(ValueError, match="重叠"):
+            check_holes(bnd, [inv_tri, list(inv_tri)])
+        bnd_cgcs = [(x + CGCS_OX, y + CGCS_OY) for x, y in bnd]
+        inv_cgcs = [(x + CGCS_OX, y + CGCS_OY) for x, y in inv_tri]
+        with pytest.raises(ValueError, match="重叠"):
+            check_holes(bnd_cgcs, [inv_cgcs, list(inv_cgcs)])
+    
+        # 2) 挖空区完全覆盖混合三角形的挖方侧后，tri.is_mixed 必须清零且 cut_volume == 0.0
+        pts = [
+            SurveyPoint("A", 0.0, 0.0, 1.0),
+            SurveyPoint("B", 10.0, 0.0, -1.0),
+            SurveyPoint("C", 0.0, 10.0, -1.0),
+        ]
+        # 挖方侧为三角形 {(0,0),(5,0),(0,5)}；用包含它的孔洞覆盖挖方区
+        calc = TINEarthworkCalculator(0.0)
+        calc.add_points(pts)
+        calc.set_holes([[(0.0, 0.0), (5.5, 0.0), (0.0, 5.5)]])
+        res = calc.run_full_calculation()
+        assert res.total_cut == pytest.approx(0.0, abs=1e-9)
+        assert res.total_fill > 0.0
+        for tri in res.triangles:
+            assert not tri.is_mixed
+            assert tri.cut_volume == pytest.approx(0.0, abs=1e-12)
+    
+        # 3) CGCS2000 大坐标下零填挖线连续成链不断裂
+        grid = [
+            SurveyPoint(f"Z{i}_{j}", CGCS_OX + i * 10.0, CGCS_OY + j * 10.0, 50.0 + 0.1 * (i * 10.0 - 20.0))
+            for i in range(5)
+            for j in range(5)
+        ]
+        cz = TINEarthworkCalculator(50.0)
+        cz.add_points(grid)
+        rz = cz.run_full_calculation()
+        segs = extract_zero_contour_segments(rz)
+        chains = chain_segments(segs)
+>       assert len(chains) == 1
+E       assert 0 == 1
+E        +  where 0 = len([])
+
+tests/test_wave1_calc_surf_adversarial.py:154: AssertionError
+_________ test_tin_surface_and_overlay_cgcs2000_degenerate_and_parity __________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7b9a8666de50>
+
+    def test_tin_surface_and_overlay_cgcs2000_degenerate_and_parity(monkeypatch):
+        # TinSurface: CGCS2000 + 未引用 NaN 脏点 + 共线零面积三角形
+        xy = np.array([
+            [CGCS_OX + 0.0, CGCS_OY + 0.0],
+            [CGCS_OX + 20.0, CGCS_OY + 0.0],
+            [CGCS_OX + 20.0, CGCS_OY + 20.0],
+            [CGCS_OX + 0.0, CGCS_OY + 20.0],
+            [CGCS_OX + 10.0, CGCS_OY + 0.0],     # 共线中点
+            [float("nan"), float("inf")],         # 未引用脏点
+        ], dtype=float)
+        z = np.array([50.0, 52.0, 54.0, 52.0, 51.0, float("nan")], dtype=float)
+        simplices = np.array([[0, 1, 2], [0, 2, 3], [0, 4, 1]], dtype=int)  # 第 3 个为零面积共线三角
+        surf = TinSurface(xy, simplices, {"z": z})
+        q = np.array([[CGCS_OX + 5.0, CGCS_OY + 10.0], [CGCS_OX + 15.0, CGCS_OY + 5.0]], dtype=float)
+        vals = surf.interpolate(q, "z")
+        expected = 50.0 + 0.1 * (q[:, 0] - CGCS_OX) + 0.1 * (q[:, 1] - CGCS_OY)
+        np.testing.assert_allclose(vals, expected, atol=1e-9)
+    
+        # clip_convex & overlay_triangulations CGCS2000 平移不变性 + 退化零面积跳过 + 串并行一致
+        t1_loc = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
+        t2_loc = [(2.0, 2.0), (12.0, 2.0), (2.0, 12.0)]
+        poly_loc = clip_convex(t1_loc, t2_loc)
+        poly_cgcs = clip_convex([(x + CGCS_OX, y + CGCS_OY) for x, y in t1_loc],
+                                [(x + CGCS_OX, y + CGCS_OY) for x, y in t2_loc])
+        assert len(poly_loc) == len(poly_cgcs) == 3
+    
+        tri_a = np.array([
+            [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0]],
+            [[0.0, 0.0], [20.0, 20.0], [0.0, 20.0]],
+            [[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]],  # 退化零面积
+        ], dtype=float)
+        tri_b = np.array([
+            [[5.0, 5.0], [25.0, 5.0], [25.0, 25.0]],
+            [[5.0, 5.0], [25.0, 25.0], [5.0, 25.0]],
+        ], dtype=float)
+        shift = np.array([CGCS_OX, CGCS_OY])
+    
+        monkeypatch.setenv(parallel.WORKERS_ENV, "1")
+        ov_loc = overlay_triangulations(tri_a, tri_b, area_tol=1e-12)
+        ov_cgcs_s = overlay_triangulations(tri_a + shift, tri_b + shift, area_tol=1e-12)
+>       assert len(ov_loc.indices_a) == len(ov_cgcs_s.indices_a)
+                   ^^^^^^^^^^^^^^^^
+E       AttributeError: 'OverlayCells' object has no attribute 'indices_a'
+
+tests/test_wave1_calc_surf_adversarial.py:217: AttributeError
+_____ test_balance_outlier_isolation_narrow_range_zero_area_and_validation _____
+
+    def test_balance_outlier_isolation_narrow_range_zero_area_and_validation():
+        # 1) 边界内平场 z=50 + 边界外极端离群点 z=5000：Ks'=1.15 与 Ks'=0.75 均应精准收敛到 50.0
+        pts = _grid(lambda x, y: 50.0, nx=5, ny=5, step=10.0)
+        pts.append(SurveyPoint("OUTLIER", 200.0, 200.0, 5000.0))
+        bnd = [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)]
+        calc = TINEarthworkCalculator(50.0)
+        calc.add_points(pts)
+        calc.set_boundary(bnd)
+        for compact in (0.75, 1.0, 1.15):
+            bal = balance_elevation(calc, SoilFactors(1.2, compact))
+            assert bal.elevation == pytest.approx(50.0, abs=1e-6)
+            assert bal.cut == pytest.approx(0.0, abs=1e-6)
+            assert bal.fill == pytest.approx(0.0, abs=1e-6)
+    
+        # 2) 极窄高差 (4500.0 ~ 4500.0 + 1e-7) 高海拔 + 多 Ks'
+        pts_hi = _grid(lambda x, y: 4500.0 + 1e-9 * x, nx=5, ny=5, step=25.0)
+        c_hi = TINEarthworkCalculator(4500.0)
+        c_hi.add_points(pts_hi)
+        for compact in (0.5, 1.0, 1.3):
+            bal_hi = balance_elevation(c_hi, SoilFactors(1.1, compact))
+            assert 4500.0 - 1e-6 <= bal_hi.elevation <= 4500.0 + 1e-6
+    
+        # 3) 边界完全脱离测点（零覆盖）必抛 ValueError
+        c_dis = TINEarthworkCalculator(50.0)
+        c_dis.add_points(_grid(lambda x, y: 50.0, nx=4, ny=4, step=10.0))
+        c_dis.set_boundary([(500.0, 500.0), (520.0, 500.0), (520.0, 520.0), (500.0, 520.0)])
+        with pytest.raises(ValueError):
+            balance_elevation(c_dis)
+    
+        # 4) 参数防呆：SoilFactors.from_dict(None)、bool、NaN 方量
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE ValueError
+
+tests/test_wave1_eng_opt_adversarial.py:68: Failed
+____________ test_cdt_extreme_constraints_and_breakline_validation _____________
+
+    def test_cdt_extreme_constraints_and_breakline_validation():
+        # 1) 两特征线在距各自端点 0.9*tol 处垂直相交（dist(a1,b1) > tol）：必须全部保留、无丢失、铺满凸包
+        tol = 1e-3
+        d = 0.9 * tol
+        xy = np.array([
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [0.0, 10.0],
+            [5.0 - d, 5.0],
+            [9.0, 5.0],
+            [5.0, 5.0 - d],
+            [5.0, 9.0],
+        ], dtype=float)
+        res = constrained_delaunay(xy, [(4, 5), (6, 7)], tol=tol)
+        assert res.constrained_edges <= _edges(res.simplices)
+        t = res.points[res.simplices]
+        areas = 0.5 * ((t[:, 1, 0] - t[:, 0, 0]) * (t[:, 2, 1] - t[:, 0, 1]) -
+                       (t[:, 1, 1] - t[:, 0, 1]) * (t[:, 2, 0] - t[:, 0, 0]))
+        assert (areas > 0).all()
+        assert areas.sum() == pytest.approx(ConvexHull(res.points).volume, rel=1e-9)
+    
+        # 2) 重叠/反向重复/顶边逆向凸包共线特征线 + 浅夹角 (1e-8 rad) 交叉特征线 + CGCS2000 极小 tol=1e-9
+        xy_shallow = np.array([
+            [CGCS_OX + 0.0, CGCS_OY + 0.0],
+            [CGCS_OX + 100.0, CGCS_OY + 0.0],
+            [CGCS_OX + 100.0, CGCS_OY + 100.0],
+            [CGCS_OX + 0.0, CGCS_OY + 100.0],
+            [CGCS_OX + 10.0, CGCS_OY + 50.0],
+            [CGCS_OX + 90.0, CGCS_OY + 50.0],
+            [CGCS_OX + 10.0, CGCS_OY + 50.0 - 4e-7],
+            [CGCS_OX + 90.0, CGCS_OY + 50.0 + 4e-7],
+            [CGCS_OX + 50.0, CGCS_OY + 100.0],
+        ], dtype=float)
+        res2 = constrained_delaunay(xy_shallow, [(4, 5), (5, 4), (6, 7), (2, 3)], tol=1e-9)
+        assert res2.constrained_edges <= _edges(res2.simplices)
+    
+        # 3) tol=0 非轴向共线测点
+        xy_diag = np.array([
+            [0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0],
+            [2.0, 2.0], [5.0, 5.0], [8.0, 8.0],
+        ], dtype=float)
+        res3 = constrained_delaunay(xy_diag, [(0, 2)], tol=0.0)
+        assert res3.constrained_edges <= _edges(res3.simplices)
+    
+        # 4) Breakline & Breakline.from_dict 拦截 NaN / Inf / bool / 非列表
+        for bad_verts in (
+            [(float("nan"), 0.0, None), (1.0, 0.0, None)],
+            [(0.0, float("inf"), None), (1.0, 0.0, None)],
+            [(True, 0.0, None), (1.0, 0.0, None)],
+            "not-a-list",
+        ):
+            with pytest.raises(ValueError):
+                Breakline(bad_verts)
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE ValueError
+
+tests/test_wave1_geom_cdt_adversarial.py:188: Failed
+__________ test_outline_tiny_scale_ccw_and_ns_corridor_boundary_check __________
+
+    def test_outline_tiny_scale_ccw_and_ns_corridor_boundary_check():
+        # 1) 极小尺度点集（1e-309 级）不触发 ZeroDivisionError
+        tiny_pts = [(0.0, 0.0), (1e-309, 0.0), (1e-309, 1e-309), (0.0, 1e-309)]
+        try:
+            out_tiny = outline_from_points(tiny_pts)
+            assert len(out_tiny) >= 3
+        except ValueError:
+            pass
+    
+        # 2) CCW 方向一致 + 缓曲线圆弧不坍缩
+        angles = np.linspace(0.0, 2.0 * math.pi, 36, endpoint=False)
+        circle_pts = [(50.0 + 30.0 * math.cos(a), 50.0 + 30.0 * math.sin(a)) for a in angles]
+        circle_pts.append((50.0, 50.0))
+        ring_c = outline_from_points(circle_pts, max_edge=10.0)
+        assert signed_area(np.array(ring_c)) > 0.0
+        assert len(ring_c) >= 18  # 缓曲线不被过度抽稀坍缩
+    
+        # 3) 200+ 顶点南北向狭长廊道 find_crossings / ring_self_intersects / rings_cross / untangle
+        ys = np.linspace(0.0, 2000.0, 105)
+        ns_ring = [(0.0, float(y)) for y in ys] + [(10.0, float(y)) for y in reversed(ys)]
+        assert not ring_self_intersects(ns_ring)
+        assert find_crossings(ns_ring) == []
+        # 交换一对相邻顶点制造局部交叉 -> find_crossings 精确检出，untangle 迅速解开
+        tangled = list(ns_ring)
+        tangled[50], tangled[51] = tangled[51], tangled[50]
+>       assert find_crossings(tangled)
+E       assert []
+E        +  where [] = find_crossings([(0.0, 0.0), (0.0, 19.23076923076923), (0.0, 38.46153846153846), (0.0, 57.69230769230769), (0.0, 76.92307692307692), (0.0, 96.15384615384615), ...])
+
+tests/test_wave1_geom_cdt_adversarial.py:223: AssertionError
+______ test_contours_saddle_noncrossing_micro_gap_cgcs2000_and_huge_range ______
+
+    def test_contours_saddle_noncrossing_micro_gap_cgcs2000_and_huge_range():
+        # 1) 4 路鞍点 z = 10 + 0.01*(x-50)*(y-50)：同高程折线绝不严格相交
+        pts_sad = _grid(lambda x, y: 10.0 + 0.01 * (x - 50.0) * (y - 50.0), nx=11, ny=11, step=10.0)
+        c_sad = TINEarthworkCalculator(10.0)
+        c_sad.add_points(pts_sad)
+        c_sad.run_full_calculation()
+        cs_sad = trace_contours(c_sad, 1.0)
+        lvl10 = [c.polyline for c in cs_sad.natural if abs(c.level - 10.0) < 1e-9]
+        assert lvl10
+        segs_10 = [(a, b) for poly in lvl10 for a, b in zip(poly, poly[1:])]
+        for i in range(len(segs_10)):
+            for j in range(i + 1, len(segs_10)):
+                a, b = segs_10[i]
+                c, d = segs_10[j]
+                if a in (c, d) or b in (c, d):
+                    continue
+                assert not segments_cross(a, b, c, d)
+    
+        # 2) 双峰在鞍点 (50, 50) 处精确相切于 level = 11.0：产出两条各自闭合环，不粘成 8 字环
+        def twin_peaks(x, y):
+            d1 = math.hypot(x - 25.0, y - 50.0)
+            d2 = math.hypot(x - 75.0, y - 50.0)
+            return 10.0 + max(0.0, 2.0 - d1 / 25.0) + max(0.0, 2.0 - d2 / 25.0)
+    
+        pts_tp = _grid(twin_peaks, nx=21, ny=21, step=5.0)
+        c_tp = TINEarthworkCalculator(10.0)
+        c_tp.add_points(pts_tp)
+        c_tp.run_full_calculation()
+        cs_tp = trace_contours(c_tp, 0.5)
+        rings_11 = [c.polyline for c in cs_tp.natural if abs(c.level - 11.0) < 1e-9]
+>       assert len(rings_11) == 2
+E       assert 1 == 2
+E        +  where 1 = len([[(80.7897759658508, 25.789775965850797), (85.0, 27.109269637174563), (86.9423677244335, 28.0576322755665), (90.0, 30.0), (92.67766952966369, 32.32233047033631), (95.0, 35.0), ...]])
+
+tests/test_wave1_grid_sec_adversarial.py:120: AssertionError
+___ test_sections_shared_edge_no_double_count_end_holes_and_sliver_cgcs2000 ____
+
+    def test_sections_shared_edge_no_double_count_end_holes_and_sliver_cgcs2000():
+        # 1) 共享边 + 非网格对齐孔洞 [20,40]x[25,45]，angle=0, spacing=5：station=20 无双计且 pieces 严格有序无重叠
+        bnd = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]
+        c1 = TINEarthworkCalculator(10.0)
+        c1.add_points(_grid(lambda x, y: 12.0, nx=11, ny=11, step=10.0))
+        c1.set_boundary(bnd)
+        c1.set_holes([[(20.0, 25.0), (40.0, 25.0), (40.0, 45.0), (20.0, 45.0)]])
+        tin1 = c1.run_full_calculation()
+        secs1 = run_sections(c1, tin1, spacing=5.0, angle=0.0)
+        for sec in secs1.sections:
+            for p_cur, p_nxt in zip(sec.pieces, sec.pieces[1:]):
+                assert p_cur.s1 <= p_nxt.s0 + 1e-12
+        at20 = next(s for s in secs1.sections if abs(s.station - 20.0) < 1e-6)
+        assert at20.width == pytest.approx(100.0, abs=1e-6)
+    
+        # 2) 端头覆盖型挖空区 [0,30]x[0,100]（或 [70,100]x[0,100]）：起止里程缩至有效区且体积精确 14000
+        for end_hole in ([(0.0, 0.0), (30.0, 0.0), (30.0, 100.0), (0.0, 100.0)],
+                         [(70.0, 0.0), (100.0, 0.0), (100.0, 100.0), (70.0, 100.0)]):
+            ce = TINEarthworkCalculator(10.0)
+            ce.add_points(_grid(lambda x, y: 12.0, nx=6, ny=6, step=20.0))
+            ce.set_boundary(bnd)
+            ce.set_holes([end_hole])
+            tine = ce.run_full_calculation()
+            sece = run_sections(ce, tine, spacing=10.0, angle=90.0)
+>           assert sece.total_cut == pytest.approx(14000.0, rel=1e-9)
+E           assert 14100.0 == 14000.0 ± 1.4e-05
+E             
+E             comparison failed
+E             Obtained: 14100.0
+E             Expected: 14000.0 ± 1.4e-05
+
+tests/test_wave1_grid_sec_adversarial.py:174: AssertionError
+_____________ test_uncertainty_export_rejects_nan_recommendations ______________
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-3/test_uncertainty_export_reject0')
+
+    def test_uncertainty_export_rejects_nan_recommendations(tmp_path):
+>       u = UncertaintyResult(
+            tin=(100.0, 0.0, 100.0),
+            bias=(0.0, 0.0, 0.0),
+            estimate=(100.0, 0.0, 100.0),
+            interp_sigma=(1.0, 0.0, 1.0),
+            measure_sigma=(0.5, 0.0, 0.5),
+            sigma=(1.2, 0.0, 1.2),
+            sigma_measure=0.01,
+            repeats=4,
+            recommendations=[Recommendation(x=float("nan"), y=10.0, reduction=1.0, remaining=0.5)],
+        )
+E       TypeError: UncertaintyResult.__init__() got an unexpected keyword argument 'estimate'
+
+tests/test_wave1_gui_adversarial.py:39: TypeError
+__________ test_export_control_chars_survey_edit_and_recent_projects ___________
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-3/test_export_control_chars_surv0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7b9a89b25c50>
+
+    def test_export_control_chars_survey_edit_and_recent_projects(tmp_path: Path, monkeypatch):
+        pts = [
+            SurveyPoint("P1\nLINE", 0.0, 0.0, 12.0),
+            SurveyPoint("P2\x00CTRL", 10.0, 0.0, 8.0),
+            SurveyPoint("P3\x0bBELL", 0.0, 10.0, 10.0),
+        ]
+        calc = TINEarthworkCalculator(10.0)
+        calc.add_points(pts)
+        bnd = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
+        calc.set_boundary(bnd)
+        res = calc.run_full_calculation()
+    
+        exp = DataExporter("项目\x00\x0b\n名称")
+        xlsx = tmp_path / "ctrl.xlsx"
+        exp.export_summary_excel(res, xlsx, pts)
+        wb = load_workbook(xlsx)
+        try:
+            assert wb.sheetnames
+        finally:
+            wb.close()
+    
+        dxf = tmp_path / "ctrl.dxf"
+        exp.export_boundary_dxf(res, dxf, pts)
+>       assert import_boundary_from_dxf(dxf) == bnd
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_wave1_io_data_adversarial.py:203: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+utils/dxf_io.py:1016: in import_boundary_from_dxf
+    return read_boundary_from_dxf(filepath)[0]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+utils/dxf_io.py:1007: in read_boundary_from_dxf
+    chosen = select_boundary_polyline(parse_dxf_polylines(filepath))
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+utils/dxf_io.py:648: in parse_dxf_polylines
+    text = _read_dxf_text(filepath)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+filepath = PosixPath('/tmp/pytest-of-root/pytest-3/test_export_control_chars_surv0/ctrl.dxf')
+
+    def _read_dxf_text(filepath: PathLike) -> str:
+        """读取 ASCII DXF 文本，拦截二进制 DXF 与包含空字节的损坏文件。"""
+        path = _resolve_dxf_path(filepath)
+        text = read_text_with_encodings(path)
+        stripped = text.lstrip("\ufeff")
+        if stripped.startswith("AutoCAD Binary DXF"):
+            raise ValueError("不支持二进制 DXF 文件，请在 CAD 中另存为文本格式（ASCII）DXF")
+        if "\x00" in stripped:
+>           raise ValueError("DXF 文件包含非法二进制空字节，可能已损坏或为二进制格式")
+E           ValueError: DXF 文件包含非法二进制空字节，可能已损坏或为二进制格式
+
+utils/dxf_io.py:102: ValueError
+____ test_dxf_malformed_binary_nul_missing_seqend_mesh_and_degenerate_ring _____
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-3/test_dxf_malformed_binary_nul_0')
+
+    def test_dxf_malformed_binary_nul_missing_seqend_mesh_and_degenerate_ring(tmp_path: Path):
+        # 二进制 DXF 头与含 NUL 字节必须拦截
+        bin_dxf = tmp_path / "bin.dxf"
+        bin_dxf.write_bytes(b"AutoCAD Binary DXF\r\n\x1a\x00rest")
+        with pytest.raises(ValueError):
+            parse_dxf_polylines(bin_dxf)
+    
+        nul_dxf = tmp_path / "nul.dxf"
+        nul_dxf.write_bytes(b"0\nSECTION\x00\n2\nENTITIES\n")
+        with pytest.raises(ValueError):
+            parse_dxf_polylines(nul_dxf)
+    
+        # 缺失 SEQEND 后接 POINT + 缺组码 20 + 负标志 70=-1 + 多面网格 70=64 + 退化零面积环
+        tricky = (
+            # 多面网格 70=64 绝不能被选为边界
+            "0\nPOLYLINE\n8\nBOUNDARY\n66\n1\n70\n64\n"
+            "0\nVERTEX\n8\nBOUNDARY\n10\n0\n20\n0\n70\n192\n"
+            "0\nVERTEX\n8\nBOUNDARY\n10\n500\n20\n0\n70\n192\n"
+            "0\nVERTEX\n8\nBOUNDARY\n10\n500\n20\n500\n70\n192\n"
+            "0\nSEQEND\n"
+            # 连续重复退化环（零面积）不应压过真实边界
+            "0\nLWPOLYLINE\n8\nBOUNDARY\n90\n4\n70\n1\n"
+            "10\n0\n20\n0\n10\n0\n20\n0\n10\n1000\n20\n0\n10\n1000\n20\n0\n"
+            # 缺失 SEQEND 的合法边界后紧跟远处的 POINT（不能泄漏进 POLYLINE！）
+            "0\nPOLYLINE\n8\n红线\n66\n1\n70\n1\n"
+            "0\nVERTEX\n8\n红线\n10\n0\n20\n0\n"
+            "0\nVERTEX\n8\n红线\n10\n20\n20\n0\n"
+            "0\nVERTEX\n8\n红线\n10\n20\n20\n15\n"
+            "0\nVERTEX\n8\n红线\n10\n0\n20\n15\n"
+            "0\nPOINT\n8\nGCD\n10\n9999\n20\n9999\n30\n50\n"
+        )
+        p = tmp_path / "tricky.dxf"
+        p.write_text(_dxf(tricky), encoding="utf-8")
+        ring = import_boundary_from_dxf(p)
+        assert ring == [(0.0, 0.0), (20.0, 0.0), (20.0, 15.0), (0.0, 15.0)]
+        assert (9999.0, 9999.0) not in ring
+    
+        # 挖空区零面积退化环过滤
+        degen_hole = tmp_path / "degen_hole.dxf"
+        degen_hole.write_text(
+            _dxf(
+                "0\nLWPOLYLINE\n8\nHOLE\n90\n3\n70\n1\n"
+                "10\n0\n20\n0\n10\n5\n20\n0\n10\n10\n20\n0\n"
+            ),
+            encoding="utf-8",
+        )
+>       assert import_holes_from_dxf(degen_hole) == []
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_wave1_io_terrain_adversarial.py:225: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+filepath = PosixPath('/tmp/pytest-of-root/pytest-3/test_dxf_malformed_binary_nul_0/degen_hole.dxf')
+boundary = None
+
+    def import_holes_from_dxf(
+        filepath: PathLike,
+        boundary: Optional[List[Tuple[float, float]]] = None,
+    ) -> List[List[Tuple[float, float]]]:
+        """把 DXF 中的闭合多段线作为挖空区读入；给定计算边界时只取完整位于边界以内的。"""
+        import numpy as np
+        from core.geometry import normalize_ring, ring_inside_ring
+    
+        outer = normalize_ring(boundary) if boundary and len(boundary) >= 3 else None
+        if outer is not None and (len(outer) < 3 or not np.isfinite(outer).all()):
+            outer = None
+        holes: List[List[Tuple[float, float]]] = []
+        for item in parse_dxf_polylines(filepath):
+            closed = item.closed or (len(item.points) >= 2 and item.points[0] == item.points[-1])
+            ring = _ring_points(item.points)
+            if not closed or len(ring) < 3 or _bbox_area(ring) <= 0.0:
+                continue
+            if outer is not None and not ring_inside_ring(np.asarray(ring, dtype=float), outer):
+                continue
+            holes.append(ring)
+        if not holes:
+>           raise ValueError("DXF 中没有位于计算边界以内的闭合多段线")
+E           ValueError: DXF 中没有位于计算边界以内的闭合多段线
+
+utils/dxf_io.py:1001: ValueError
+_____ test_analytical_jacobian_extreme_underflow_overflow_and_nan_triangle _____
+
+    def test_analytical_jacobian_extreme_underflow_overflow_and_nan_triangle():
+        """Wave 1 (#98): 极端 sigma/corr_length/idw_p=500/共线零面积与 area=NaN 裁剪三角形全矩阵。"""
+        gx, gy = np.meshgrid(np.linspace(0.0, 40.0, 5), np.linspace(0.0, 20.0, 3))
+        xy = np.column_stack([gx.ravel(), gy.ravel()])
+        dh = np.full(len(xy), 0.020)
+        pts = np.column_stack([xy, dh])
+        tris = Delaunay(xy).simplices.astype(np.int64)
+        bnd = (xy[:, 1] == 0.0) | (xy[:, 1] == 20.0)
+    
+        # 1) sigma_z == 0 + datum_sigma_m > 0 + corr_length_m > 0
+        r_drift = analytical_jacobian_and_rectification(
+            pts, tris, sigma_z=0.0, boundary_nodes=bnd, corr_length_m=15.0, datum_sigma_m=0.005
+        )
+        assert r_drift.sigma_v_corr_m3 == pytest.approx(0.005 * r_drift.effective_area_m2, rel=1e-12)
+        assert math.isfinite(r_drift.fubini_false_fill_m3)
+    
+        # 2) sigma_z = 1e-180 无平方下溢归零
+        r_tiny = analytical_jacobian_and_rectification(pts, tris, sigma_z=1e-180, corr_length_m=10.0)
+        assert r_tiny.sigma_v_lin_m3 > 0.0
+        assert r_tiny.sigma_v_corr_m3 >= r_tiny.sigma_v_lin_m3
+        assert math.isfinite(r_tiny.sigma_v_corr_m3)
+    
+        # 3) 极端 corr_length_m ∈ {1e-300, 1e-12, 1e18, 1e300} 全部严格有限
+        for cl in (1e-300, 1e-12, 1e18, 1e300):
+            r_cl = analytical_jacobian_and_rectification(pts, tris, sigma_z=0.01, corr_length_m=cl)
+            assert math.isfinite(r_cl.sigma_v_corr_m3) and r_cl.sigma_v_corr_m3 > 0.0
+            assert math.isfinite(r_cl.fubini_false_fill_m3)
+    
+        # 4) idw_p = 500.0 溢出回退对称最近邻且权重严格守恒 sum(alpha) == A_eff
+        r_idw = analytical_jacobian_and_rectification(
+            pts, tris, sigma_z=0.01, boundary_nodes=bnd, idw_p=500.0
+        )
+        assert math.isfinite(r_idw.sigma_v_lin_m3) and r_idw.sigma_v_lin_m3 > 0.0
+>       assert float(np.sum(r_idw.alpha_coupled)) == pytest.approx(r_idw.effective_area_m2, rel=1e-9)
+                            ^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'AnalyticalJacobianResult' object has no attribute 'alpha_coupled'
+
+tests/test_wave1_uncert_stat_adversarial.py:129: AttributeError
+_ test_survey_plan_nan_rejection_exact_conservative_bracket_and_huge_point_count _
+
+    def test_survey_plan_nan_rejection_exact_conservative_bracket_and_huge_point_count():
+        """Wave 1 (#98): 非有限不确定度不可误判达标 + 保守点数单点精确闭式解 + 10^16 点数无 int64 溢出。"""
+>       u_nan = UncertaintyResult(
+            tin=(1000.0, 0.0, 1000.0),
+            bias=(0.0, 0.0, 0.0),
+            estimate=(1000.0, 0.0, 1000.0),
+            interp_sigma=(float("nan"), 0.0, float("nan")),
+            measure_sigma=(1.0, 0.0, 1.0),
+            sigma=(float("nan"), 0.0, float("nan")),
+            sigma_measure=0.01,
+            repeats=4,
+        )
+E       TypeError: UncertaintyResult.__init__() got an unexpected keyword argument 'estimate'
+
+tests/test_wave1_uncert_stat_adversarial.py:212: TypeError
+__________ test_plotter_cgcs2000_ticks_zero_delta_nan_and_large_mesh ___________
+
+    def test_plotter_cgcs2000_ticks_zero_delta_nan_and_large_mesh():
+        setup_chinese_font()
+    
+        # 1) CGCS2000 8 位大坐标（X∈[38451350,38451470], Y∈[3504500,3504817]）刻度无科学计数法且 0 warnings
+        pts_cgcs = _grid_pts(
+            lambda lx, ly: 57.50 + 0.0005 * lx - 0.0002 * ly,
+            nx=7, ny=7, step_x=20.0, step_y=52.8, ox=CGCS_OX, oy=CGCS_OY,
+        )
+        calc = TINEarthworkCalculator(57.52)
+        calc.add_points(pts_cgcs)
+        res = calc.run_full_calculation()
+    
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            plotter = EarthworkPlotter()
+            FigureCanvasAgg(plotter.fig)
+            plotter.plot_result(res, pts_cgcs)
+            plotter.fig.canvas.draw()
+    
+            for axis in (plotter.ax.xaxis, plotter.ax.yaxis):
+                offset_txt = axis.get_offset_text().get_text()
+                assert "e+" not in offset_txt.lower() and "e7" not in offset_txt.lower() and "1e" not in offset_txt.lower()
+                if offset_txt:
+                    assert offset_txt.startswith("+") or offset_txt.startswith("-")
+                for lbl in axis.get_ticklabels():
+                    txt = lbl.get_text()
+                    assert "e+" not in txt.lower() and "1e" not in txt.lower()
+    
+            fig_stand = create_standalone_figure(res, pts_cgcs, res.boundary_points, "CGCS2000 站场")
+            buf = io.BytesIO()
+            fig_stand.savefig(buf, format="png")
+            assert buf.tell() > 0
+    
+        bad_warns = [w for w in caught if issubclass(w.category, (RuntimeWarning, UserWarning))]
+        assert bad_warns == [], f"Unexpected warnings on CGCS2000 plot: {bad_warns}"
+    
+        # 2) 全平场零高差（z == design_z == 57.5）：严禁误标蓝色填方区！
+        pts_flat = _grid_pts(lambda x, y: 57.5, nx=5, ny=5, step_x=10.0, step_y=10.0)
+        c_flat = TINEarthworkCalculator(57.5)
+        c_flat.add_points(pts_flat)
+        r_flat = c_flat.run_full_calculation()
+        p_flat = EarthworkPlotter()
+        FigureCanvasAgg(p_flat.fig)
+        p_flat.plot_result(r_flat, pts_flat)
+        p_flat.fig.canvas.draw()
+        artists = getattr(p_flat, "_result_artists", None) or {}
+        if "cut" in artists or "fill" in artists:
+            assert artists.get("cut") is None and artists.get("fill") is None
+    
+        # 3) 高海拔平场（z=5000）与含 NaN/Inf 测点/边界不抛 ValueError/除零
+        pts_bad = [
+            SurveyPoint("H1", 0.0, 0.0, 5000.0),
+            SurveyPoint("H2", 10.0, 0.0, 5000.0),
+            SurveyPoint("H3", 0.0, 10.0, 5000.0),
+            SurveyPoint("BAD", float("inf"), float("nan"), 5000.0),
+        ]
+        p_bad = EarthworkPlotter()
+        FigureCanvasAgg(p_bad.fig)
+        p_bad.plot_points_only(pts_bad)
+        p_bad.fig.canvas.draw()
+>       if p_bad.colorbar is not None:
+           ^^^^^^^^^^^^^^
+E       AttributeError: 'EarthworkPlotter' object has no attribute 'colorbar'. Did you mean: 'toolbar'?
+
+tests/test_wave1_viz_twin_adversarial.py:111: AttributeError
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_web_report.py:324: Flagship HTML report not bundled in isolated CI package
+14 failed, 402 passed, 1 skipped, 14 deselected in 60.23s (0:01:00)
+[STEP RESULT] Step 1: Non-GUI Full Pytest (-m 'not gui'): exit=1, wall_ms=63409.7ms (63.41s)
+
+==================== Step 2: Xvfb Targeted Retest (test_boundary_editor + test_wave1_io_data_adversarial) ====================
+>>> $ xvfb-run -a -s -screen 0 1440x900x24 /usr/bin/python3 -m pytest -q -rs tests/test_boundary_editor.py tests/test_wave1_io_data_adversarial.py
+libEGL warning: DRI3 error: Could not get DRI3 device
+libEGL warning: Ensure your X server supports DRI3 to get accelerated rendering
+.....................................F                                   [100%]
+=================================== FAILURES ===================================
+__________ test_export_control_chars_survey_edit_and_recent_projects ___________
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-4/test_export_control_chars_surv0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7a4bbea23690>
+
+    def test_export_control_chars_survey_edit_and_recent_projects(tmp_path: Path, monkeypatch):
+        pts = [
+            SurveyPoint("P1\nLINE", 0.0, 0.0, 12.0),
+            SurveyPoint("P2\x00CTRL", 10.0, 0.0, 8.0),
+            SurveyPoint("P3\x0bBELL", 0.0, 10.0, 10.0),
+        ]
+        calc = TINEarthworkCalculator(10.0)
+        calc.add_points(pts)
+        bnd = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
+        calc.set_boundary(bnd)
+        res = calc.run_full_calculation()
+    
+        exp = DataExporter("项目\x00\x0b\n名称")
+        xlsx = tmp_path / "ctrl.xlsx"
+        exp.export_summary_excel(res, xlsx, pts)
+        wb = load_workbook(xlsx)
+        try:
+            assert wb.sheetnames
+        finally:
+            wb.close()
+    
+        dxf = tmp_path / "ctrl.dxf"
+        exp.export_boundary_dxf(res, dxf, pts)
+>       assert import_boundary_from_dxf(dxf) == bnd
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_wave1_io_data_adversarial.py:203: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+utils/dxf_io.py:1016: in import_boundary_from_dxf
+    return read_boundary_from_dxf(filepath)[0]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+utils/dxf_io.py:1007: in read_boundary_from_dxf
+    chosen = select_boundary_polyline(parse_dxf_polylines(filepath))
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+utils/dxf_io.py:648: in parse_dxf_polylines
+    text = _read_dxf_text(filepath)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+filepath = PosixPath('/tmp/pytest-of-root/pytest-4/test_export_control_chars_surv0/ctrl.dxf')
+
+    def _read_dxf_text(filepath: PathLike) -> str:
+        """读取 ASCII DXF 文本，拦截二进制 DXF 与包含空字节的损坏文件。"""
+        path = _resolve_dxf_path(filepath)
+        text = read_text_with_encodings(path)
+        stripped = text.lstrip("\ufeff")
+        if stripped.startswith("AutoCAD Binary DXF"):
+            raise ValueError("不支持二进制 DXF 文件，请在 CAD 中另存为文本格式（ASCII）DXF")
+        if "\x00" in stripped:
+>           raise ValueError("DXF 文件包含非法二进制空字节，可能已损坏或为二进制格式")
+E           ValueError: DXF 文件包含非法二进制空字节，可能已损坏或为二进制格式
+
+utils/dxf_io.py:102: ValueError
+1 failed, 37 passed in 95.71s (0:01:35)
+[STEP RESULT] Step 2: Xvfb Targeted Retest (test_boundary_editor + test_wave1_io_data_adversarial): exit=1, wall_ms=98808.7ms (98.81s)
+
+================ WAVE 2 PY RETEST SUMMARY ================
+Step 1 (Non-GUI) : exit=1 | 63409.7ms | 14 failed, 402 passed, 1 skipped, 14 deselected in 60.23s (0:01:00)
+Step 2 (Xvfb 2f) : exit=1 | 98808.7ms | 1 failed, 37 passed in 95.71s (0:01:35)
+==========================================================

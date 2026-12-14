@@ -1,0 +1,735 @@
+=== WAVE 2 FINAL C++20 SOUTH CASS VERIFICATION + 3-RUN MEDIAN BENCHMARK ===
+TimestampUTC : 2026-12-13T03:11:54.728858+00:00
+Platform     : Linux-6.6.159+-x86_64-with-glibc2.39 (2 vCPUs)
+Compiler     : g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+CMake        : cmake version 3.31.10
+
+==================== Step 1: CMake Configure (Release, CLEAN) ====================
+>>> $ cmake -S /content/tin-earthwork/cpp -B /content/cpp_build -DCMAKE_BUILD_TYPE=Release
+-- The C compiler identification is GNU 13.3.0
+-- The CXX compiler identification is GNU 13.3.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- Configuring done (0.6s)
+-- Generating done (0.0s)
+-- Build files have been written to: /content/cpp_build
+[STEP RESULT] Step 1: CMake Configure (Release, CLEAN): exit=0, wall_ms=791.8ms (0.79s)
+
+==================== Step 2: CMake Clean Full Build (-j2, -std=c++20 -O2 -Wall -Wextra) ====================
+>>> $ cmake --build /content/cpp_build -j2
+[  3%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/geometry.cpp.o
+[  7%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/delaunay.cpp.o
+[ 11%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/calculator.cpp.o
+[ 14%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/analysis.cpp.o
+[ 18%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/engineering.cpp.o
+[ 22%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/ai_optimizer.cpp.o
+[ 25%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/ai_assistant.cpp.o
+[ 29%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/io/io.cpp.o
+[ 33%] Building C object CMakeFiles/tin_earthwork_core.dir/third_party/miniz/miniz.c.o
+/content/tin-earthwork/cpp/third_party/miniz/miniz.c:3185:9: note: ‘#pragma message: Using fopen, ftello, fseeko, stat() etc. path for file I/O - this path may not support large files.’
+ 3185 | #pragma message("Using fopen, ftello, fseeko, stat() etc. path for file I/O - this path may not support large files.")
+      |         ^~~~~~~
+[ 37%] Linking CXX static library libtin_earthwork_core.a
+[ 37%] Built target tin_earthwork_core
+[ 44%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/src/ui/theme.cpp.o
+[ 44%] Building CXX object CMakeFiles/tin_earthwork_tests.dir/tests/test_core.cpp.o
+[ 48%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/src/ui/cad_canvas.cpp.o
+[ 51%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/src/ui/viewport_3d.cpp.o
+[ 55%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/src/ui/app.cpp.o
+[ 59%] Linking CXX executable tin_earthwork_tests
+[ 59%] Built target tin_earthwork_tests
+[ 62%] Building CXX object CMakeFiles/tin_earthwork_cli.dir/src/cli/main_cli.cpp.o
+[ 66%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/third_party/imgui/imgui.cpp.o
+[ 70%] Linking CXX executable tin_earthwork_cli
+[ 70%] Built target tin_earthwork_cli
+[ 74%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/third_party/imgui/imgui_draw.cpp.o
+[ 77%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/third_party/imgui/imgui_tables.cpp.o
+[ 81%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/third_party/imgui/imgui_widgets.cpp.o
+[ 85%] Linking CXX static library libtin_earthwork_ui_lib.a
+[ 85%] Built target tin_earthwork_ui_lib
+[ 88%] Building CXX object CMakeFiles/tin_earthwork_ui_tests.dir/tests/test_ui_headless.cpp.o
+[ 92%] Building CXX object CMakeFiles/tin_earthwork_benchmark.dir/tests/test_ai_benchmark.cpp.o
+[ 96%] Linking CXX executable tin_earthwork_ui_tests
+[ 96%] Built target tin_earthwork_ui_tests
+[100%] Linking CXX executable tin_earthwork_benchmark
+[100%] Built target tin_earthwork_benchmark
+[STEP RESULT] Step 2: CMake Clean Full Build (-j2, -std=c++20 -O2 -Wall -Wextra): exit=0, wall_ms=212843.3ms (212.84s)
+
+[BUILD-AUDIT] rc=0, warnings=0, errors=0, build_ms=212843.3ms
+
+==================== Step 3: CTest Suite (4/4, TIN_PERF_TIME_SCALE=10.0) ====================
+>>> $ ctest --test-dir /content/cpp_build --output-on-failure
+Internal ctest changing into directory: /content/cpp_build
+Test project /content/cpp_build
+    Start 1: tin_earthwork_core_tests
+1/4 Test #1: tin_earthwork_core_tests .........   Passed    2.90 sec
+    Start 2: tin_earthwork_ui_tests
+2/4 Test #2: tin_earthwork_ui_tests ...........   Passed    2.64 sec
+    Start 3: tin_earthwork_ai_benchmark
+3/4 Test #3: tin_earthwork_ai_benchmark .......   Passed    3.74 sec
+    Start 4: tin_earthwork_cli_smoke
+4/4 Test #4: tin_earthwork_cli_smoke ..........   Passed    0.46 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =   9.75 sec
+[STEP RESULT] Step 3: CTest Suite (4/4, TIN_PERF_TIME_SCALE=10.0): exit=0, wall_ms=9937.8ms (9.94s)
+
+==================== Step 4: Headless ImGui CASS UI Tests (tin_earthwork_ui_tests) ====================
+>>> $ /content/cpp_build/tin_earthwork_ui_tests /content/tin-earthwork/test_data_1000.xlsx
+[PASS] headless_ui_baseline (min_vtx=62780, contrast=15.9506)
+[STEP RESULT] Step 4: Headless ImGui CASS UI Tests (tin_earthwork_ui_tests): exit=0, wall_ms=1792.2ms (1.79s)
+
+==================== Step 5: AI & Mega-TIN Benchmark (tin_earthwork_benchmark --json) ====================
+>>> $ /content/cpp_build/tin_earthwork_benchmark /content/tin-earthwork/test_data_1000.xlsx --json
+--- STDOUT ---
+{
+  "parity_ok": true,
+  "tin_ms": 2.3063,
+  "haul_ms": 0.4123,
+  "haul_optimal_cases": 5,
+  "haul_total_cases": 5,
+  "has_grade_optimizer": true,
+  "grade_beats_best_fit": true,
+  "grade_savings_pct": 80.0205,
+  "grade_ms": 71.5389,
+  "has_uncertainty": true,
+  "uncertainty_coverage_ok": true,
+  "survey_rec_ratio": 179.3393,
+  "uncertainty_ms": 16.3172,
+  "has_anomaly_detector": true,
+  "anomaly_recall": 1.0000,
+  "anomaly_precision": 0.9091,
+  "has_ai_assistant": true,
+  "nl_intent_acc": 1.0000,
+  "robust_passed": 4,
+  "robust_total": 4,
+  "ui_tabs": 7,
+  "ui_ok": true,
+  "ui_has_ai_tab": true,
+  "ui_has_measure_tool": true,
+  "ui_has_tab_completion": true,
+  "ui_contrast": 15.9506,
+  "tin_10k_ms": 16.0091,
+  "has_constrained_grade": true,
+  "constrained_drain_ok": true,
+  "constrained_ctrl_ok": true,
+  "pareto_count": 6,
+  "has_multi_bench_dp": true,
+  "multi_bench_vs_flat_pct": 45.6309,
+  "multi_bench_vs_2axis_pct": 37.5035,
+  "multi_bench_ms": 8.3105,
+  "ui_has_v4_features": true,
+  "has_corridor_ai": true,
+  "corridor_savings_pct": 89.1586,
+  "corridor_ms": 0.0453,
+  "has_obstacle_haul": true,
+  "obstacle_haul_ok": true,
+  "has_pit_calc": true,
+  "pit_accuracy_ok": true,
+  "has_las_io": true,
+  "has_geojson_io": true,
+  "has_cli_bin": true,
+  "ui_has_v5_features": true,
+  "has_geo_strata": true,
+  "geo_strata_ok": true,
+  "has_bishop_stability": true,
+  "bishop_ok": true,
+  "bishop_ms": 3.7349,
+  "has_landxml_io": true,
+  "has_3d_mesh_io": true,
+  "has_3d_hover": true,
+  "has_spatial_index": true,
+  "spatial_speedup": 3406.4567,
+  "tin_50k_ms": 13.1882,
+  "ui_has_v6_features": true,
+  "has_landxml_roundtrip": true,
+  "has_dem_asc_roundtrip": true,
+  "has_glb_export": true,
+  "has_stormwater": true,
+  "stormwater_ok": true,
+  "stormwater_ms": 1.4333,
+  "has_carbon_balance": true,
+  "carbon_ok": true,
+  "has_point_spatial_index": true,
+  "point_index_speedup": 953.3789,
+  "tin_100k_total_ms": 149.0611,
+  "ui_has_v7_features": true,
+  "has_storage_curve": true,
+  "storage_ok": true,
+  "storage_ms": 0.5508,
+  "has_pad_grading": true,
+  "pad_ok": true,
+  "pad_ms": 0.5622,
+  "has_helmert": true,
+  "helmert_ok": true,
+  "has_stakeout": true,
+  "stakeout_ok": true,
+  "tin_250k_total_ms": 397.9227,
+  "has_3d_clip_and_hillshade": true,
+  "ui_has_v8_features": true,
+  "has_trench": true,
+  "trench_ok": true,
+  "trench_ms": 0.0329,
+  "has_progress_audit": true,
+  "progress_ok": true,
+  "progress_ms": 4.0582,
+  "has_stockpile": true,
+  "stockpile_ok": true,
+  "stockpile_ms": 0.8680,
+  "has_viewshed_solar": true,
+  "viewshed_solar_ok": true,
+  "viewshed_solar_ms": 0.8372,
+  "has_trench_csv_and_html20": true,
+  "has_v9_2d_overlays": true,
+  "ui_has_v9_features": true,
+  "tin_500k_total_ms": 961.8284,
+  "outline_20k_ok": true,
+  "outline_20k_ms": 16.3892,
+  "has_flood": true,
+  "flood_ok": true,
+  "flood_ms": 0.4625,
+  "has_phasing": true,
+  "phasing_ok": true,
+  "phasing_ms": 0.1863,
+  "has_borehole": true,
+  "borehole_ok": true,
+  "borehole_ms": 0.5619,
+  "has_v10_3d_flood_and_2d": true,
+  "has_phasing_csv_and_html23": true,
+  "ui_has_v10_features": true,
+  "has_robust_predicates": true,
+  "has_publication_svg": true,
+  "has_paper_artifacts": false,
+  "ui_has_v11_features": true
+}
+[STEP RESULT] Step 5: AI & Mega-TIN Benchmark (tin_earthwork_benchmark --json): exit=0, wall_ms=3478.3ms (3.48s)
+
+==================== Step 6a: CLI Full Engineering Smoke (--svg --json, RFC 8259 strict) ====================
+>>> $ /content/cpp_build/tin_earthwork_cli --input /content/tin-earthwork/test_data_1000.xlsx --balance --ai-opt --pareto --multi-bench 3 --corridor --strata --bishop --stormwater --carbon --storage --pad --stakeout --trench --progress --stockpile --solar --flood --phasing --borehole --out-dir /content/cli_smoke_full --svg --json
+--- STDOUT ---
+{
+  "bishop_fs_min": 1.4796150252248452,
+  "company": "安徽铁建工程有限公司",
+  "computed_area": 30016.0769135,
+  "corridor_cut": 133.19218750239455,
+  "culvert_dn_mm": 500,
+  "design_elevation": 49.98977090424824,
+  "dxf_exported": true,
+  "elapsed_ms": 0.624846,
+  "flooded_ratio_pct": 46.8274639979997,
+  "format": "Excel (.xlsx)",
+  "geo_strata_cost": 53114.99168959427,
+  "grade_opt_cost": 119816.49426414658,
+  "hard_rock_ratio_pct": 0.0,
+  "haul_cost": 120161.96360866341,
+  "health_score": 100,
+  "jacobian_uncertainty": {
+    "analytical_expected_fill_m3": 3729.1502001194153,
+    "analytical_false_fill_m3": 6.131697604248993,
+    "corr_length_m": 0.0,
+    "coupled_net_norm_m2": 1065.8655587189685,
+    "cut_ci95_m3": 38.95080277831304,
+    "fill_ci95_m3": 39.97771986842744,
+    "idw_amplification": 1.0,
+    "idw_boundary_points": 0,
+    "measure_sigma_m": 0.03,
+    "measured_points": 1000,
+    "net_ci95_iid_m3": 62.671743717871934,
+    "net_ci95_m3": 62.671743717871934,
+    "net_sigma_iid_m3": 31.975966761569055,
+    "net_sigma_m3": 31.975966761569055,
+    "raw_net_norm_m2": 1065.8655587189685,
+    "thin_layer_eta": 8.268943147243117,
+    "thin_layer_local_sigma_ratio": 0.7013527187397806,
+    "thin_layer_mean_depth_m": 0.2480682944172935,
+    "thin_layer_safe": true,
+    "top_sensitive": [
+      {
+        "d_cut_dz": 24.76250544157787,
+        "d_fill_dz": -73.05227072508855,
+        "d_net_dz": 97.81477616666642,
+        "id": "R517",
+        "index": 516,
+        "variance_share_pct": 0.842178349928026
+      },
+      {
+        "d_cut_dz": 13.535702930301637,
+        "d_fill_dz": -72.33855140303136,
+        "d_net_dz": 85.874254333333,
+        "id": "R928",
+        "index": 927,
+        "variance_share_pct": 0.6491141850136453
+      },
+      {
+        "d_cut_dz": 68.00550013421883,
+        "d_fill_dz": -9.94283586578105,
+        "d_net_dz": 77.9483359999999,
+        "id": "R782",
+        "index": 781,
+        "variance_share_pct": 0.5348214768033593
+      },
+      {
+        "d_cut_dz": 9.804288751021813,
+        "d_fill_dz": -67.70030824897817,
+        "d_net_dz": 77.50459699999998,
+        "id": "G183",
+        "index": 182,
+        "variance_share_pct": 0.5287496180165288
+      },
+      {
+        "d_cut_dz": 75.17026566666674,
+        "d_fill_dz": 0.0,
+        "d_net_dz": 75.17026566666674,
+        "id": "G240",
+        "index": 239,
+        "variance_share_pct": 0.49737884796468734
+      }
+    ]
+  },
+  "mixed_triangle_count": 1150,
+  "multi_bench_count": 1,
+  "net_volume": -8.776623872108757e-11,
+  "pad_total_vol_m3": 1063.8932725983423,
+  "pareto_count": 11,
+  "phasing_days": 4.0,
+  "points": 1000,
+  "predicate_stats": {
+    "incircle_calls": 8686,
+    "incircle_exact_fallbacks": 0,
+    "orient2d_calls": 12635,
+    "orient2d_exact_fallbacks": 0
+  },
+  "progress_pct": 59.99999999999998,
+  "project": "test_data_1000",
+  "rock_ratio_pct": 0.0,
+  "sections_svg_exported": false,
+  "solar_optimal_area_pct": 95.53159706758068,
+  "stakeout_count": 130,
+  "stockpile_vol_m3": 493.9654860048186,
+  "storage_max_vol_m3": 39868.22669683341,
+  "stormwater_qp_m3s": 0.46066340263079986,
+  "svg_exported": true,
+  "threads": 0,
+  "total_co2e_ton": 6.090677967513376,
+  "total_cut": 3723.0185025150786,
+  "total_fill": 3723.0185025151663,
+  "trench_exc_m3": 350.0336146600133,
+  "triangle_count": 1984,
+  "version": "11.0.0",
+  "viewshed_visible_pct": 100.0
+}
+[STEP RESULT] Step 6a: CLI Full Engineering Smoke (--svg --json, RFC 8259 strict): exit=0, wall_ms=556.9ms (0.56s)
+
+==================== Step 6b: CLI Uncertainty+Sections Smoke (--sigma-z 0.03 --corr-len 15 --sections 20 --prismoidal --svg --json) ====================
+>>> $ /content/cpp_build/tin_earthwork_cli --input /content/tin-earthwork/test_data_1000.xlsx --balance --sigma-z 0.03 --corr-len 15 --sections 20 --azimuth 15 --prismoidal --out-dir /content/cli_smoke_out --svg --json
+--- STDOUT ---
+{
+  "company": "安徽铁建工程有限公司",
+  "computed_area": 30016.0769135,
+  "design_elevation": 49.98977090424824,
+  "dxf_exported": true,
+  "elapsed_ms": 0.62783,
+  "format": "Excel (.xlsx)",
+  "haul_cost": 120161.96360866341,
+  "health_score": 100,
+  "jacobian_uncertainty": {
+    "analytical_expected_fill_m3": 3734.3685614075953,
+    "analytical_false_fill_m3": 11.350058892428883,
+    "corr_length_m": 15.0,
+    "coupled_net_norm_m2": 1065.8655587189685,
+    "cut_ci95_m3": 182.1218547917021,
+    "fill_ci95_m3": 177.51624275411567,
+    "idw_amplification": 1.0,
+    "idw_boundary_points": 0,
+    "measure_sigma_m": 0.03,
+    "measured_points": 1000,
+    "net_ci95_iid_m3": 62.671743717871934,
+    "net_ci95_m3": 341.08032713541303,
+    "net_sigma_iid_m3": 31.975966761569055,
+    "net_sigma_m3": 174.02377142407363,
+    "raw_net_norm_m2": 1065.8655587189685,
+    "thin_layer_eta": 8.268943147243117,
+    "thin_layer_local_sigma_ratio": 0.8959045043756328,
+    "thin_layer_mean_depth_m": 0.2480682944172935,
+    "thin_layer_safe": true,
+    "top_sensitive": [
+      {
+        "d_cut_dz": 24.76250544157787,
+        "d_fill_dz": -73.05227072508855,
+        "d_net_dz": 97.81477616666642,
+        "id": "R517",
+        "index": 516,
+        "variance_share_pct": 0.842178349928026
+      },
+      {
+        "d_cut_dz": 13.535702930301637,
+        "d_fill_dz": -72.33855140303136,
+        "d_net_dz": 85.874254333333,
+        "id": "R928",
+        "index": 927,
+        "variance_share_pct": 0.6491141850136453
+      },
+      {
+        "d_cut_dz": 68.00550013421883,
+        "d_fill_dz": -9.94283586578105,
+        "d_net_dz": 77.9483359999999,
+        "id": "R782",
+        "index": 781,
+        "variance_share_pct": 0.5348214768033593
+      },
+      {
+        "d_cut_dz": 9.804288751021813,
+        "d_fill_dz": -67.70030824897817,
+        "d_net_dz": 77.50459699999998,
+        "id": "G183",
+        "index": 182,
+        "variance_share_pct": 0.5287496180165288
+      },
+      {
+        "d_cut_dz": 75.17026566666674,
+        "d_fill_dz": 0.0,
+        "d_net_dz": 75.17026566666674,
+        "id": "G240",
+        "index": 239,
+        "variance_share_pct": 0.49737884796468734
+      }
+    ]
+  },
+  "mixed_triangle_count": 1150,
+  "net_volume": -8.776623872108757e-11,
+  "points": 1000,
+  "predicate_stats": {
+    "incircle_calls": 8686,
+    "incircle_exact_fallbacks": 0,
+    "orient2d_calls": 12635,
+    "orient2d_exact_fallbacks": 0
+  },
+  "project": "test_data_1000",
+  "sections": {
+    "azimuth_deg": 15.0,
+    "count": 13,
+    "net_volume": 45.61892101030571,
+    "spacing": 20.0,
+    "total_cut": 3586.38062924176,
+    "total_fill": 3540.761708231454,
+    "used_prismoidal": true
+  },
+  "sections_svg_exported": true,
+  "svg_exported": true,
+  "threads": 0,
+  "total_cut": 3723.0185025150786,
+  "total_fill": 3723.0185025151663,
+  "triangle_count": 1984,
+  "version": "11.0.0"
+}
+[STEP RESULT] Step 6b: CLI Uncertainty+Sections Smoke (--sigma-z 0.03 --corr-len 15 --sections 20 --prismoidal --svg --json): exit=0, wall_ms=246.3ms (0.25s)
+
+==================== Step 7.1: Core Tests Run #1/3 (tin_earthwork_tests, TIN_PERF_TIME_SCALE=10.0) ====================
+>>> $ /content/cpp_build/tin_earthwork_tests /content/tin-earthwork/test_data_1000.xlsx
+=== TIN Earthwork C++20 Core Unit Tests ===
+  [CONFIG] TIN_PERF_TIME_SCALE=10
+[PASS] 01_flat_analytical_cut_fill
+[PASS] 02_mixed_triangle_zero_line_split
+[PASS] 03_concave_L_boundary_clipping
+[PASS] 04_inclined_plane_design
+[PASS] 05_two_period_compare_overlay
+[PASS] 06_hole_subtraction
+[PASS] 07_cdt_breakline_constraint
+[PASS] 08_balance_elevation_default_and_soil_factors
+[PASS] 09_grid_check_linear_and_boundary_clip
+[PASS] 10_elevation_contours_sloped_plane
+[PASS] 11_longitudinal_profile_sampling
+  [BENCH test_data_1000.xlsx design=50.0 raw]  cut=3569.3669 fill=3876.4042 net=-307.0373 area=30016.0769 tris=1984 ms=8.9992
+  [BENCH test_data_1000.xlsx design=50.0 rect] cut=3569.3669 fill=3876.4042 net=-307.0373 area=30016.0769 tris=1984 ms=10.4275
+[PASS] 12_real_xlsx_and_io_roundtrips
+[PASS] 13_best_fit_plane_exact_recovery
+[PASS] 14_balance_plane_fixed_slope
+  [SECTIONS test_data_1000.xlsx @20m] stations=12 cut=3197.45 fill=3933.49
+[PASS] 15_parallel_sections_method_analytical_and_real
+[PASS] 16_strata_elevation_and_depth_conservation
+[PASS] 17_haul_plan_mass_conservation_and_optimization
+[PASS] 18_slope_grading_analytical_and_real
+[PASS] 19_exact_mcmf_haul_optimality
+[PASS] 20_grade_cost_optimizer
+[PASS] 21_anomaly_detector_and_repair
+[PASS] 22_uncertainty_analytical_mound
+[PASS] 23_adaptive_survey_beats_random
+[PASS] 24_bilingual_ai_assistant
+[PASS] 25_edge_cases_and_extreme_costs
+[PASS] 26_conformal_change_significance_lod
+[PASS] 27_precision_preserving_point_thinning
+[PASS] 28_drainage_and_ponding_analysis
+[PASS] 29_ai_exports_html_csv_dxf_roundtrip
+  [STRESS 5041 pts spatial-grid anomaly scan] ms=103.46 found=11
+[PASS] 30_spatial_grid_5000pts_stress_and_sensitivity_curve
+[PASS] 31_stepped_terrace_saves_cost_on_steep_slope
+[PASS] 32_earthwork_fleet_and_schedule_estimator
+[PASS] 33_boq_csv_and_enhanced_html_report_roundtrip
+  [BENCH 10201 pts Y-strip Delaunay+Vol] tris=20000 area=250000.00 ms=123.76
+[PASS] 34_10000_points_delaunay_and_volume_perf
+[PASS] 35_constrained_grade_opt_and_pareto_frontier
+  [DP MULTI-BENCH] benches=3 az=45.36 flat_sav=45.63% vs_axis2=37.50% ms=63.64
+[PASS] 36_oriented_multi_bench_dp_beats_single_and_axis_2bench
+[PASS] 37_pareto_and_multibench_v4_html_export
+[PASS] 38_corridor_earthwork_mass_haul_and_grade_opt
+[PASS] 39_obstacle_aware_haul_and_benched_pit_calculator
+[PASS] 40_las_binary_import_and_geojson_export_roundtrip
+[PASS] 41_v6_depth_hist_region_runoff_and_wall
+[PASS] 42_v6_geotechnical_strata_and_bishop_stability
+[PASS] 43_v6_landxml_obj_stl_interchange
+[PASS] 44_v6_spatial_index_and_50k_points_perf
+[PASS] 45_v7_watershed_stormwater_and_carbon_balance
+[PASS] 46_v7_landxml_dem_asc_and_glb_interchange
+  [BENCH 100489 pts 317x317 Mega-TIN] tris=199712 area=99856.00 ms=830.10
+[PASS] 47_v7_point_spatial_index_and_100k_mega_terrain
+[PASS] 48_v8_storage_curve_and_building_pad_grading
+[PASS] 49_v8_helmert_4param_and_stakeout_sheet
+  [BENCH 250000 pts 500x500 Parallel Mega-TIN] tris=498002 area=249001.00 ms=2125.68
+[PASS] 50_v8_parallel_250k_ultra_scale_engine
+[PASS] 51_v9_pipe_trench_and_progress_audit
+[PASS] 52_v9_stockpile_viewshed_and_solar_suitability
+[PASS] 53_v9_html20_and_trench_csv_export
+  [BENCH 499849 pts 707x707 Million-Tri TIN] tris=996872 area=498436.00 ms=3913.12
+  [BENCH 20164 pts O(NlogN) outline] ring_verts=564 ms=33.14
+[PASS] 54_v10_half_million_tin_and_fast_outline
+[PASS] 55_v10_flood_phasing_and_borehole_idw
+[PASS] 56_v10_html23_and_phasing_csv_export
+[PASS] 57_v11_robust_predicates_and_thread_scaling
+[PASS] 58_v11_publication_svg_export
+[PASS] 59_v12_adaptive_predicates_degenerate_stress
+[PASS] 60_v12_analytical_jacobian_and_spatial_idw_uncertainty
+[PASS] 61_v12_narrow_corridor_sections_prismoidal_and_thin_layer_hardening
+[PASS] 62_v12_perf_scale_env_and_boundary_hardening
+[PASS] 63_v12_cdt_extreme_breaklines_holes_and_slivers
+[PASS] 64_v12_deterministic_multicore_parallel_consistency
+[PASS] 65_v12_railway_delivery_dxf_svg_html_csv_exports
+[PASS] 66_v12_thin_layer_fubini_dunavant_rectification_and_fast_kernel
+[PASS] 67_v12_cross_engine_canonical_rectification_and_spatial_corr
+[PASS] 68_wave1_delaunay_cdt_predicates_and_tinsurface_mt
+[PASS] 69_wave1_geom_calc_cgcs2000_holes_compare_and_sync
+[PASS] 70_wave1_eng_analysis_inverted_bool_cgcs2000_and_conservation
+[PASS] 71_wave1_ai_optimizer_and_assistant_adversarial
+[PASS] 72_wave1_io_parsing_and_escape_adversarial
+=== Summary: PASSED 72 / 72 ===
+[STEP RESULT] Step 7.1: Core Tests Run #1/3 (tin_earthwork_tests, TIN_PERF_TIME_SCALE=10.0): exit=0, wall_ms=13256.8ms (13.26s)
+
+==================== Step 7.2: Core Tests Run #2/3 (tin_earthwork_tests, TIN_PERF_TIME_SCALE=10.0) ====================
+>>> $ /content/cpp_build/tin_earthwork_tests /content/tin-earthwork/test_data_1000.xlsx
+=== TIN Earthwork C++20 Core Unit Tests ===
+  [CONFIG] TIN_PERF_TIME_SCALE=10
+[PASS] 01_flat_analytical_cut_fill
+[PASS] 02_mixed_triangle_zero_line_split
+[PASS] 03_concave_L_boundary_clipping
+[PASS] 04_inclined_plane_design
+[PASS] 05_two_period_compare_overlay
+[PASS] 06_hole_subtraction
+[PASS] 07_cdt_breakline_constraint
+[PASS] 08_balance_elevation_default_and_soil_factors
+[PASS] 09_grid_check_linear_and_boundary_clip
+[PASS] 10_elevation_contours_sloped_plane
+[PASS] 11_longitudinal_profile_sampling
+  [BENCH test_data_1000.xlsx design=50.0 raw]  cut=3569.3669 fill=3876.4042 net=-307.0373 area=30016.0769 tris=1984 ms=24.9484
+  [BENCH test_data_1000.xlsx design=50.0 rect] cut=3569.3669 fill=3876.4042 net=-307.0373 area=30016.0769 tris=1984 ms=11.1388
+[PASS] 12_real_xlsx_and_io_roundtrips
+[PASS] 13_best_fit_plane_exact_recovery
+[PASS] 14_balance_plane_fixed_slope
+  [SECTIONS test_data_1000.xlsx @20m] stations=12 cut=3197.45 fill=3933.49
+[PASS] 15_parallel_sections_method_analytical_and_real
+[PASS] 16_strata_elevation_and_depth_conservation
+[PASS] 17_haul_plan_mass_conservation_and_optimization
+[PASS] 18_slope_grading_analytical_and_real
+[PASS] 19_exact_mcmf_haul_optimality
+[PASS] 20_grade_cost_optimizer
+[PASS] 21_anomaly_detector_and_repair
+[PASS] 22_uncertainty_analytical_mound
+[PASS] 23_adaptive_survey_beats_random
+[PASS] 24_bilingual_ai_assistant
+[PASS] 25_edge_cases_and_extreme_costs
+[PASS] 26_conformal_change_significance_lod
+[PASS] 27_precision_preserving_point_thinning
+[PASS] 28_drainage_and_ponding_analysis
+[PASS] 29_ai_exports_html_csv_dxf_roundtrip
+  [STRESS 5041 pts spatial-grid anomaly scan] ms=15.85 found=11
+[PASS] 30_spatial_grid_5000pts_stress_and_sensitivity_curve
+[PASS] 31_stepped_terrace_saves_cost_on_steep_slope
+[PASS] 32_earthwork_fleet_and_schedule_estimator
+[PASS] 33_boq_csv_and_enhanced_html_report_roundtrip
+  [BENCH 10201 pts Y-strip Delaunay+Vol] tris=20000 area=250000.00 ms=47.26
+[PASS] 34_10000_points_delaunay_and_volume_perf
+[PASS] 35_constrained_grade_opt_and_pareto_frontier
+  [DP MULTI-BENCH] benches=3 az=45.36 flat_sav=45.63% vs_axis2=37.50% ms=11.54
+[PASS] 36_oriented_multi_bench_dp_beats_single_and_axis_2bench
+[PASS] 37_pareto_and_multibench_v4_html_export
+[PASS] 38_corridor_earthwork_mass_haul_and_grade_opt
+[PASS] 39_obstacle_aware_haul_and_benched_pit_calculator
+[PASS] 40_las_binary_import_and_geojson_export_roundtrip
+[PASS] 41_v6_depth_hist_region_runoff_and_wall
+[PASS] 42_v6_geotechnical_strata_and_bishop_stability
+[PASS] 43_v6_landxml_obj_stl_interchange
+[PASS] 44_v6_spatial_index_and_50k_points_perf
+[PASS] 45_v7_watershed_stormwater_and_carbon_balance
+[PASS] 46_v7_landxml_dem_asc_and_glb_interchange
+  [BENCH 100489 pts 317x317 Mega-TIN] tris=199712 area=99856.00 ms=648.60
+[PASS] 47_v7_point_spatial_index_and_100k_mega_terrain
+[PASS] 48_v8_storage_curve_and_building_pad_grading
+[PASS] 49_v8_helmert_4param_and_stakeout_sheet
+  [BENCH 250000 pts 500x500 Parallel Mega-TIN] tris=498002 area=249001.00 ms=2060.03
+[PASS] 50_v8_parallel_250k_ultra_scale_engine
+[PASS] 51_v9_pipe_trench_and_progress_audit
+[PASS] 52_v9_stockpile_viewshed_and_solar_suitability
+[PASS] 53_v9_html20_and_trench_csv_export
+  [BENCH 499849 pts 707x707 Million-Tri TIN] tris=996872 area=498436.00 ms=3246.00
+  [BENCH 20164 pts O(NlogN) outline] ring_verts=564 ms=39.37
+[PASS] 54_v10_half_million_tin_and_fast_outline
+[PASS] 55_v10_flood_phasing_and_borehole_idw
+[PASS] 56_v10_html23_and_phasing_csv_export
+[PASS] 57_v11_robust_predicates_and_thread_scaling
+[PASS] 58_v11_publication_svg_export
+[PASS] 59_v12_adaptive_predicates_degenerate_stress
+[PASS] 60_v12_analytical_jacobian_and_spatial_idw_uncertainty
+[PASS] 61_v12_narrow_corridor_sections_prismoidal_and_thin_layer_hardening
+[PASS] 62_v12_perf_scale_env_and_boundary_hardening
+[PASS] 63_v12_cdt_extreme_breaklines_holes_and_slivers
+[PASS] 64_v12_deterministic_multicore_parallel_consistency
+[PASS] 65_v12_railway_delivery_dxf_svg_html_csv_exports
+[PASS] 66_v12_thin_layer_fubini_dunavant_rectification_and_fast_kernel
+[PASS] 67_v12_cross_engine_canonical_rectification_and_spatial_corr
+[PASS] 68_wave1_delaunay_cdt_predicates_and_tinsurface_mt
+[PASS] 69_wave1_geom_calc_cgcs2000_holes_compare_and_sync
+[PASS] 70_wave1_eng_analysis_inverted_bool_cgcs2000_and_conservation
+[PASS] 71_wave1_ai_optimizer_and_assistant_adversarial
+[PASS] 72_wave1_io_parsing_and_escape_adversarial
+=== Summary: PASSED 72 / 72 ===
+[STEP RESULT] Step 7.2: Core Tests Run #2/3 (tin_earthwork_tests, TIN_PERF_TIME_SCALE=10.0): exit=0, wall_ms=9018.0ms (9.02s)
+
+==================== Step 7.3: Core Tests Run #3/3 (tin_earthwork_tests, TIN_PERF_TIME_SCALE=10.0) ====================
+>>> $ /content/cpp_build/tin_earthwork_tests /content/tin-earthwork/test_data_1000.xlsx
+=== TIN Earthwork C++20 Core Unit Tests ===
+  [CONFIG] TIN_PERF_TIME_SCALE=10
+[PASS] 01_flat_analytical_cut_fill
+[PASS] 02_mixed_triangle_zero_line_split
+[PASS] 03_concave_L_boundary_clipping
+[PASS] 04_inclined_plane_design
+[PASS] 05_two_period_compare_overlay
+[PASS] 06_hole_subtraction
+[PASS] 07_cdt_breakline_constraint
+[PASS] 08_balance_elevation_default_and_soil_factors
+[PASS] 09_grid_check_linear_and_boundary_clip
+[PASS] 10_elevation_contours_sloped_plane
+[PASS] 11_longitudinal_profile_sampling
+  [BENCH test_data_1000.xlsx design=50.0 raw]  cut=3569.3669 fill=3876.4042 net=-307.0373 area=30016.0769 tris=1984 ms=5.6153
+  [BENCH test_data_1000.xlsx design=50.0 rect] cut=3569.3669 fill=3876.4042 net=-307.0373 area=30016.0769 tris=1984 ms=6.7219
+[PASS] 12_real_xlsx_and_io_roundtrips
+[PASS] 13_best_fit_plane_exact_recovery
+[PASS] 14_balance_plane_fixed_slope
+  [SECTIONS test_data_1000.xlsx @20m] stations=12 cut=3197.45 fill=3933.49
+[PASS] 15_parallel_sections_method_analytical_and_real
+[PASS] 16_strata_elevation_and_depth_conservation
+[PASS] 17_haul_plan_mass_conservation_and_optimization
+[PASS] 18_slope_grading_analytical_and_real
+[PASS] 19_exact_mcmf_haul_optimality
+[PASS] 20_grade_cost_optimizer
+[PASS] 21_anomaly_detector_and_repair
+[PASS] 22_uncertainty_analytical_mound
+[PASS] 23_adaptive_survey_beats_random
+[PASS] 24_bilingual_ai_assistant
+[PASS] 25_edge_cases_and_extreme_costs
+[PASS] 26_conformal_change_significance_lod
+[PASS] 27_precision_preserving_point_thinning
+[PASS] 28_drainage_and_ponding_analysis
+[PASS] 29_ai_exports_html_csv_dxf_roundtrip
+  [STRESS 5041 pts spatial-grid anomaly scan] ms=19.08 found=11
+[PASS] 30_spatial_grid_5000pts_stress_and_sensitivity_curve
+[PASS] 31_stepped_terrace_saves_cost_on_steep_slope
+[PASS] 32_earthwork_fleet_and_schedule_estimator
+[PASS] 33_boq_csv_and_enhanced_html_report_roundtrip
+  [BENCH 10201 pts Y-strip Delaunay+Vol] tris=20000 area=250000.00 ms=29.75
+[PASS] 34_10000_points_delaunay_and_volume_perf
+[PASS] 35_constrained_grade_opt_and_pareto_frontier
+  [DP MULTI-BENCH] benches=3 az=45.36 flat_sav=45.63% vs_axis2=37.50% ms=13.87
+[PASS] 36_oriented_multi_bench_dp_beats_single_and_axis_2bench
+[PASS] 37_pareto_and_multibench_v4_html_export
+[PASS] 38_corridor_earthwork_mass_haul_and_grade_opt
+[PASS] 39_obstacle_aware_haul_and_benched_pit_calculator
+[PASS] 40_las_binary_import_and_geojson_export_roundtrip
+[PASS] 41_v6_depth_hist_region_runoff_and_wall
+[PASS] 42_v6_geotechnical_strata_and_bishop_stability
+[PASS] 43_v6_landxml_obj_stl_interchange
+[PASS] 44_v6_spatial_index_and_50k_points_perf
+[PASS] 45_v7_watershed_stormwater_and_carbon_balance
+[PASS] 46_v7_landxml_dem_asc_and_glb_interchange
+  [BENCH 100489 pts 317x317 Mega-TIN] tris=199712 area=99856.00 ms=244.49
+[PASS] 47_v7_point_spatial_index_and_100k_mega_terrain
+[PASS] 48_v8_storage_curve_and_building_pad_grading
+[PASS] 49_v8_helmert_4param_and_stakeout_sheet
+  [BENCH 250000 pts 500x500 Parallel Mega-TIN] tris=498002 area=249001.00 ms=604.47
+[PASS] 50_v8_parallel_250k_ultra_scale_engine
+[PASS] 51_v9_pipe_trench_and_progress_audit
+[PASS] 52_v9_stockpile_viewshed_and_solar_suitability
+[PASS] 53_v9_html20_and_trench_csv_export
+  [BENCH 499849 pts 707x707 Million-Tri TIN] tris=996872 area=498436.00 ms=1318.43
+  [BENCH 20164 pts O(NlogN) outline] ring_verts=564 ms=18.46
+[PASS] 54_v10_half_million_tin_and_fast_outline
+[PASS] 55_v10_flood_phasing_and_borehole_idw
+[PASS] 56_v10_html23_and_phasing_csv_export
+[PASS] 57_v11_robust_predicates_and_thread_scaling
+[PASS] 58_v11_publication_svg_export
+[PASS] 59_v12_adaptive_predicates_degenerate_stress
+[PASS] 60_v12_analytical_jacobian_and_spatial_idw_uncertainty
+[PASS] 61_v12_narrow_corridor_sections_prismoidal_and_thin_layer_hardening
+[PASS] 62_v12_perf_scale_env_and_boundary_hardening
+[PASS] 63_v12_cdt_extreme_breaklines_holes_and_slivers
+[PASS] 64_v12_deterministic_multicore_parallel_consistency
+[PASS] 65_v12_railway_delivery_dxf_svg_html_csv_exports
+[PASS] 66_v12_thin_layer_fubini_dunavant_rectification_and_fast_kernel
+[PASS] 67_v12_cross_engine_canonical_rectification_and_spatial_corr
+[PASS] 68_wave1_delaunay_cdt_predicates_and_tinsurface_mt
+[PASS] 69_wave1_geom_calc_cgcs2000_holes_compare_and_sync
+[PASS] 70_wave1_eng_analysis_inverted_bool_cgcs2000_and_conservation
+[PASS] 71_wave1_ai_optimizer_and_assistant_adversarial
+[PASS] 72_wave1_io_parsing_and_escape_adversarial
+=== Summary: PASSED 72 / 72 ===
+[STEP RESULT] Step 7.3: Core Tests Run #3/3 (tin_earthwork_tests, TIN_PERF_TIME_SCALE=10.0): exit=0, wall_ms=4019.3ms (4.02s)
+
+================ WAVE 2 FINAL C++20 SUMMARY ================
+ALL_GATE_PASS : True
+CMake Config  : exit=0 (791.8ms)
+CMake Build   : exit=0 (212843.3ms) | warnings=0 | errors=0
+CTest (10x)   : exit=0 (9937.8ms)
+UI Tests      : exit=0 (1792.2ms)
+Benchmark JSON: exit=0 (3478.3ms)
+CLI Full      : exit=0 (556.9ms) | RFC8259=OK, version=11.0.0, keys=42, health=100, svg=1228280B
+CLI Uncert    : exit=0 (246.3ms) | RFC8259=OK, missing=[], H0=49.98977090424824, net_ci95=341.08032713541303, sections=13, svg=1126945B
+Core 3x Runs  : rcs=[0, 0, 0] | wall_ms=[13256.8, 9018.0, 4019.3] | summaries=['=== Summary: PASSED 72 / 72 ===', '=== Summary: PASSED 72 / 72 ===', '=== Summary: PASSED 72 / 72 ===']
+--- 3-Run Real Wall-Clock & Median (2-vCPU Xeon @ 2.20GHz) ---
+  1k_raw_ms     : runs=[9.0, 24.95, 5.62] | median=9.00ms
+  1k_rect_ms    : runs=[10.43, 11.14, 6.72] | median=10.43ms
+  10k_ms        : runs=[123.76, 47.26, 29.75] | median=47.26ms | 1x_limit=25.0ms (OVER_1x(1.89x)) | 10x=PASS_10x
+  100k_ms       : runs=[830.1, 648.6, 244.49] | median=648.60ms | 1x_limit=200.0ms (OVER_1x(3.24x)) | 10x=PASS_10x
+  250k_ms       : runs=[2125.68, 2060.03, 604.47] | median=2060.03ms | 1x_limit=260.0ms (OVER_1x(7.92x)) | 10x=PASS_10x
+  500k_ms       : runs=[3913.12, 3246.0, 1318.43] | median=3246.00ms | 1x_limit=420.0ms (OVER_1x(7.73x)) | 10x=PASS_10x
+  outline_20k_ms: runs=[33.14, 39.37, 18.46] | median=33.14ms | 1x_limit=35.0ms (PASS_1x) | 10x=PASS_10x
+--- Benchmark --json Key Timings ---
+  tin_ms: 2.3063
+  tin_10k_ms: 16.0091
+  tin_50k_ms: 13.1882
+  tin_100k_total_ms: 149.0611
+  tin_250k_total_ms: 397.9227
+  tin_500k_total_ms: 961.8284
+  outline_20k_ms: 16.3892
+  ui_contrast: 15.9506
+  spatial_speedup: 3406.4567
+  point_index_speedup: 953.3789
+============================================================

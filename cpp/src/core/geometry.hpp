@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/types.hpp"
+#include <cstddef>
 #include <optional>
 #include <tuple>
 #include <vector>

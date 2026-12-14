@@ -1,7 +1,10 @@
+import pytest
+
 from core.calculator import SurveyPoint
 from utils.data_handler import save_project
 
 
+@pytest.mark.gui
 def test_apply_project_restores_points_boundary_and_design_settings(main_window, tmp_path):
     app = main_window
     points = [

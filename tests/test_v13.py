@@ -1,3 +1,5 @@
+import pytest
+
 from core.calculator import SurveyPoint
 from utils.recent_projects import forget_recent, load_recent, remember_recent
 from utils.survey_edit import (
@@ -57,6 +59,7 @@ def test_remember_and_reopen_recent_projects(tmp_path, monkeypatch):
     assert str(missing.resolve()) not in load_recent()
 
 
+@pytest.mark.gui
 def test_import_frame_edit_offset_and_recent_project(main_window, tmp_path):
     app = main_window
     app.import_frame.points = [

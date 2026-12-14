@@ -1,0 +1,102 @@
+=== WAVE 1 STAGE A (PYTHON + XVFB GUI + E2E) COLAB VERIFICATION ===
+TimestampUTC : 2026-12-13T02:46:05.179566+00:00
+Platform     : Linux-6.6.159+-x86_64-with-glibc2.39
+Python       : 3.13.18 (/usr/bin/python3)
+TestFiles    : 55 test_*.py files
+
+==================== Step 1: Non-GUI Full Pytest (-m 'not gui') ====================
+>>> $ /usr/bin/python3 -m pytest -q -rs -m not gui --ignore=tests/gui_stress_test.py --ignore=tests/test_boundary_editor.py --ignore=tests/test_calculation_frame.py --ignore=tests/test_gui_breaklines.py --ignore=tests/test_gui_flow.py --ignore=tests/test_gui_v20.py --ignore=tests/test_gui_v21.py --ignore=tests/test_gui_v22.py --ignore=tests/test_layout.py --ignore=tests/test_theme.py --ignore=tests/test_window_fixture.py
+
+==================================== ERRORS ====================================
+___________ ERROR collecting tests/test_wave1_io_data_adversarial.py ___________
+ImportError while importing test module '/content/tin-earthwork/tests/test_wave1_io_data_adversarial.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_wave1_io_data_adversarial.py:23: in <module>
+    from utils.fileio import read_text_file
+E   ImportError: cannot import name 'read_text_file' from 'utils.fileio' (/content/tin-earthwork/utils/fileio.py)
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+14 deselected, 1 error in 4.76s
+[STEP RESULT] Step 1: Non-GUI Full Pytest (-m 'not gui'): exit=2, wall_ms=7841.3ms (7.84s)
+
+==================== Step 2: Xvfb Marked GUI Pytest (-m gui) ====================
+>>> $ xvfb-run -a -s -screen 0 1440x900x24 /usr/bin/python3 -m pytest -q -rs -m gui
+
+==================================== ERRORS ====================================
+___________ ERROR collecting tests/test_wave1_io_data_adversarial.py ___________
+ImportError while importing test module '/content/tin-earthwork/tests/test_wave1_io_data_adversarial.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_wave1_io_data_adversarial.py:23: in <module>
+    from utils.fileio import read_text_file
+E   ImportError: cannot import name 'read_text_file' from 'utils.fileio' (/content/tin-earthwork/utils/fileio.py)
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+439 deselected, 1 error in 2.29s
+[STEP RESULT] Step 2: Xvfb Marked GUI Pytest (-m gui): exit=2, wall_ms=4523.3ms (4.52s)
+
+==================== Step 3: Xvfb Pure GUI Pytest (11 files) ====================
+>>> $ xvfb-run -a -s -screen 0 1440x900x24 /usr/bin/python3 -m pytest -q -rs tests/test_import_integrity.py tests/test_boundary_editor.py tests/test_calculation_frame.py tests/test_layout.py tests/test_gui_flow.py tests/test_gui_v20.py tests/test_gui_v21.py tests/test_gui_v22.py tests/test_theme.py tests/test_window_fixture.py tests/test_gui_breaklines.py
+libEGL warning: DRI3 error: Could not get DRI3 device
+libEGL warning: Ensure your X server supports DRI3 to get accelerated rendering
+....................F................................................... [ 63%]
+.........................................                                [100%]
+=================================== FAILURES ===================================
+________________ test_import_collected_boundary_points_with_ids ________________
+
+frame = <gui.boundary_frame.BoundaryFrame object .!notebook.!boundaryframe>
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/test_import_collected_boundary0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7dfe7fecc550>
+
+    def test_import_collected_boundary_points_with_ids(frame, tmp_path, monkeypatch):
+        path = tmp_path / "边界点.csv"
+        path.write_text("1,10.0,10.0,5.2\n2,90.0,10.0,5.3\n3,,80.0,5.1\n4,90.0,80.0,5.1\n5,10.0,80.0,5.0\n", encoding="utf-8")
+        monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda *a, **k: str(path))
+        frame._import_boundary()
+>       assert frame.boundary == [(10.0, 10.0), (90.0, 10.0), (90.0, 80.0), (10.0, 80.0)]
+E       assert [(10.0, 5.2),..., (80.0, 5.0)] == [(10.0, 10.0)... (10.0, 80.0)]
+E         
+E         At index 0 diff: (10.0, 5.2) != (10.0, 10.0)
+E         Use -v to get more diff
+
+tests/test_boundary_editor.py:240: AssertionError
+1 failed, 112 passed in 270.24s (0:04:30)
+[STEP RESULT] Step 3: Xvfb Pure GUI Pytest (11 files): exit=1, wall_ms=273620.0ms (273.62s)
+
+==================== Step 4: E2E Pipeline (run_full_test.py) ====================
+>>> $ /usr/bin/python3 run_full_test.py --output-dir /content/e2e_out
+============================================================
+TIN 土方自动算量系统 - 自动化全流程测试
+============================================================
+
+[1/13] 生成测试数据: /content/e2e_out/test_data_1000.xlsx (1000 点)
+    导入质量检查提示：检测到统计离群值，继续使用确定性测试数据。
+[2/13] 导入并验证通过: 1000 点
+[3/13] 设置矩形边界: 4 点
+[4/13] 计算通过: 1969 个三角形，计算面积 29782.3 m²
+    提示: 计算边界面积 30000.0 m²，其中 217.7 m²（0.7%）不在测点覆盖范围内，这部分没有计入方量。请补测边界附近的点，或把边界收进测点范围。
+[5/13] Excel/CSV/文本报告导出通过
+[6/13] 斜面设计面计算通过: 挖方 5119.4 m³，填方 5499.1 m³
+[7/13] 挖空区与挖填平衡通过: 平衡标高 49.9927 m，最优斜面坡度 +0.004% / -0.038%
+[8/13] 两期对比通过: 后期 704 点，挖方 14822.1 m³，平均下挖 0.496 m
+[9/13] 等高线（174 条）、断面法（21 个断面，净方量相差 4.41%）、设计三角网通过
+[10/13] 方格网校核（边长 10 m，300 格，净方量相差 1.45%）与导出通过（PDF 7 页，1,142,712 B）
+[11/13] 分层土方（3 层）、土方调配（12 区，平均运距 47.4 m）、场地放坡（挖 548.6 / 填 776.2 m³）通过
+[12/13] 不确定度评定：挖填差值 -539.7 ± 635.3 m³（95%），推荐补测 10 点；97% 面积高差不显著；
+        规划补测：挖方和填方目前 ±15.3%，要达到 ±2.0%：预计需补测 10 点以上（保守估计 6749 点）。先按推荐位置补测第一批 10 点，导入后重新评定
+[13/13] 全流程通过，共校验 8 项产物（含离线三维交互 HTML：1969 三角面，270,344 B，零外链），输出目录: /content/e2e_out
+[STEP RESULT] Step 4: E2E Pipeline (run_full_test.py): exit=0, wall_ms=33683.6ms (33.68s)
+
+================ WAVE 1 STAGE A SUMMARY ================
+Step 1 (Non-GUI)    : exit=2 | 7841.3ms | 14 deselected, 1 error in 4.76s | skips=0
+Step 2 (Xvfb -m gui): exit=2 | 4523.3ms | 439 deselected, 1 error in 2.29s | skips=0
+Step 3 (Xvfb 11f)   : exit=1 | 273620.0ms | 1 failed, 112 passed in 270.24s (0:04:30) | skips=0
+Step 4 (E2E 13/13)  : exit=0 | ok=True | 33683.6ms | artifacts=8/8
+  PDF  : %PDF-1.4, size=1,142,712B, pages=7, hdr_ok=True, eof_ok=True
+  HTML : size=270,344B, doctype=True, offline=True, canvas=True, corp=True
+========================================================

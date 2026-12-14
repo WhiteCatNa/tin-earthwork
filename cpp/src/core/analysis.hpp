@@ -22,12 +22,28 @@ PlaneBalanceResult solve_best_fit_plane(
     const TINEarthworkCalculator& calculator,
     const SoilFactors& factors = SoilFactors{});
 
+// 平行横断面法扩展配置（支持绝对起讫里程、整桩对齐、反向推进及棱柱体公式）
+struct SectionOptions {
+    double spacing = 20.0;
+    double azimuth_deg = 0.0;
+    int samples_per_section = 180;
+    double start_station_m = 0.0;        // 起始绝对里程 (m)，如 6048.3 -> K6+048.3
+    bool anchor_to_spacing_grid = false; // 起点后按 spacing 整桩号推进 (如 K6+050, K6+075...)
+    bool reverse_direction = false;      // 反转推进方向（如北->南递增里程）
+    bool use_prismoidal = false;         // 棱柱体公式 V = (L/6)*(A1 + 4*Am + A2)
+};
+
 // 平行横断面法批量土方计算（平均断面法，支持任意推进方位角）
 SectionMethodResult run_sections(
     TINEarthworkCalculator& calculator,
     double spacing = 20.0,
     double azimuth_deg = 0.0,
     int samples_per_section = 180);
+
+// 平行横断面法增强入口（精确凹边界/挖空裁剪 + 里程锚定 + 棱柱体公式）
+SectionMethodResult run_sections_ex(
+    TINEarthworkCalculator& calculator,
+    const SectionOptions& opts);
 
 // 方格网自动建议边长（控制格数 <= 2500）
 double suggest_grid_spacing(double width, double height);

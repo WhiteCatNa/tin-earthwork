@@ -1,11 +1,12 @@
 """界面主题：卡片里的控件换成卡片底色，步骤导航可切换页面。"""
+import gc
 import tkinter as tk
 from tkinter import ttk
 
 import pytest
 
 import main as app_main
-from conftest import create_main_window
+from conftest import create_main_window, destroy_main_window
 from gui.theme import COLORS
 from run_full_test import generate_test_data
 
@@ -18,8 +19,12 @@ def app(tmp_path, monkeypatch):
         monkeypatch.setattr(f"tkinter.messagebox.{name}", lambda *a, **k: "ok")
     window = create_main_window(hidden=False)
     window.update()
-    yield window
-    window.destroy()
+    try:
+        yield window
+    finally:
+        destroy_main_window(window)
+        window = None
+        gc.collect()
 
 
 def _background(widget):

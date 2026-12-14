@@ -2,6 +2,7 @@
 
 #include "core/calculator.hpp"
 #include "core/types.hpp"
+#include <limits>
 #include <string>
 #include <vector>
 

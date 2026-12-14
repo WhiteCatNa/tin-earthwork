@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -66,10 +67,19 @@ struct SoilBalance {
     double fill = 0.0;
     SoilFactors factors;
 
-    double cut_loose() const { return cut * factors.loose; }
-    double fill_natural() const { return fill / factors.compact; }
+    double cut_loose() const {
+        const double k = (std::isfinite(factors.loose) && factors.loose > 0.0) ? factors.loose : 1.0;
+        return cut * k;
+    }
+    double fill_natural() const {
+        const double k = (std::isfinite(factors.compact) && factors.compact > 0.0) ? factors.compact : 1.0;
+        return fill / k;
+    }
     double surplus() const { return cut - fill_natural(); }
-    double export_loose() const { return std::max(surplus(), 0.0) * factors.loose; }
+    double export_loose() const {
+        const double k = (std::isfinite(factors.loose) && factors.loose > 0.0) ? factors.loose : 1.0;
+        return std::max(surplus(), 0.0) * k;
+    }
     double borrow_natural() const { return std::max(-surplus(), 0.0); }
 };
 
@@ -204,6 +214,8 @@ struct SectionMethodResult {
     double total_cut = 0.0;
     double total_fill = 0.0;
     double total_length = 0.0;
+    double start_station_m = 0.0;
+    bool used_prismoidal = false;
 
     double net_volume() const { return total_cut - total_fill; }
 };

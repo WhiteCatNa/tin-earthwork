@@ -4,11 +4,17 @@
 无需 GUI 交互，直接在命令行运行。
 """
 import argparse
+import json
 import os
+import re
 import sys
+import traceback
+import warnings
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _ROOT_DIR not in sys.path:
+    sys.path.insert(0, _ROOT_DIR)
 
 import numpy as np
 import pandas as pd
@@ -26,11 +32,113 @@ from core.surface import PlaneDesign
 from core.uncertainty import evaluate_uncertainty
 from core.survey_plan import plan_survey
 from utils.data_handler import DataImporter, DataExporter
+from utils.web_report import export_interactive_3d_html
+
+
+_CJK_FONT_CANDIDATES = (
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Heiti SC",
+    "Songti SC",
+    "Microsoft YaHei",
+    "SimHei",
+    "SimSun",
+    "Noto Sans CJK SC",
+    "Noto Sans CJK JP",
+    "Noto Sans CJK TC",
+    "Noto Serif CJK SC",
+    "WenQuanYi Micro Hei",
+    "WenQuanYi Zen Hei",
+    "Droid Sans Fallback",
+    "Source Han Sans SC",
+    "Source Han Sans CN",
+    "AR PL UMing CN",
+    "AR PL UKai CN",
+)
 
 
 def _require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def _configure_headless_environment() -> None:
+    """配置 Linux/Colab 无头运行环境（UTF-8 输出、Agg 后端与中文字体回退）。
+
+    仅在执行端到端流程时调用，避免 GUI 测试导入 generate_test_data 时覆盖 TkAgg 后端。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+    os.environ["MPLBACKEND"] = "Agg"
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.font_manager as fm
+    from utils.plotter import setup_chinese_font
+
+    setup_chinese_font(force_refresh=True)
+    matplotlib.rcParams["axes.unicode_minus"] = False
+    available = {font.name for font in fm.fontManager.ttflist}
+    cjk_fonts = [name for name in _CJK_FONT_CANDIDATES if name in available]
+    fallback_fonts = list(cjk_fonts)
+    for latin in ("Arial Unicode MS", "DejaVu Sans", "Liberation Sans", "Arial"):
+        if latin in available and latin not in fallback_fonts:
+            fallback_fonts.append(latin)
+    if not fallback_fonts:
+        fallback_fonts = ["DejaVu Sans"]
+
+    matplotlib.rcParams["font.sans-serif"] = fallback_fonts
+    matplotlib.rcParams["font.family"] = fallback_fonts
+
+    if not cjk_fonts:
+        warnings.filterwarnings(
+            "ignore",
+            message=r"Glyph .* missing from font.*",
+            category=UserWarning,
+        )
+        print("    环境提示：当前无头环境未检测到中文字体，已回退至拉丁字体（不影响 PDF/数据校验）。")
+
+
+def _prepare_output_dir(output_dir) -> Path:
+    """规范化并创建测试输出目录，确认路径可写。"""
+    path = Path(output_dir).expanduser().resolve()
+    if path.exists() and not path.is_dir():
+        raise RuntimeError(f"输出路径已存在且不是目录: {path}")
+    path.mkdir(parents=True, exist_ok=True)
+    _require(path.is_dir(), f"输出目录创建失败: {path}")
+    _require(os.access(path, os.W_OK), f"输出目录不可写: {path}")
+    return path
+
+
+def _verify_pdf_file(pdf_path: Path) -> int:
+    """严格校验 PDF 计算书文件头、尾标与页数，返回页数。"""
+    _require(pdf_path.is_file() and pdf_path.stat().st_size > 0, f"PDF 计算书不存在或为空: {pdf_path}")
+    pdf_bytes = pdf_path.read_bytes()
+    _require(pdf_bytes.startswith(b"%PDF-"), f"PDF 计算书文件头无效: {pdf_path}")
+    _require(b"%%EOF" in pdf_bytes[-1024:], f"PDF 计算书缺少 %%EOF 结束标记: {pdf_path}")
+    pages = len(re.findall(rb"/Type\s*/Page(?![A-Za-z])", pdf_bytes))
+    _require(pages >= 3, f"PDF 计算书页数异常（仅检测到 {pages} 页）: {pdf_path}")
+    return pages
+
+
+def _verify_html_twin_file(html_path: Path) -> int:
+    """严格校验离线三维交互 HTML 数字孪生报告（非空、零外链、含 <canvas 与内嵌三角网）。"""
+    _require(html_path.is_file() and html_path.stat().st_size > 0, f"三维交互 HTML 报告不存在或为空: {html_path}")
+    html = html_path.read_text(encoding="utf-8")
+    _require(html.startswith("<!DOCTYPE html>"), f"三维交互 HTML 文件头无效: {html_path}")
+    _require("http://" not in html and "https://" not in html, f"三维交互 HTML 检测到外链依赖: {html_path}")
+    _require("<canvas" in html, f"三维交互 HTML 缺少 <canvas 视口元素: {html_path}")
+    _require("安徽铁建工程有限公司" in html and "蒋志伟" in html, f"三维交互 HTML 缺少标准单位/作者落款: {html_path}")
+    match = re.search(r'<script id="tin-data" type="application/json">(.*?)</script>', html, re.S)
+    _require(match is not None, f"三维交互 HTML 缺少内嵌 tin-data JSON 数据块: {html_path}")
+    payload = json.loads(match.group(1))
+    tri_count = len(payload.get("tris") or [])
+    _require(tri_count > 0, f"三维交互 HTML 内嵌三角网为空: {html_path}")
+    return tri_count
 
 
 def generate_test_data(seed=42):
@@ -62,8 +170,8 @@ def save_test_excel(points, filepath):
 
 def run_full_pipeline(output_dir="."):
     """运行完整流程并将所有产物写入 output_dir。"""
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    _configure_headless_environment()
+    output_dir = _prepare_output_dir(output_dir)
     print("=" * 60)
     print("TIN 土方自动算量系统 - 自动化全流程测试")
     print("=" * 60)
@@ -107,7 +215,11 @@ def run_full_pipeline(output_dir="."):
     _require(report_path.is_file() and report_path.stat().st_size > 0, "Excel 报告为空")
     _require(csv_path.is_file() and csv_path.stat().st_size > 0, "CSV 明细为空")
     _require(txt_path.is_file() and txt_path.stat().st_size > 0, "文本报告为空")
-    _require(load_workbook(report_path).sheetnames == ["土方量汇总表", "计算边界", "三角形计算明细", "异常数据检查"], "Excel 工作表不完整")
+    wb_report = load_workbook(report_path)
+    try:
+        _require(wb_report.sheetnames == ["土方量汇总表", "计算边界", "三角形计算明细", "异常数据检查"], "Excel 工作表不完整")
+    finally:
+        wb_report.close()
     _require(not pd.read_csv(csv_path, encoding="utf-8-sig").empty, "CSV 明细没有数据")
     print(f"[5/13] Excel/CSV/文本报告导出通过")
 
@@ -169,15 +281,25 @@ def run_full_pipeline(output_dir="."):
     compare_excel = output_dir / "两期对比_方格网校核.xlsx"
     compare_dxf = output_dir / "两期对比_方格网.dxf"
     compare_pdf = output_dir / "两期对比_计算书.pdf"
-    exporter.export_summary_excel(compare, compare_excel, imported_points)
-    exporter.export_boundary_dxf(compare, compare_dxf)
-    exporter.export_pdf_report(compare, len(imported_points), imported_points, boundary, compare_pdf)
-    sheets = load_workbook(compare_excel).sheetnames
+    _require(exporter.export_summary_excel(compare, compare_excel, imported_points), "两期对比 Excel 导出失败")
+    _require(exporter.export_boundary_dxf(compare, compare_dxf), "两期对比 DXF 导出失败")
+    _require(
+        exporter.export_pdf_report(compare, len(imported_points), imported_points, boundary, compare_pdf),
+        "两期对比 PDF 计算书导出失败",
+    )
+    _require(compare_excel.is_file() and compare_excel.stat().st_size > 0, "两期对比 Excel 文件为空")
+    _require(compare_dxf.is_file() and compare_dxf.stat().st_size > 0, "两期对比 DXF 文件为空")
+    wb_compare = load_workbook(compare_excel)
+    try:
+        sheets = wb_compare.sheetnames
+    finally:
+        wb_compare.close()
     _require(sheets[-4:] == ["方格网校核", "方格网角点", "方格网方格", "断面法"], f"方格网/断面法工作表不完整: {sheets}")
     dxf_text = compare_dxf.read_text(encoding="utf-8")
     _require("GRID_HEIGHT" in dxf_text and "CONTOUR" in dxf_text and "SECTION" in dxf_text, "DXF 缺少方格网、等高线或断面线")
-    _require(compare_pdf.read_bytes().startswith(b"%PDF"), "PDF 计算书无效")
-    print(f"[10/13] 方格网校核（边长 10 m，{len(grid.cells)} 格，净方量相差 {relative:.2%}）与导出通过")
+    pdf_pages = _verify_pdf_file(compare_pdf)
+    print(f"[10/13] 方格网校核（边长 10 m，{len(grid.cells)} 格，净方量相差 {relative:.2%}）与导出通过"
+          f"（PDF {pdf_pages} 页，{compare_pdf.stat().st_size:,} B）")
     # 分层土方、土方调配、场地放坡
     calc.set_compare_points(None)
     calc.set_design_elevation(design_elevation)
@@ -198,9 +320,33 @@ def run_full_pipeline(output_dir="."):
     significance = uncertainty.significance
     _require(significance is not None and significance.area > 0, "变化显著性未完成")
     plan = plan_survey(uncertainty, len(calc.points), 0.02)
+    plan_summary = plan.summary_text()
+    _require(bool(plan_summary and plan_summary.strip()), "规划补测摘要为空")
     print(f"[12/13] 不确定度评定：挖填差值 {estimate:.1f} ± {half:.1f} m³（95%），推荐补测 {len(uncertainty.recommendations)} 点；"
-          f"{significance.uncertain_ratio:.0%} 面积高差不显著；\n        规划补测：{plan.summary_text()}")
-    print(f"[13/13] 全流程通过，输出目录: {output_dir}")
+          f"{significance.uncertain_ratio:.0%} 面积高差不显著；\n        规划补测：{plan_summary}")
+    twin_html = output_dir / "三维数字孪生报告_自动化测试.html"
+    export_interactive_3d_html(
+        flat_result,
+        twin_html,
+        title="TIN土方计算项目 - 自动化测试三维交互数字孪生报告",
+        points=imported_points,
+        boundary=boundary,
+    )
+    twin_tris = _verify_html_twin_file(twin_html)
+    expected_artifacts = (
+        excel_path,
+        report_path,
+        csv_path,
+        txt_path,
+        compare_excel,
+        compare_dxf,
+        compare_pdf,
+        twin_html,
+    )
+    for artifact in expected_artifacts:
+        _require(artifact.is_file() and artifact.stat().st_size > 0, f"预期产物缺失或为空: {artifact}")
+    print(f"[13/13] 全流程通过，共校验 {len(expected_artifacts)} 项产物"
+          f"（含离线三维交互 HTML：{twin_tris} 三角面，{twin_html.stat().st_size:,} B，零外链），输出目录: {output_dir}")
     return result
 
 
@@ -219,8 +365,21 @@ def generate_after_data(seed=7):
     return points
 
 
-if __name__ == "__main__":
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="运行 TIN 土方全流程自动化测试")
     parser.add_argument("--output-dir", default=".", help="测试产物输出目录")
-    args = parser.parse_args()
-    run_full_pipeline(args.output_dir)
+    args = parser.parse_args(argv)
+    try:
+        run_full_pipeline(args.output_dir)
+    except KeyboardInterrupt:
+        print("自动化测试被中断。", file=sys.stderr)
+        return 130
+    except Exception as exc:
+        print(f"自动化测试失败: {exc}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

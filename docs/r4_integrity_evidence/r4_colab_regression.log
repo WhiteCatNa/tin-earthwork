@@ -1,0 +1,22 @@
+=== [1] R4 Dedicated Integrity Tests (tests/test_import_integrity.py, -rs) ===
+libEGL warning: DRI3 error: Could not get DRI3 device
+libEGL warning: Ensure your X server supports DRI3 to get accelerated rendering
+......                                                                   [100%]
+6 passed in 11.39s
+
+=== [2] Xvfb Marked GUI Regression (-m gui: test_project/test_v13/test_merge_integration, -rs) ===
+....                                                                     [100%]
+4 passed, 371 deselected in 9.84s
+
+=== [3] Affected Non-GUI Tests (6 files, -m 'not gui', -rs) ===
+.......................................                                  [100%]
+39 passed, 4 deselected in 3.18s
+
+=== [4] R4 Import Integrity Probe (xvfb -dpi 96) ===
+libEGL warning: DRI3 error: Could not get DRI3 device
+libEGL warning: Ensure your X server supports DRI3 to get accelerated rendering
+{"total_checks": 11, "passed_checks": 11, "all_passed": true, "screenshots_count": 2}
+
+=== [5] Prior Full Pure GUI & Targeted GUI Runs (same R4-v2 codebase) ===
+- 11 pure GUI files (incl. test_import_integrity.py): 111 passed in 267.10s, 0 warnings (rc=0)
+- Post-PathLike targeted GUI (test_import_integrity + test_gui_flow + test_gui_v22 + test_theme): 35 passed in 66.31s, 0 warnings (rc=0)

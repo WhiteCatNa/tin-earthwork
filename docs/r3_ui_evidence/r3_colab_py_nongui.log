@@ -1,0 +1,10 @@
+$ /usr/bin/python3 -m pytest -m not gui -q -rs --ignore=tests/gui_stress_test.py --ignore=tests/test_boundary_editor.py --ignore=tests/test_calculation_frame.py --ignore=tests/test_gui_breaklines.py --ignore=tests/test_gui_flow.py --ignore=tests/test_gui_v20.py --ignore=tests/test_gui_v21.py --ignore=tests/test_gui_v22.py --ignore=tests/test_layout.py --ignore=tests/test_theme.py --ignore=tests/test_window_fixture.py
+........................................................................ [ 19%]
+........................................................................ [ 38%]
+........................................................................ [ 58%]
+........................................................................ [ 77%]
+........................................................................ [ 97%]
+..........s                                                              [100%]
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_web_report.py:324: Flagship HTML report not bundled in isolated CI package
+370 passed, 1 skipped, 4 deselected in 58.58s

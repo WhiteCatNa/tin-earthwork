@@ -1,0 +1,290 @@
+
+--- [C++] CMake Configure (Release) ---
+>>> $ cmake -S /content/tin-earthwork/cpp -B /content/cpp_build -DCMAKE_BUILD_TYPE=Release
+-- The C compiler identification is GNU 13.3.0
+-- The CXX compiler identification is GNU 13.3.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- Configuring done (0.7s)
+-- Generating done (0.0s)
+-- Build files have been written to: /content/cpp_build
+[ok] CMake Configure (Release) finished in 0.91s
+
+--- [C++] CMake Build (-j2) ---
+>>> $ cmake --build /content/cpp_build -j2
+[  3%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/delaunay.cpp.o
+[  7%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/geometry.cpp.o
+[ 11%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/calculator.cpp.o
+[ 14%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/analysis.cpp.o
+[ 18%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/engineering.cpp.o
+[ 22%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/ai_optimizer.cpp.o
+[ 25%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/core/ai_assistant.cpp.o
+[ 29%] Building CXX object CMakeFiles/tin_earthwork_core.dir/src/io/io.cpp.o
+[ 33%] Building C object CMakeFiles/tin_earthwork_core.dir/third_party/miniz/miniz.c.o
+/content/tin-earthwork/cpp/third_party/miniz/miniz.c:3185:9: note: ‘#pragma message: Using fopen, ftello, fseeko, stat() etc. path for file I/O - this path may not support large files.’
+ 3185 | #pragma message("Using fopen, ftello, fseeko, stat() etc. path for file I/O - this path may not support large files.")
+      |         ^~~~~~~
+[ 37%] Linking CXX static library libtin_earthwork_core.a
+[ 37%] Built target tin_earthwork_core
+[ 40%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/src/ui/theme.cpp.o
+[ 44%] Building CXX object CMakeFiles/tin_earthwork_tests.dir/tests/test_core.cpp.o
+[ 48%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/src/ui/cad_canvas.cpp.o
+[ 51%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/src/ui/viewport_3d.cpp.o
+[ 55%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/src/ui/app.cpp.o
+[ 59%] Linking CXX executable tin_earthwork_tests
+[ 59%] Built target tin_earthwork_tests
+[ 62%] Building CXX object CMakeFiles/tin_earthwork_cli.dir/src/cli/main_cli.cpp.o
+[ 66%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/third_party/imgui/imgui.cpp.o
+[ 70%] Linking CXX executable tin_earthwork_cli
+[ 70%] Built target tin_earthwork_cli
+[ 74%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/third_party/imgui/imgui_draw.cpp.o
+[ 77%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/third_party/imgui/imgui_tables.cpp.o
+[ 81%] Building CXX object CMakeFiles/tin_earthwork_ui_lib.dir/third_party/imgui/imgui_widgets.cpp.o
+[ 85%] Linking CXX static library libtin_earthwork_ui_lib.a
+[ 85%] Built target tin_earthwork_ui_lib
+[ 88%] Building CXX object CMakeFiles/tin_earthwork_ui_tests.dir/tests/test_ui_headless.cpp.o
+[ 92%] Building CXX object CMakeFiles/tin_earthwork_benchmark.dir/tests/test_ai_benchmark.cpp.o
+[ 96%] Linking CXX executable tin_earthwork_ui_tests
+[ 96%] Built target tin_earthwork_ui_tests
+[100%] Linking CXX executable tin_earthwork_benchmark
+[100%] Built target tin_earthwork_benchmark
+[ok] CMake Build (-j2) finished in 188.29s
+
+[build-audit] COMPILER_WARNINGS=0 (build_sec=188.29s)
+
+--- [C++] CTest Suite (4/4) ---
+>>> $ ctest --test-dir /content/cpp_build --output-on-failure
+Internal ctest changing into directory: /content/cpp_build
+Test project /content/cpp_build
+    Start 1: tin_earthwork_core_tests
+1/4 Test #1: tin_earthwork_core_tests .........   Passed    2.87 sec
+    Start 2: tin_earthwork_ui_tests
+2/4 Test #2: tin_earthwork_ui_tests ...........   Passed    1.40 sec
+    Start 3: tin_earthwork_ai_benchmark
+3/4 Test #3: tin_earthwork_ai_benchmark .......   Passed    4.91 sec
+    Start 4: tin_earthwork_cli_smoke
+4/4 Test #4: tin_earthwork_cli_smoke ..........   Passed    0.61 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =   9.80 sec
+[ok] CTest Suite (4/4) finished in 10.00s
+
+--- [C++] Core Unit Tests (tin_earthwork_tests) ---
+>>> $ /content/cpp_build/tin_earthwork_tests /content/tin-earthwork/test_data_1000.xlsx
+=== TIN Earthwork C++20 Core Unit Tests ===
+  [CONFIG] TIN_PERF_TIME_SCALE=10
+[PASS] 01_flat_analytical_cut_fill
+[PASS] 02_mixed_triangle_zero_line_split
+[PASS] 03_concave_L_boundary_clipping
+[PASS] 04_inclined_plane_design
+[PASS] 05_two_period_compare_overlay
+[PASS] 06_hole_subtraction
+[PASS] 07_cdt_breakline_constraint
+[PASS] 08_balance_elevation_default_and_soil_factors
+[PASS] 09_grid_check_linear_and_boundary_clip
+[PASS] 10_elevation_contours_sloped_plane
+[PASS] 11_longitudinal_profile_sampling
+  [BENCH test_data_1000.xlsx design=50.0 raw]  cut=3569.3669 fill=3876.4042 net=-307.0373 area=30016.0769 tris=1984 ms=2.9057
+  [BENCH test_data_1000.xlsx design=50.0 rect] cut=3569.3669 fill=3876.4042 net=-307.0373 area=30016.0769 tris=1984 ms=3.0076
+[PASS] 12_real_xlsx_and_io_roundtrips
+[PASS] 13_best_fit_plane_exact_recovery
+[PASS] 14_balance_plane_fixed_slope
+  [SECTIONS test_data_1000.xlsx @20m] stations=12 cut=3197.45 fill=3933.49
+[PASS] 15_parallel_sections_method_analytical_and_real
+[PASS] 16_strata_elevation_and_depth_conservation
+[PASS] 17_haul_plan_mass_conservation_and_optimization
+[PASS] 18_slope_grading_analytical_and_real
+[PASS] 19_exact_mcmf_haul_optimality
+[PASS] 20_grade_cost_optimizer
+[PASS] 21_anomaly_detector_and_repair
+[PASS] 22_uncertainty_analytical_mound
+[PASS] 23_adaptive_survey_beats_random
+[PASS] 24_bilingual_ai_assistant
+[PASS] 25_edge_cases_and_extreme_costs
+[PASS] 26_conformal_change_significance_lod
+[PASS] 27_precision_preserving_point_thinning
+[PASS] 28_drainage_and_ponding_analysis
+[PASS] 29_ai_exports_html_csv_dxf_roundtrip
+  [STRESS 5041 pts spatial-grid anomaly scan] ms=16.22 found=11
+[PASS] 30_spatial_grid_5000pts_stress_and_sensitivity_curve
+[PASS] 31_stepped_terrace_saves_cost_on_steep_slope
+[PASS] 32_earthwork_fleet_and_schedule_estimator
+[PASS] 33_boq_csv_and_enhanced_html_report_roundtrip
+  [BENCH 10201 pts Y-strip Delaunay+Vol] tris=20000 area=250000.00 ms=29.51
+[PASS] 34_10000_points_delaunay_and_volume_perf
+[PASS] 35_constrained_grade_opt_and_pareto_frontier
+  [DP MULTI-BENCH] benches=3 az=45.36 flat_sav=45.63% vs_axis2=37.50% ms=11.87
+[PASS] 36_oriented_multi_bench_dp_beats_single_and_axis_2bench
+[PASS] 37_pareto_and_multibench_v4_html_export
+[PASS] 38_corridor_earthwork_mass_haul_and_grade_opt
+[PASS] 39_obstacle_aware_haul_and_benched_pit_calculator
+[PASS] 40_las_binary_import_and_geojson_export_roundtrip
+[PASS] 41_v6_depth_hist_region_runoff_and_wall
+[PASS] 42_v6_geotechnical_strata_and_bishop_stability
+[PASS] 43_v6_landxml_obj_stl_interchange
+[PASS] 44_v6_spatial_index_and_50k_points_perf
+[PASS] 45_v7_watershed_stormwater_and_carbon_balance
+[PASS] 46_v7_landxml_dem_asc_and_glb_interchange
+  [BENCH 100489 pts 317x317 Mega-TIN] tris=199712 area=99856.00 ms=282.20
+[PASS] 47_v7_point_spatial_index_and_100k_mega_terrain
+[PASS] 48_v8_storage_curve_and_building_pad_grading
+[PASS] 49_v8_helmert_4param_and_stakeout_sheet
+  [BENCH 250000 pts 500x500 Parallel Mega-TIN] tris=498002 area=249001.00 ms=607.38
+[PASS] 50_v8_parallel_250k_ultra_scale_engine
+[PASS] 51_v9_pipe_trench_and_progress_audit
+[PASS] 52_v9_stockpile_viewshed_and_solar_suitability
+[PASS] 53_v9_html20_and_trench_csv_export
+  [BENCH 499849 pts 707x707 Million-Tri TIN] tris=996872 area=498436.00 ms=1071.33
+  [BENCH 20164 pts O(NlogN) outline] ring_verts=564 ms=16.77
+[PASS] 54_v10_half_million_tin_and_fast_outline
+[PASS] 55_v10_flood_phasing_and_borehole_idw
+[PASS] 56_v10_html23_and_phasing_csv_export
+[PASS] 57_v11_robust_predicates_and_thread_scaling
+[PASS] 58_v11_publication_svg_export
+[PASS] 59_v12_adaptive_predicates_degenerate_stress
+[PASS] 60_v12_analytical_jacobian_and_spatial_idw_uncertainty
+[PASS] 61_v12_narrow_corridor_sections_prismoidal_and_thin_layer_hardening
+[PASS] 62_v12_perf_scale_env_and_boundary_hardening
+[PASS] 63_v12_cdt_extreme_breaklines_holes_and_slivers
+[PASS] 64_v12_deterministic_multicore_parallel_consistency
+[PASS] 65_v12_railway_delivery_dxf_svg_html_csv_exports
+[PASS] 66_v12_thin_layer_fubini_dunavant_rectification_and_fast_kernel
+[PASS] 67_v12_cross_engine_canonical_rectification_and_spatial_corr
+=== Summary: PASSED 67 / 67 ===
+[ok] Core Unit Tests (tin_earthwork_tests) finished in 3.64s
+
+--- [C++] Headless ImGui UI Tests (tin_earthwork_ui_tests) ---
+>>> $ /content/cpp_build/tin_earthwork_ui_tests /content/tin-earthwork/test_data_1000.xlsx
+[PASS] headless_ui_baseline (min_vtx=131014, contrast=15.9506)
+[ok] Headless ImGui UI Tests (tin_earthwork_ui_tests) finished in 1.42s
+
+--- [C++] AI Benchmark (tin_earthwork_benchmark) ---
+>>> $ /content/cpp_build/tin_earthwork_benchmark /content/tin-earthwork/test_data_1000.xlsx
+[BENCH] parity=OK tin_ms=2.48181 haul_ms=0.445013 haul_opt=5/5 robust=4/4
+[ok] AI Benchmark (tin_earthwork_benchmark) finished in 3.29s
+
+--- [C++] CLI Smoke (--balance --sigma-z 0.03 --corr-len 15 --sections 20 --azimuth 15 --prismoidal --svg --json) ---
+>>> $ /content/cpp_build/tin_earthwork_cli --input /content/tin-earthwork/test_data_1000.xlsx --balance --sigma-z 0.03 --corr-len 15 --sections 20 --azimuth 15 --prismoidal --out-dir /content/cli_smoke_out --svg --json
+[ok] CLI Smoke (--balance --sigma-z 0.03 --corr-len 15 --sections 20 --azimuth 15 --prismoidal --svg --json) finished in 0.15s
+{
+  "company": "安徽铁建工程有限公司",
+  "computed_area": 30016.0769135,
+  "design_elevation": 49.98977090424824,
+  "dxf_exported": true,
+  "elapsed_ms": 0.599915,
+  "format": "Excel (.xlsx)",
+  "haul_cost": 120161.96360866341,
+  "health_score": 100,
+  "jacobian_uncertainty": {
+    "analytical_expected_fill_m3": 3734.3685614075953,
+    "analytical_false_fill_m3": 11.350058892428882,
+    "corr_length_m": 15.0,
+    "coupled_net_norm_m2": 1065.8655587189685,
+    "cut_ci95_m3": 182.1218547917021,
+    "fill_ci95_m3": 177.5162427541157,
+    "idw_amplification": 1.0,
+    "idw_boundary_points": 0,
+    "measure_sigma_m": 0.03,
+    "measured_points": 1000,
+    "net_ci95_iid_m3": 62.671743717871934,
+    "net_ci95_m3": 341.08032713541303,
+    "net_sigma_iid_m3": 31.975966761569055,
+    "net_sigma_m3": 174.02377142407363,
+    "raw_net_norm_m2": 1065.8655587189685,
+    "thin_layer_eta": 8.268943147243117,
+    "thin_layer_local_sigma_ratio": 0.8959045043756328,
+    "thin_layer_mean_depth_m": 0.2480682944172935,
+    "thin_layer_safe": true,
+    "top_sensitive": [
+      {
+        "d_cut_dz": 24.76250544157787,
+        "d_fill_dz": -73.05227072508855,
+        "d_net_dz": 97.81477616666642,
+        "id": "R517",
+        "index": 516,
+        "variance_share_pct": 0.842178349928026
+      },
+      {
+        "d_cut_dz": 13.535702930301637,
+        "d_fill_dz": -72.33855140303136,
+        "d_net_dz": 85.874254333333,
+        "id": "R928",
+        "index": 927,
+        "variance_share_pct": 0.6491141850136453
+      },
+      {
+        "d_cut_dz": 68.00550013421883,
+        "d_fill_dz": -9.94283586578105,
+        "d_net_dz": 77.9483359999999,
+        "id": "R782",
+        "index": 781,
+        "variance_share_pct": 0.5348214768033593
+      },
+      {
+        "d_cut_dz": 9.804288751021813,
+        "d_fill_dz": -67.70030824897817,
+        "d_net_dz": 77.50459699999998,
+        "id": "G183",
+        "index": 182,
+        "variance_share_pct": 0.5287496180165288
+      },
+      {
+        "d_cut_dz": 75.17026566666674,
+        "d_fill_dz": 0.0,
+        "d_net_dz": 75.17026566666674,
+        "id": "G240",
+        "index": 239,
+        "variance_share_pct": 0.49737884796468734
+      }
+    ]
+  },
+  "mixed_triangle_count": 1150,
+  "net_volume": -8.776623872108757e-11,
+  "points": 1000,
+  "predicate_stats": {
+    "incircle_calls": 8686,
+    "incircle_exact_fallbacks": 0,
+    "orient2d_calls": 14618,
+    "orient2d_exact_fallbacks": 0
+  },
+  "project": "test_data_1000",
+  "sections": {
+    "azimuth_deg": 15.0,
+    "count": 13,
+    "net_volume": 45.61892101030571,
+    "spacing": 20.0,
+    "total_cut": 3586.3806292417607,
+    "total_fill": 3540.761708231455,
+    "used_prismoidal": true
+  },
+  "sections_svg_exported": true,
+  "svg_exported": true,
+  "threads": 0,
+  "total_cut": 3723.0185025150786,
+  "total_fill": 3723.0185025151663,
+  "triangle_count": 1984,
+  "version": "11.0.0"
+}
+
+
+========== COLAB C++20 VERIFICATION SUMMARY ==========
+Build        : SUCCESS (188.29s), COMPILER_WARNINGS=0
+CTest        : 100% tests passed, 0 tests failed out of 4 (10.00s)
+Core Tests   : === Summary: PASSED 67 / 67 === (3.64s)
+UI Tests     : [PASS] headless_ui_baseline (min_vtx=131014, contrast=15.9506) (1.42s)
+Benchmark    : [BENCH] parity=OK tin_ms=2.48181 haul_ms=0.445013 haul_opt=5/5 robust=4/4 (3.29s)
+CLI Smoke    : version=11.0.0, pts=1000, H0=49.98977090424824, net_ci95=341.08032713541303, sections=13 (prismoidal=True), svg=1,126,946 B, exports=16 files (0.15s)
+======================================================
+__COLAB_RUNNER_STATUS__=OK

@@ -122,7 +122,7 @@ CleanPointsResult clean_survey_anomalies(
     const SiteHealthReport& report,
     bool interpolate_z = true);
 
-// ---------- 3. 抽稀外推不确定度评定与自适应补测点推荐 ----------
+// ---------- 3. 抽稀外推不确定度评定、解析雅可比方差传播与自适应补测点推荐 ----------
 struct SurveyRecommendation {
     int rank = 0;
     double x = 0.0;
@@ -132,6 +132,75 @@ struct SurveyRecommendation {
     double expected_error_drop = 0.0;
     std::string reason;
 };
+
+struct PointSensitivity {
+    int point_index = -1;
+    std::string point_id;
+    double x = 0.0;
+    double y = 0.0;
+    double d_net_dz = 0.0;            // 净方解析偏导 ∂V_net/∂z_i (m²)，含 IDW 耦合权重 α_i
+    double d_cut_dz = 0.0;            // 挖方解析偏导 ∂V_cut/∂z_i (m²)
+    double d_fill_dz = 0.0;           // 填方解析偏导 ∂V_fill/∂z_i (m²)
+    double variance_share_pct = 0.0;  // 在独立方差中的贡献占比 (%)
+};
+
+struct JacobianUncertaintyOptions {
+    double measure_sigma_m = 0.03;        // 垂直测量中误差 σ_z (m)
+    double datum_sigma_m = 0.0;           // 基准系统漂移标准差 σ_datum (m)
+    double corr_length_m = 0.0;           // 指数核空间相关长度 L (m)，<=0 表示 i.i.d.
+    bool auto_detect_idw_boundary = true; // 自动识别边界加密插值点并构建 IDW 耦合雅可比
+    std::vector<bool> is_interpolated_boundary; // 显式指定由 IDW 插值生成的边口点掩码
+    int idw_k = 12;                       // IDW 近邻数 k
+    double idw_power = 2.0;               // IDW 幂指数 p
+    double idw_reg_delta = 1e-12;         // 防零除正则化常量 δ
+    int top_k_sensitive = 10;             // 输出 Top-K 高敏测点数量
+};
+
+struct JacobianUncertaintyReport {
+    double measure_sigma_m = 0.03;
+    double datum_sigma_m = 0.0;
+    double corr_length_m = 0.0;
+    int total_points = 0;
+    int measured_points = 0;
+    int idw_boundary_points = 0;
+
+    std::vector<double> raw_d_net_dz;
+    std::vector<double> raw_d_cut_dz;
+    std::vector<double> raw_d_fill_dz;
+
+    std::vector<double> coupled_d_net_dz;
+    std::vector<double> coupled_d_cut_dz;
+    std::vector<double> coupled_d_fill_dz;
+
+    double raw_net_norm_m2 = 0.0;
+    double coupled_net_norm_m2 = 0.0;
+    double idw_amplification = 1.0;
+
+    double net_sigma_iid_m3 = 0.0;
+    double net_sigma_m3 = 0.0;
+    double cut_sigma_m3 = 0.0;
+    double fill_sigma_m3 = 0.0;
+    double net_ci95_iid_m3 = 0.0;
+    double net_ci95_m3 = 0.0;
+    double cut_ci95_m3 = 0.0;
+    double fill_ci95_m3 = 0.0;
+
+    // 解析薄层零线半波整流截断正态输出（Fubini + 7点 5阶 Dunavant 求积，向后兼容）
+    double analytical_false_fill_m3 = 0.0;
+    double analytical_expected_fill_m3 = 0.0;
+    double thin_layer_mean_depth_m = 0.0;
+    double thin_layer_local_sigma_ratio = 0.0;
+    double thin_layer_eta = 0.0;
+    bool thin_layer_safe = true;
+
+    std::vector<PointSensitivity> top_sensitive;
+    double elapsed_ms = 0.0;
+    std::string summary;
+};
+
+JacobianUncertaintyReport analyze_jacobian_uncertainty(
+    const TINEarthworkCalculator& base_calc,
+    const JacobianUncertaintyOptions& opts = JacobianUncertaintyOptions{});
 
 struct UncertaintyReport {
     double cut_raw = 0.0;
@@ -150,6 +219,25 @@ struct UncertaintyReport {
     double elapsed_ms = 0.0;
     std::vector<SurveyRecommendation> recommendations;
     std::string summary;
+
+    // 解析雅可比 + IDW/空间相关方差传播字段（完全向后兼容）
+    double jacobian_net_sigma_m3 = 0.0;
+    double jacobian_net_ci95_m3 = 0.0;
+    double jacobian_cut_ci95_m3 = 0.0;
+    double jacobian_fill_ci95_m3 = 0.0;
+    double jacobian_alpha_norm_m2 = 0.0;
+    double jacobian_idw_amplification = 1.0;
+    int jacobian_idw_boundary_points = 0;
+    double jacobian_corr_length_m = 0.0;
+    std::vector<PointSensitivity> top_sensitive_points;
+
+    // 解析薄层零线半波整流截断正态输出（Fubini + 7点 5阶 Dunavant 求积，向后兼容）
+    double analytical_false_fill_m3 = 0.0;
+    double analytical_expected_fill_m3 = 0.0;
+    double thin_layer_mean_depth_m = 0.0;
+    double thin_layer_local_sigma_ratio = 0.0;
+    double thin_layer_eta = 0.0;
+    bool thin_layer_safe = true;
 };
 
 UncertaintyReport analyze_uncertainty_and_recommend(

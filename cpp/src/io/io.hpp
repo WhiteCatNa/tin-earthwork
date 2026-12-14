@@ -4,6 +4,7 @@
 #include "core/ai_optimizer.hpp"
 #include "core/engineering.hpp"
 #include "core/types.hpp"
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -125,7 +126,7 @@ void export_stakeout_csv(const StakeoutTableResult& stakeout, const std::string&
 void export_trench_csv(const PipeTrenchResult& trench, const std::string& utf8_path);
 void export_phasing_csv(const PhasingPlanResult& phasing, const std::string& utf8_path);
 
-// 论文出版级矢量图导出（SVG 1.1：坐标网、挖填分色、零线、等高线、比例尺、指北针、色带与可选专题叠层）
+// 论文出版级矢量图导出（SVG 1.1：坐标网、挖填分色、零线、等高线、特征线、断面线、比例尺、指北针、色带与可选专题叠层）
 void export_publication_svg(
     const ProjectData& project,
     const CalculationResult& result,
@@ -133,5 +134,13 @@ void export_publication_svg(
     const HaulPlanResult* haul = nullptr,
     const MultiBenchResult* multi_bench = nullptr,
     const FloodSimResult* flood = nullptr);
+
+// 无依赖高清矢量 SVG 横断面图集（支持平均断面法/辛普森棱柱体法、挖填色谱剖面、凹边界/挖空断续缺口与计量汇总）
+void export_sections_svg(
+    const ProjectData& project,
+    const SectionMethodResult& sections,
+    const std::string& utf8_path,
+    const CalculationResult* tin_result = nullptr,
+    int max_panels = 24);
 
 } // namespace tin

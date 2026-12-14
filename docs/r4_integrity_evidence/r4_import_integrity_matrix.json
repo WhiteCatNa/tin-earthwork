@@ -1,0 +1,120 @@
+{
+  "summary": {
+    "total_checks": 11,
+    "passed_checks": 11,
+    "all_passed": true,
+    "screenshots_count": 2
+  },
+  "checks": [
+    {
+      "name": "path1_ab_empty_fail_preserved",
+      "pass": true,
+      "import_state": "error",
+      "confirm_btn_state": "disabled",
+      "loaded_source": "synthetic_site_A.csv",
+      "points_count": 25,
+      "unsaved_edit_z0": 55.555,
+      "boundary_preserved": true,
+      "tab_index": 0,
+      "edit_blocked": true
+    },
+    {
+      "name": "path1_ab_missing_cols_fail_preserved",
+      "pass": true,
+      "import_state": "error",
+      "stats_text": "导入失败（synthetic_site_B_missing_cols.csv）  |  已保全原数据（来源: synthetic_site_A.csv，25 点）",
+      "banner_title": "⚠ 导入失败 — 已保全原数据",
+      "restore_btn_visible": true
+    },
+    {
+      "name": "path1_restore_previous_data",
+      "pass": true,
+      "restored": true,
+      "file_var": "synthetic_site_A.csv",
+      "import_state": "loaded",
+      "tab_index": 1
+    },
+    {
+      "name": "path2_loading_locks_browse_entry_confirm_map_edit",
+      "pass": true,
+      "entered_gate": true,
+      "browse_btn_state": "disabled",
+      "file_entry_state": "readonly",
+      "browse_dialog_opened": false,
+      "loading_edit_blocked": true
+    },
+    {
+      "name": "path2_in_flight_path_tamper_reset_to_real_source",
+      "pass": true,
+      "file_var_after_complete": "synthetic_B_slow.csv",
+      "loaded_source": "synthetic_B_slow.csv"
+    },
+    {
+      "name": "path2_unimported_path_mismatch_and_project_open_sync",
+      "pass": true,
+      "stale_dropped": true,
+      "mismatch_detected": true,
+      "confirm_disabled": true,
+      "import_still_normal": true,
+      "mismatch_blocked_nav": true,
+      "open_cleared_path": true
+    },
+    {
+      "name": "path3_skipped_rows_persist_after_edits",
+      "pass": true,
+      "points_count": 10,
+      "format_error_rows_in_tree": 2,
+      "banner_visible": true,
+      "restore_btn_visible": true
+    },
+    {
+      "name": "path3_candidate_edits_zero_pollution_and_disk_reload_a",
+      "pass": true,
+      "disk_points_match_a": true,
+      "disk_boundary_match_a": true,
+      "disk_holes_match_a": true,
+      "calc_area_preserved": 1500.0,
+      "prompt_listed_2_skipped": true
+    },
+    {
+      "name": "path3_explicit_yes_switches_to_edited_b_on_disk",
+      "pass": true,
+      "switched_points_match_b": true,
+      "disk_points_match_b": true,
+      "old_calc_invalidated": true
+    },
+    {
+      "name": "path4_outliers_and_duplicates_do_not_block",
+      "pass": true,
+      "askyesno_called": false,
+      "tab_index": 1
+    },
+    {
+      "name": "path4_normal_import_to_calc_regression",
+      "pass": true,
+      "computed_area_m2": 1600.0,
+      "total_cut_m3": 37.2,
+      "total_fill_m3": 53.2
+    }
+  ],
+  "screenshots": {
+    "ab_fail_preserved": {
+      "file": "/content/r4_integrity_evidence/r4_ab_fail_preserved.png",
+      "bytes": 187569,
+      "width": 1360,
+      "height": 840,
+      "mean_rgb": 243.02,
+      "std_rgb": 33.0,
+      "method": "libX11.XGetImage"
+    },
+    "skip_persists_after_edit": {
+      "file": "/content/r4_integrity_evidence/r4_skip_persists_after_edit.png",
+      "bytes": 187567,
+      "width": 1360,
+      "height": 840,
+      "mean_rgb": 243.41,
+      "std_rgb": 34.24,
+      "method": "libX11.XGetImage"
+    }
+  }
+}

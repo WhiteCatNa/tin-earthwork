@@ -38,10 +38,12 @@ class SurveyPlan:
 
     @property
     def reached(self) -> bool:
-        return self.current <= self.target
+        return math.isfinite(self.current) and self.current <= self.target
 
     def summary_text(self) -> str:
-        label = ITEM_LABELS[self.item]
+        label = ITEM_LABELS.get(self.item, self.item)
+        if not math.isfinite(self.current):
+            return self.warnings[0] if self.warnings else f"{label}为 0，无法按相对精度规划"
         if self.reached:
             return f"{label}的 95% 区间半宽 ±{self.current:.1%}，已达到 ±{self.target:.1%} 的要求，不需要补测"
         if self.conservative is None:
@@ -57,61 +59,146 @@ class SurveyPlan:
 
 
 def _half_widths(u: UncertaintyResult, indices, interp_factor: np.ndarray, measure_factor: np.ndarray) -> np.ndarray:
-    """各补测点数下所选项目的最大相对半宽。"""
-    worst = np.zeros(len(interp_factor))
+    """各补测点数下所选项目的最大相对半宽（hypot 抗平方上下溢，且绝不把非有限不确定度静默当作 0）。"""
+    worst = np.zeros(len(interp_factor), dtype=float)
     for i in indices:
         value = abs(u.estimate[i])
-        if value <= 1e-9:
+        if not math.isfinite(value) or value <= 1e-9:
             continue
-        sigma = np.sqrt((u.interp_sigma[i] * interp_factor) ** 2 + (u.measure_sigma[i] * measure_factor) ** 2)
+        interp_s = float(u.interp_sigma[i])
+        measure_s = float(u.measure_sigma[i])
+        if not (math.isfinite(interp_s) and math.isfinite(measure_s)) or interp_s < 0.0 or measure_s < 0.0:
+            return np.full(len(interp_factor), np.nan, dtype=float)
+        sigma = np.hypot(interp_s * interp_factor, measure_s * measure_factor)
         worst = np.maximum(worst, Z95 * sigma / value)
     return worst
 
 
+def _solve_conservative_k(u: UncertaintyResult, indices, point_count: int, target: float) -> Optional[int]:
+    """解析求解保守曲线达标所需最小整数补测点数 k（1 <= k <= point_count * MAX_CONSERVATIVE_FACTOR）。
+
+    对每个有效项目满足 (α r)² + β² r <= t²（r = n/(n+k)，t = target * |V| / Z95），
+    用无相消 Citardauq 公式与端点验证求精确整数解，消除 400 点对数网格离散误差与超大点数 int64 溢出。
+    """
+    max_k = point_count * MAX_CONSERVATIVE_FACTOR
+    n = float(point_count)
+    r_lim = 1.0 / (1.0 + MAX_CONSERVATIVE_FACTOR)
+    sqrt_r_lim = math.sqrt(r_lim)
+    needed = 0
+
+    for i in indices:
+        value = abs(u.estimate[i])
+        if not math.isfinite(value) or value <= 1e-9:
+            continue
+        alpha = float(u.interp_sigma[i])
+        beta = float(u.measure_sigma[i])
+        if not (math.isfinite(alpha) and math.isfinite(beta)) or alpha < 0.0 or beta < 0.0:
+            return None
+        if alpha == 0.0 and beta == 0.0:
+            continue
+
+        def _ok(k_val: int) -> bool:
+            r = point_count / (point_count + k_val)
+            return Z95 * math.hypot(alpha * r, beta * math.sqrt(r)) / value <= target
+
+        if _ok(0):
+            continue
+        if Z95 * math.hypot(alpha * r_lim, beta * sqrt_r_lim) / value > target:
+            return None
+
+        t = target * value / Z95
+        scale = max(alpha, beta, t)
+        if not math.isfinite(scale) or scale <= 0.0:
+            return None
+        ah = alpha / scale
+        bh = beta / scale
+        th = t / scale
+        bh2 = bh * bh
+        th2 = th * th
+        denom = bh2 + math.hypot(bh2, 2.0 * ah * th)
+        if not math.isfinite(denom) or denom <= 0.0:
+            return None
+        r_max = (2.0 * th2) / denom
+        if not math.isfinite(r_max) or r_max <= 0.0:
+            return None
+
+        k_est = int(math.ceil(n * (1.0 / r_max - 1.0)))
+        k_est = min(max(k_est, 1), max_k)
+        # 局部精确整数微调（抵消浮点舍入 ±1）；极大 point_count 时回退精确整数二分
+        steps = 0
+        while k_est > 1 and _ok(k_est - 1) and steps < 8:
+            k_est -= 1
+            steps += 1
+        while k_est < max_k and not _ok(k_est) and steps < 16:
+            k_est += 1
+            steps += 1
+        if not _ok(k_est) or (k_est > 1 and _ok(k_est - 1)):
+            lo, hi = 1, max_k
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if _ok(mid):
+                    hi = mid
+                else:
+                    lo = mid + 1
+            k_est = lo
+        if k_est > needed:
+            needed = k_est
+
+    return needed if needed <= max_k else None
+
+
 def plan_survey(u: UncertaintyResult, point_count: int, target: float, item: str = "cut_fill") -> SurveyPlan:
     """u 为 evaluate_uncertainty 的结果（recommend 宜取得大一些，如 1000），point_count 为现有测点数。"""
-    if not math.isfinite(target) or not 0 < target < 1:
+    if isinstance(target, bool) or not math.isfinite(float(target)) or not 0 < float(target) < 1:
         raise ValueError("精度目标应在 0~100% 之间（不含 0）")
+    target = float(target)
     if item not in ITEMS:
         raise ValueError(f"未知的项目：{item}")
-    if point_count < 3:
+    if isinstance(point_count, bool) or not isinstance(point_count, (int, np.integer)) or int(point_count) < 3:
         raise ValueError("测点不足 3 个")
+    point_count = int(point_count)
     indices = ITEMS[item]
+    if all((not math.isfinite(u.estimate[i])) or abs(u.estimate[i]) <= 1e-9 for i in indices):
+        return SurveyPlan(
+            target, item, point_count, float("nan"), None, None,
+            warnings=[f"{ITEM_LABELS[item]}为 0，无法按相对精度规划"],
+        )
     n = float(point_count)
     current = float(_half_widths(u, indices, np.ones(1), np.ones(1))[0])
+    if not math.isfinite(current):
+        return SurveyPlan(
+            target, item, point_count, float("nan"), None, None,
+            warnings=[f"{ITEM_LABELS[item]}不确定度包含无效数值，无法按相对精度规划"],
+        )
     plan = SurveyPlan(target, item, point_count, current, 0, 0)
     if plan.reached:
         return plan
-    if all(abs(u.estimate[i]) <= 1e-9 for i in indices):
-        plan.optimistic = plan.conservative = None
-        plan.warnings.append(f"{ITEM_LABELS[item]}为 0，无法按相对精度规划")
-        return plan
 
-    # 测量误差的下限：点数无穷多时内插误差为 0，测量误差也趋于 0；但每个点的测量误差不变，
-    # 实际中补测点数有限，按保守曲线最多算到 50 倍点数
-    ks = np.unique(np.r_[0, np.round(np.geomspace(1, n * MAX_CONSERVATIVE_FACTOR, 400))]).astype(int)
-    conservative = _half_widths(u, indices, n / (n + ks), np.sqrt(n / (n + ks)))
-    hit = np.nonzero(conservative <= target)[0]
-    plan.conservative = int(ks[hit[0]]) if len(hit) else None
+    # 精确解析求解保守曲线达标点数（最多算到 50 倍现有点数）
+    plan.conservative = _solve_conservative_k(u, indices, point_count, target)
 
-    remaining = np.r_[1.0, [r.remaining for r in u.recommendations]]
-    k_rec = np.arange(len(remaining))
-    optimistic = _half_widths(u, indices, remaining, np.sqrt(n / (n + k_rec)))
-    hit = np.nonzero(optimistic <= target)[0]
-    plan.optimistic = int(k_rec[hit[0]]) if len(hit) else None
-    if plan.conservative is None:
-        return plan
     if not u.recommendations:
         plan.optimistic = None
+        return plan
+
+    rec_remaining = np.asarray([r.remaining for r in u.recommendations], dtype=float)
+    rec_remaining = np.clip(np.where(np.isfinite(rec_remaining), rec_remaining, 1.0), 0.0, 1.0)
+    remaining = np.r_[1.0, rec_remaining]
+    k_rec = np.arange(len(remaining), dtype=float)
+    optimistic = _half_widths(u, indices, remaining, np.sqrt(n / (n + k_rec)))
+    hit = np.nonzero(optimistic <= target)[0]
+    plan.optimistic = int(hit[0]) if len(hit) else None
+    if plan.conservative is None:
         return plan
     if plan.optimistic is None:
         plan.warnings.append(f"推荐的 {len(u.recommendations)} 个补测点全部补完仍未达到目标，可先补完这些点再评定")
     batch = plan.optimistic if plan.optimistic is not None else len(u.recommendations)
-    if plan.conservative is not None:
-        batch = min(batch, plan.conservative)
-    plan.batch = list(u.recommendations[:max(batch, 1)])
+    batch = min(batch, plan.conservative)
+    batch = min(max(batch, 1), len(u.recommendations))
+    plan.batch = list(u.recommendations[:batch])
     sample = np.unique(np.r_[0, np.round(np.linspace(0, len(remaining) - 1, 40))]).astype(int)
-    plan.curve = [(int(k), float(optimistic[k]), float(_half_widths(u, indices, np.array([n / (n + k)]),
-                                                                    np.array([math.sqrt(n / (n + k))]))[0]))
-                  for k in sample]
+    sample_ratio = n / (n + sample.astype(float))
+    sample_cons = _half_widths(u, indices, sample_ratio, np.sqrt(sample_ratio))
+    plan.curve = [(int(k), float(optimistic[k]), float(c))
+                  for k, c in zip(sample.tolist(), sample_cons.tolist())]
     return plan

@@ -1,0 +1,10 @@
+=== Headless GUI Pytest via xvfb-run (10 pure GUI files, -rs, post-R3B boundary_frame.py fix) ===
+libEGL warning: DRI3 error: Could not get DRI3 device
+libEGL warning: Ensure your X server supports DRI3 to get accelerated rendering
+........................................................................ [ 68%]
+.................................                                        [100%]
+105 passed in 261.97s (0:04:21)
+
+=== Headless Marked GUI Pytest via xvfb-run (-m gui, -rs, post-R3B) ===
+....                                                                     [100%]
+4 passed, 371 deselected in 9.75s

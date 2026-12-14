@@ -10,56 +10,312 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cctype>
+#include <cerrno>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
 
-void print_usage() {
-    std::cout << "TIN Earthwork CLI v" << tin::TIN_CASS_VERSION_STR
-              << " (" << tin::TIN_CASS_EDITION_STR << ")\n"
-              << "Usage:\n"
-              << "  tin_earthwork_cli --input <points.xlsx|csv|dat|las|xml|asc> [options]\n"
-              << "  tin_earthwork_cli --paper-bench <out.json>\n"
-              << "Options:\n"
-              << "  --design-z <elev>     Set flat design elevation (default: median/balance)\n"
-              << "  --balance             Solve zero cut/fill balance elevation H0\n"
-              << "  --ai-opt              Run joint grade & haul cost optimizer\n"
-              << "  --pareto              Compute 3D Pareto non-dominated plans\n"
-              << "  --multi-bench <K>     Run principal-slope K-bench DP optimizer (2..4)\n"
-              << "  --corridor            Run sample corridor earthwork & grade optimization\n"
-              << "  --strata              Compute multi-stratum geotechnical excavation cost\n"
-              << "  --bishop              Compute Bishop simplified circular slope stability\n"
-              << "  --stormwater          Compute watershed stormwater peak & ditch/culvert sizing\n"
-              << "  --carbon              Compute borrow/spoil balance & diesel/CO2e footprint\n"
-              << "  --storage             Compute detention pond elevation-area-storage curve\n"
-              << "  --pad                 Compute building pad grading & auto-balance FFE\n"
-              << "  --stakeout            Generate construction stakeout table & stakeout.csv\n"
-              << "  --trench              Compute municipal pipe trench excavation, backfill & shoring\n"
-              << "  --progress            Run two-stage terrain progress & over-excavation audit\n"
-              << "  --stage-file <path>   Optional stage survey file for --progress\n"
-              << "  --stockpile           Compute sloping-base stockpile volume & asset value\n"
-              << "  --solar               Compute 360 viewshed & solar aspect suitability\n"
-              << "  --flood               Simulate flood inundation depth bands & shoreline\n"
-              << "  --phasing             Schedule phased construction zones & S-curve\n"
-              << "  --borehole            Compute 3D IDW borehole bedrock & rock blasting volumes\n"
-              << "  --svg                 Export publication-grade vector cartographic map (site_plan.svg)\n"
-              << "  --paper-bench <json>  Run reproducible C++20 paper ablation & scalability benchmarks\n"
-              << "  --out-dir <dir>       Export BOQ/Trench/Phasing/Stakeout CSV, HTML, SVG, GeoJSON, LandXML, OBJ, STL, GLB, DEM, DXF\n"
-              << "  --json                Emit machine-readable JSON summary to stdout\n";
+void print_usage(std::ostream& os = std::cout) {
+    os << "TIN Earthwork CLI v" << tin::TIN_CASS_VERSION_STR
+       << " (" << tin::TIN_CASS_EDITION_STR << ")\n"
+       << "Usage:\n"
+       << "  tin_earthwork_cli --input <points.xlsx|csv|dat|las|xml|asc|tinproj.json> [options]\n"
+       << "  tin_earthwork_cli --paper-bench <out.json>\n"
+       << "Options:\n"
+       << "  -h, --help            Show this help message and exit\n"
+       << "  -v, --version         Show version information and exit\n"
+       << "  --design-z <elev>     Set flat design elevation (default: median/balance)\n"
+       << "  --balance             Solve zero cut/fill balance elevation H0\n"
+       << "  --sigma-z <m>         Vertical RTK/survey noise sigma_z in meters (default: 0.03, >= 0)\n"
+       << "  --corr-len <m>        Spatial exponential correlation length L in meters (default: 0, >= 0)\n"
+       << "  --threads <N>         Worker thread count for parallel engine (0=auto, 1..16)\n"
+       << "  --sections <spacing>  Compute clipped parallel cross-sections at given spacing (m, > 0)\n"
+       << "  --azimuth <deg>       Advancing azimuth in degrees for --sections (default: 0)\n"
+       << "  --start-station <m>   Starting absolute railway mileage in meters (e.g. 6048.3 -> K6+048.3)\n"
+       << "  --anchor-grid         Snap subsequent section stations to multiples of spacing\n"
+       << "  --prismoidal          Use prismoidal formula V=(L/6)(A1+4Am+A2) for --sections\n"
+       << "  --contours            Extract elevation contours (automatically enabled with --out-dir)\n"
+       << "  --ai-opt              Run joint grade & haul cost optimizer\n"
+       << "  --pareto              Compute 3D Pareto non-dominated plans\n"
+       << "  --multi-bench <K>     Run principal-slope K-bench DP optimizer (2..4)\n"
+       << "  --corridor            Run sample corridor earthwork & grade optimization\n"
+       << "  --strata              Compute multi-stratum geotechnical excavation cost\n"
+       << "  --bishop              Compute Bishop simplified circular slope stability\n"
+       << "  --stormwater          Compute watershed stormwater peak & ditch/culvert sizing\n"
+       << "  --carbon              Compute borrow/spoil balance & diesel/CO2e footprint\n"
+       << "  --storage             Compute detention pond elevation-area-storage curve\n"
+       << "  --pad                 Compute building pad grading & auto-balance FFE\n"
+       << "  --stakeout            Generate construction stakeout table & stakeout.csv\n"
+       << "  --trench              Compute municipal pipe trench excavation, backfill & shoring\n"
+       << "  --progress            Run two-stage terrain progress & over-excavation audit\n"
+       << "  --stage-file <path>   Optional stage survey file for --progress\n"
+       << "  --stockpile           Compute sloping-base stockpile volume & asset value\n"
+       << "  --solar               Compute 360 viewshed & solar aspect suitability\n"
+       << "  --flood               Simulate flood inundation depth bands & shoreline\n"
+       << "  --phasing             Schedule phased construction zones & S-curve\n"
+       << "  --borehole            Compute 3D IDW borehole bedrock & rock blasting volumes\n"
+       << "  --svg                 Export publication-grade vector cartographic map (site_plan.svg)\n"
+       << "  --paper-bench <json>  Run reproducible C++20 paper ablation & scalability benchmarks\n"
+       << "  --out-dir <dir>       Export BOQ/Trench/Phasing/Stakeout CSV, HTML, SVG, GeoJSON, LandXML, OBJ, STL, GLB, DEM, DXF\n"
+       << "  --json                Emit machine-readable JSON summary to stdout\n";
+}
+
+std::filesystem::path path_from_utf8(const std::string& p) {
+#ifdef _WIN32
+    return std::filesystem::path(tin::utf8_to_wide(p));
+#else
+    return std::filesystem::path(p);
+#endif
+}
+
+std::string path_to_utf8(const std::filesystem::path& p) {
+#ifdef _WIN32
+    return tin::wide_to_utf8(p.wstring());
+#else
+    return p.string();
+#endif
 }
 
 std::string lower_ext(const std::string& p) {
-    std::string ext = std::filesystem::path(tin::utf8_to_wide(p)).extension().string();
+    std::string ext = path_to_utf8(path_from_utf8(p).extension());
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return ext;
+}
+
+constexpr size_t kMaxCliPathBytes = 32768;
+
+void sanitize_json_numbers(nlohmann::json& j) {
+    if (j.is_number_float()) {
+        double v = j.get<double>();
+        if (!std::isfinite(v) || v == 0.0) {
+            j = 0.0;
+        }
+    } else if (j.is_array()) {
+        for (auto& elem : j) {
+            sanitize_json_numbers(elem);
+        }
+    } else if (j.is_object()) {
+        for (auto it = j.begin(); it != j.end(); ++it) {
+            sanitize_json_numbers(it.value());
+        }
+    }
+}
+
+std::string safe_json_dump(nlohmann::json j) {
+    sanitize_json_numbers(j);
+    return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+bool require_value(int argc, char** argv, int& i, const std::string& flag,
+                   const char*& out, std::string& err) {
+    if (i + 1 >= argc) {
+        err = "missing value for " + flag;
+        return false;
+    }
+    out = argv[++i];
+    if (out == nullptr || out[0] == '\0') {
+        err = "empty value for " + flag;
+        return false;
+    }
+    return true;
+}
+
+bool require_path_value(int argc, char** argv, int& i, const std::string& flag,
+                        std::string& out, std::string& err) {
+    const char* raw = nullptr;
+    if (!require_value(argc, argv, i, flag, raw, err)) return false;
+    std::string s(raw);
+    bool all_space = true;
+    for (unsigned char ch : s) {
+        if (!std::isspace(ch)) {
+            all_space = false;
+            break;
+        }
+    }
+    if (all_space) {
+        err = "whitespace-only path for " + flag;
+        return false;
+    }
+    if (s.size() > kMaxCliPathBytes) {
+        err = "path too long for " + flag + " (" + std::to_string(s.size()) + " bytes)";
+        return false;
+    }
+    out = std::move(s);
+    return true;
+}
+
+void validate_input_file_path(const std::string& raw, const std::string& flag) {
+    if (raw.empty() || raw.size() > kMaxCliPathBytes) {
+        throw std::runtime_error("Invalid or oversized path for " + flag);
+    }
+    std::filesystem::path p = path_from_utf8(raw);
+    std::error_code ec;
+    auto st = std::filesystem::status(p, ec);
+    if (ec) {
+        if (ec == std::errc::no_such_file_or_directory) {
+            throw std::runtime_error(flag + " file does not exist: " + raw);
+        }
+        throw std::runtime_error("Failed to access " + flag + " path '" + raw + "': " + ec.message());
+    }
+    if (!std::filesystem::exists(st)) {
+        throw std::runtime_error(flag + " file does not exist: " + raw);
+    }
+    if (std::filesystem::is_directory(st)) {
+        throw std::runtime_error(flag + " path is a directory, expected a file: " + raw);
+    }
+    if (!std::filesystem::is_regular_file(st)) {
+        throw std::runtime_error(flag + " path is not a regular file: " + raw);
+    }
+    ec.clear();
+    auto fsize = std::filesystem::file_size(p, ec);
+    if (!ec && fsize == 0) {
+        throw std::runtime_error(flag + " file is empty: " + raw);
+    }
+}
+
+std::filesystem::path prepare_output_file_path(const std::string& raw, const std::string& flag) {
+    if (raw.empty() || raw.size() > kMaxCliPathBytes) {
+        throw std::runtime_error("Invalid or oversized output path for " + flag);
+    }
+    std::filesystem::path op = path_from_utf8(raw);
+    std::error_code ec;
+    auto st = std::filesystem::status(op, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory) {
+        throw std::runtime_error("Invalid output path for " + flag + " '" + raw + "': " + ec.message());
+    }
+    if (!ec && std::filesystem::is_directory(st)) {
+        throw std::runtime_error(flag + " output path is an existing directory: " + raw);
+    }
+    if (op.has_parent_path()) {
+        ec.clear();
+        std::filesystem::create_directories(op.parent_path(), ec);
+        if (ec) {
+            throw std::runtime_error("Failed to create parent directory for " + flag + " '" + raw + "': " + ec.message());
+        }
+    }
+    return op;
+}
+
+std::filesystem::path prepare_output_dir(const std::string& raw) {
+    if (raw.empty() || raw.size() > kMaxCliPathBytes) {
+        throw std::runtime_error("Invalid or oversized path for --out-dir");
+    }
+    std::filesystem::path od = path_from_utf8(raw);
+    std::error_code ec;
+    auto st = std::filesystem::status(od, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory) {
+        throw std::runtime_error("Invalid --out-dir path '" + raw + "': " + ec.message());
+    }
+    if (!ec && std::filesystem::exists(st) && !std::filesystem::is_directory(st)) {
+        throw std::runtime_error("--out-dir exists and is not a directory: " + raw);
+    }
+    ec.clear();
+    std::filesystem::create_directories(od, ec);
+    if (ec) {
+        throw std::runtime_error("Failed to create --out-dir '" + raw + "': " + ec.message());
+    }
+    return od;
+}
+
+std::vector<tin::SurveyPoint> load_points_any(const std::string& raw_path, const std::string& flag) {
+    validate_input_file_path(raw_path, flag);
+    std::string ext = lower_ext(raw_path);
+    if (ext == ".json") {
+        return tin::load_project_json(raw_path).points;
+    }
+    if (ext == ".xml") {
+        return tin::import_landxml_12(raw_path).points;
+    }
+    if (ext == ".asc") {
+        return tin::import_dem_asc(raw_path, 1).points;
+    }
+    return tin::import_points_file(raw_path).points;
+}
+
+bool parse_strict_double(const std::string& flag, const char* raw, double& out, std::string& err) {
+    if (raw == nullptr) {
+        err = "missing numeric value for " + flag;
+        return false;
+    }
+    const char* p = raw;
+    while (*p != '\0' && std::isspace(static_cast<unsigned char>(*p))) ++p;
+    if (*p == '\0') {
+        err = "empty numeric value for " + flag;
+        return false;
+    }
+    const char* check_hex = (*p == '+' || *p == '-') ? (p + 1) : p;
+    if (check_hex[0] == '0' && (check_hex[1] == 'x' || check_hex[1] == 'X')) {
+        err = "hexadecimal float not allowed for " + flag + ": '" + raw + "'";
+        return false;
+    }
+    errno = 0;
+    char* end = nullptr;
+    double val = std::strtod(p, &end);
+    if (end == p) {
+        err = "invalid numeric value for " + flag + ": '" + raw + "'";
+        return false;
+    }
+    while (*end != '\0' && std::isspace(static_cast<unsigned char>(*end))) ++end;
+    if (*end != '\0') {
+        err = "invalid trailing characters in " + flag + ": '" + raw + "'";
+        return false;
+    }
+    if (!std::isfinite(val) || (errno == ERANGE && val == 0.0)) {
+        err = "non-finite or out-of-range numeric value for " + flag + ": '" + raw + "'";
+        return false;
+    }
+    if (val == 0.0) val = 0.0;
+    out = val;
+    return true;
+}
+
+bool parse_strict_int(const std::string& flag, const char* raw, int& out, std::string& err) {
+    if (raw == nullptr) {
+        err = "missing integer value for " + flag;
+        return false;
+    }
+    const char* p = raw;
+    while (*p != '\0' && std::isspace(static_cast<unsigned char>(*p))) ++p;
+    if (*p == '\0') {
+        err = "empty integer value for " + flag;
+        return false;
+    }
+    errno = 0;
+    char* end = nullptr;
+    long long val = std::strtoll(p, &end, 10);
+    if (end == p) {
+        err = "invalid integer value for " + flag + ": '" + raw + "'";
+        return false;
+    }
+    while (*end != '\0' && std::isspace(static_cast<unsigned char>(*end))) ++end;
+    if (*end != '\0') {
+        err = "invalid integer value for " + flag + ": '" + raw + "'";
+        return false;
+    }
+    if (errno == ERANGE ||
+        val < static_cast<long long>(std::numeric_limits<int>::min()) ||
+        val > static_cast<long long>(std::numeric_limits<int>::max())) {
+        err = "integer out of range for " + flag + ": '" + raw + "'";
+        return false;
+    }
+    out = static_cast<int>(val);
+    return true;
 }
 
 template <typename Fn>
@@ -78,6 +334,15 @@ std::vector<tin::SurveyPoint> make_synth_grid(int nx, int ny, double step, Fn zf
 }
 
 int run_paper_benchmarks(const std::string& out_json_path) {
+    // 前置校验输出路径与可写性，避免耗尽十余秒基准计算后才在写盘时报错
+    std::filesystem::path op = prepare_output_file_path(out_json_path, "--paper-bench");
+    {
+        std::ofstream probe(op, std::ios::binary | std::ios::trunc);
+        if (!probe) {
+            throw std::runtime_error("Failed to open paper benchmark output file: " + out_json_path);
+        }
+    }
+
     nlohmann::json root;
     root["version"] = tin::TIN_CASS_VERSION_STR;
     root["edition"] = tin::TIN_CASS_EDITION_STR;
@@ -123,6 +388,33 @@ int run_paper_benchmarks(const std::string& out_json_path) {
         });
     }
     root["scalability"] = scale_arr;
+
+    // 1b. 50 万点纯构网 (build_delaunay) 与自适应精确谓词统计对照
+    {
+        auto pts_500k = make_synth_grid(707, 707, 1.0, [](double x, double y) {
+            return 40.0 + 0.015 * x - 0.011 * y;
+        });
+        std::vector<tin::XY> xy_500k;
+        xy_500k.reserve(pts_500k.size());
+        for (const auto& p : pts_500k) xy_500k.push_back({p.x, p.y});
+
+        tin::reset_predicate_stats();
+        auto tp0 = std::chrono::steady_clock::now();
+        auto tris_500k = tin::build_delaunay(xy_500k);
+        auto tp1 = std::chrono::steady_clock::now();
+        double pure_ms = std::chrono::duration<double, std::milli>(tp1 - tp0).count();
+        auto pstats = tin::get_predicate_stats();
+        root["pure_triangulation_500k"] = {
+            {"points", xy_500k.size()},
+            {"triangles", tris_500k.size()},
+            {"elapsed_ms", pure_ms},
+            {"throughput_kpts_per_sec", pure_ms > 0.0 ? (static_cast<double>(xy_500k.size()) / pure_ms) : 0.0},
+            {"orient2d_calls", pstats.orient2d_calls},
+            {"orient2d_exact_fallbacks", pstats.orient2d_exact_fallbacks},
+            {"incircle_calls", pstats.incircle_calls},
+            {"incircle_exact_fallbacks", pstats.incircle_exact_fallbacks}
+        };
+    }
 
     // 2. 并行强扩展性基准 (1 / 2 / 4 / 8 线程 @ 250k & 500k 点)
     nlohmann::json par_obj;
@@ -310,10 +602,87 @@ int run_paper_benchmarks(const std::string& out_json_path) {
         {"robust_predicate_utm_ok", (o_pos > 0.0 && o_neg < 0.0)}
     };
 
-    std::filesystem::path op(tin::utf8_to_wide(out_json_path));
-    if (op.has_parent_path()) std::filesystem::create_directories(op.parent_path());
-    std::ofstream ofs(op, std::ios::binary);
-    ofs << root.dump(2) << "\n";
+    // 6. W4-2 确定性多核加速对比基准 (1T vs 4T vs 8T: 两期叠合 / 凹边界多洞 / 批量棱柱体断面 / 空间相关雅可比)
+    {
+        nlohmann::json w42;
+        auto run_threads_bench = [](const auto& fn) {
+            nlohmann::json arr = nlohmann::json::array();
+            double base_ms = 0.0;
+            double ref_val = 0.0;
+            for (unsigned nt : {1u, 4u, 8u}) {
+                auto t0 = std::chrono::steady_clock::now();
+                double val = fn(nt);
+                double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                if (nt == 1u) { base_ms = ms; ref_val = val; }
+                arr.push_back({
+                    {"threads", nt},
+                    {"elapsed_ms", ms},
+                    {"speedup", (ms > 0.0) ? (base_ms / ms) : 1.0},
+                    {"value", val},
+                    {"max_diff", std::abs(val - ref_val)}
+                });
+            }
+            return arr;
+        };
+
+        auto cmp_p1 = make_synth_grid(80, 80, 2.0, [](double x, double y) {
+            return 30.0 + 0.015 * x - 0.01 * y + 0.8 * std::sin(0.04 * x);
+        });
+        auto cmp_p2 = make_synth_grid(80, 80, 2.0, [](double x, double y) {
+            return 29.5 + 0.015 * (x + 0.6) - 0.01 * (y + 0.4) + 0.8 * std::sin(0.04 * (x + 0.6));
+        });
+        for (auto& pt : cmp_p2) { pt.x += 0.6; pt.y += 0.4; }
+        w42["compare_overlay_6400"] = run_threads_bench([&](unsigned nt) {
+            tin::TINEarthworkCalculator c(0.0);
+            c.set_num_threads(nt);
+            c.add_points(cmp_p1);
+            c.set_compare_points(cmp_p2);
+            return c.run_full_calculation().total_cut;
+        });
+
+        auto sec_pts = make_synth_grid(200, 200, 2.0, [](double x, double y) {
+            return 30.0 + 0.015 * x - 0.011 * y + 1.1 * std::sin(0.03 * x) * std::cos(0.025 * y);
+        });
+        tin::TINEarthworkCalculator sec_calc(30.5);
+        sec_calc.add_points(sec_pts);
+        sec_calc.set_boundary({{2.0, 2.0}, {396.0, 2.0}, {396.0, 200.0}, {210.0, 200.0}, {210.0, 396.0}, {2.0, 396.0}});
+        sec_calc.set_holes({{{60.0, 60.0}, {120.0, 60.0}, {120.0, 120.0}, {60.0, 120.0}}}, true);
+        sec_calc.build_tin();
+        w42["sections_prismoidal_300"] = run_threads_bench([&](unsigned nt) {
+            sec_calc.set_num_threads(nt);
+            tin::SectionOptions opt;
+            opt.spacing = 1.32;
+            opt.samples_per_section = 320;
+            opt.use_prismoidal = true;
+            return tin::run_sections_ex(sec_calc, opt).total_cut;
+        });
+
+        auto jac_pts = make_synth_grid(50, 50, 4.0, [](double x, double y) {
+            return 30.0 + 0.02 * x - 0.015 * y + std::sin(0.03 * x);
+        });
+        tin::TINEarthworkCalculator jac_calc(30.5);
+        jac_calc.add_points(jac_pts);
+        jac_calc.build_tin();
+        w42["jacobian_corr_2500"] = run_threads_bench([&](unsigned nt) {
+            jac_calc.set_num_threads(nt);
+            tin::JacobianUncertaintyOptions jo;
+            jo.measure_sigma_m = 0.02;
+            jo.corr_length_m = 20.0;
+            return tin::analyze_jacobian_uncertainty(jac_calc, jo).net_ci95_m3;
+        });
+
+        root["w42_parallel_benchmarks"] = std::move(w42);
+    }
+
+    std::ofstream ofs(op, std::ios::binary | std::ios::trunc);
+    if (!ofs) {
+        throw std::runtime_error("Failed to open paper benchmark output file: " + out_json_path);
+    }
+    ofs << safe_json_dump(root) << "\n";
+    ofs.flush();
+    if (!ofs) {
+        throw std::runtime_error("Failed to write paper benchmark output file: " + out_json_path);
+    }
     std::cout << "Paper benchmarks written to: " << out_json_path << "\n";
     return 0;
 }
@@ -347,28 +716,125 @@ int main(int argc, char** argv) {
     bool run_borehole = false;
     bool run_svg = false;
     bool json_mode = false;
+    double sigma_z = 0.03;
+    double corr_len = 0.0;
+    unsigned num_threads = 0u;
+    double section_spacing = 0.0;
+    double section_azimuth = 0.0;
+    double section_start_m = 0.0;
+    bool section_anchor_grid = false;
+    bool section_prismoidal = false;
+    bool run_contours = false;
+
+    auto fail_arg = [](const std::string& msg) -> int {
+        std::cerr << "Error: " << msg << "\n";
+        print_usage(std::cerr);
+        return 2;
+    };
 
     for (int i = 1; i < argc; ++i) {
+        if (argv[i] == nullptr) {
+            return fail_arg("null argument encountered");
+        }
         std::string a = argv[i];
+        const char* val_str = nullptr;
+        std::string err;
         if (a == "--help" || a == "-h") {
-            print_usage();
+            print_usage(std::cout);
             return 0;
-        } else if (a == "--input" && i + 1 < argc) {
-            input_path = argv[++i];
-        } else if (a == "--out-dir" && i + 1 < argc) {
-            out_dir = argv[++i];
-        } else if (a == "--paper-bench" && i + 1 < argc) {
-            paper_bench_out = argv[++i];
-        } else if (a == "--design-z" && i + 1 < argc) {
-            design_z = std::stod(argv[++i]);
+        } else if (a == "--version" || a == "-v") {
+            std::cout << "TIN Earthwork CLI v" << tin::TIN_CASS_VERSION_STR
+                      << " (" << tin::TIN_CASS_EDITION_STR << ")\n";
+            return 0;
+        } else if (a == "--input") {
+            if (!require_path_value(argc, argv, i, a, input_path, err)) return fail_arg(err);
+        } else if (a == "--out-dir") {
+            if (!require_path_value(argc, argv, i, a, out_dir, err)) return fail_arg(err);
+        } else if (a == "--paper-bench") {
+            if (!require_path_value(argc, argv, i, a, paper_bench_out, err)) return fail_arg(err);
+        } else if (a == "--design-z") {
+            double v = 0.0;
+            if (!require_value(argc, argv, i, a, val_str, err) ||
+                !parse_strict_double(a, val_str, v, err)) {
+                return fail_arg(err);
+            }
+            design_z = v;
         } else if (a == "--balance") {
             solve_bal = true;
+        } else if (a == "--sigma-z") {
+            double v = 0.0;
+            if (!require_value(argc, argv, i, a, val_str, err) ||
+                !parse_strict_double(a, val_str, v, err)) {
+                return fail_arg(err);
+            }
+            if (v < 0.0) {
+                return fail_arg("--sigma-z must be >= 0 (got '" + std::string(val_str) + "')");
+            }
+            sigma_z = v;
+        } else if (a == "--corr-len") {
+            double v = 0.0;
+            if (!require_value(argc, argv, i, a, val_str, err) ||
+                !parse_strict_double(a, val_str, v, err)) {
+                return fail_arg(err);
+            }
+            if (v < 0.0) {
+                return fail_arg("--corr-len must be >= 0 (got '" + std::string(val_str) + "')");
+            }
+            corr_len = v;
+        } else if (a == "--threads") {
+            int t = 0;
+            if (!require_value(argc, argv, i, a, val_str, err) ||
+                !parse_strict_int(a, val_str, t, err)) {
+                return fail_arg(err);
+            }
+            if (t < 0 || t > 16) {
+                return fail_arg("--threads must be in 0..16 (got '" + std::string(val_str) + "')");
+            }
+            num_threads = static_cast<unsigned>(t);
+        } else if (a == "--sections") {
+            double v = 0.0;
+            if (!require_value(argc, argv, i, a, val_str, err) ||
+                !parse_strict_double(a, val_str, v, err)) {
+                return fail_arg(err);
+            }
+            if (v <= 0.0) {
+                return fail_arg("--sections spacing must be > 0 (got '" + std::string(val_str) + "')");
+            }
+            section_spacing = v;
+        } else if (a == "--azimuth") {
+            double v = 0.0;
+            if (!require_value(argc, argv, i, a, val_str, err) ||
+                !parse_strict_double(a, val_str, v, err)) {
+                return fail_arg(err);
+            }
+            section_azimuth = v;
+        } else if (a == "--start-station") {
+            double v = 0.0;
+            if (!require_value(argc, argv, i, a, val_str, err) ||
+                !parse_strict_double(a, val_str, v, err)) {
+                return fail_arg(err);
+            }
+            section_start_m = v;
+        } else if (a == "--anchor-grid") {
+            section_anchor_grid = true;
+        } else if (a == "--prismoidal") {
+            section_prismoidal = true;
+        } else if (a == "--contours") {
+            run_contours = true;
         } else if (a == "--ai-opt") {
             run_ai_opt = true;
         } else if (a == "--pareto") {
             run_pareto = true;
-        } else if (a == "--multi-bench" && i + 1 < argc) {
-            multi_k = std::stoi(argv[++i]);
+        } else if (a == "--multi-bench") {
+            int k = 0;
+            if (!require_value(argc, argv, i, a, val_str, err) ||
+                !parse_strict_int(a, val_str, k, err)) {
+                return fail_arg(err);
+            }
+            if (k < 2 || k > 4) {
+                return fail_arg("--multi-bench K must be between 2 and 4 (got '" + std::string(val_str) + "')");
+            }
+            multi_k = k;
         } else if (a == "--corridor") {
             run_corridor = true;
         } else if (a == "--strata") {
@@ -389,8 +855,9 @@ int main(int argc, char** argv) {
             run_trench = true;
         } else if (a == "--progress") {
             run_progress = true;
-        } else if (a == "--stage-file" && i + 1 < argc) {
-            stage_file = argv[++i];
+        } else if (a == "--stage-file") {
+            if (!require_path_value(argc, argv, i, a, stage_file, err)) return fail_arg(err);
+            run_progress = true;
         } else if (a == "--stockpile") {
             run_stockpile = true;
         } else if (a == "--solar") {
@@ -405,6 +872,8 @@ int main(int argc, char** argv) {
             run_svg = true;
         } else if (a == "--json") {
             json_mode = true;
+        } else {
+            return fail_arg("unknown argument '" + a + "'");
         }
     }
 
@@ -414,49 +883,149 @@ int main(int argc, char** argv) {
         } catch (const std::exception& e) {
             std::cerr << "Paper Benchmark Error: " << e.what() << "\n";
             return 1;
+        } catch (...) {
+            std::cerr << "Paper Benchmark Error: unknown exception\n";
+            return 1;
         }
     }
 
     if (input_path.empty()) {
-        std::cerr << "Error: --input is required\n";
-        print_usage();
-        return 2;
+        return fail_arg("--input is required");
     }
 
     try {
+        validate_input_file_path(input_path, "--input");
+
         tin::ImportPointsResult imp;
+        tin::ProjectData proj;
+        bool loaded_project_file = false;
         std::string ext = lower_ext(input_path);
-        if (ext == ".xml") {
+        if (ext == ".json") {
+            proj = tin::load_project_json(input_path);
+            imp.points = proj.points;
+            imp.detected_format = "TIN Project JSON (.tinproj.json)";
+            loaded_project_file = true;
+        } else if (ext == ".xml") {
             auto xml = tin::import_landxml_12(input_path);
             imp.points = std::move(xml.points);
             imp.detected_format = "LandXML 1.2 Surface (.xml)";
+            proj.project_name = path_to_utf8(path_from_utf8(input_path).stem());
+            proj.points = imp.points;
         } else if (ext == ".asc") {
             imp = tin::import_dem_asc(input_path, 1);
+            proj.project_name = path_to_utf8(path_from_utf8(input_path).stem());
+            proj.points = imp.points;
         } else {
             imp = tin::import_points_file(input_path);
+            proj.project_name = path_to_utf8(path_from_utf8(input_path).stem());
+            proj.points = imp.points;
         }
-        tin::ProjectData proj;
-        proj.project_name = std::filesystem::path(tin::utf8_to_wide(input_path)).stem().string();
-        proj.points = imp.points;
 
-        tin::TINEarthworkCalculator calc(design_z.value_or(0.0));
+        if (proj.points.size() < 3) {
+            throw std::runtime_error("Input file contains fewer than 3 valid survey points: " + input_path);
+        }
+
+        bool any_per_point_design = false;
+        for (const auto& pt : proj.points) {
+            if (pt.has_design_z) { any_per_point_design = true; break; }
+        }
+
+        double init_design_z = design_z.value_or(proj.settings.design_elevation);
+        if (!std::isfinite(init_design_z)) {
+            throw std::runtime_error("Invalid non-finite design elevation in project settings");
+        }
+
+        tin::TINEarthworkCalculator calc(init_design_z);
+        calc.set_num_threads(num_threads);
         calc.add_points(proj.points);
-        calc.build_tin();
+        if (!proj.boundary.empty()) calc.set_boundary(proj.boundary);
+        if (!proj.holes.empty()) calc.set_holes(proj.holes, true);
+        if (!proj.breaklines.empty()) calc.set_breaklines(proj.breaklines);
+        if (std::isfinite(proj.settings.max_edge_length) && proj.settings.max_edge_length > 0.0) {
+            calc.set_max_edge_length(proj.settings.max_edge_length);
+        }
+        calc.set_soil_factors(proj.settings.soil_factors);
+        if (loaded_project_file && proj.settings.design_mode == tin::DesignMode::Compare && !proj.compare_points.empty()) {
+            calc.set_compare_points(proj.compare_points);
+        } else if (loaded_project_file && proj.settings.design_mode == tin::DesignMode::Plane && !design_z.has_value() && !solve_bal) {
+            calc.set_design_plane(proj.settings.design_plane, proj.settings.use_partition ? proj.settings.partition : std::map<std::string, double>{});
+        }
 
-        double used_z = design_z.value_or(0.0);
-        if (solve_bal || !design_z.has_value()) {
+        tin::reset_predicate_stats();
+        calc.build_tin();
+        auto pstats = tin::get_predicate_stats();
+
+        double used_z = init_design_z;
+        if (solve_bal || (!design_z.has_value() && !loaded_project_file && !any_per_point_design)) {
             auto bal = tin::solve_balance_elevation(calc, proj.settings.soil_factors);
             used_z = bal.elevation;
+            proj.settings.design_elevation = used_z;
+            calc.set_design_elevation(used_z);
+        } else if (design_z.has_value()) {
+            proj.settings.design_elevation = used_z;
+            calc.set_design_elevation(used_z);
         }
-        proj.settings.design_elevation = used_z;
-        calc.set_design_elevation(used_z);
 
         auto res = calc.run_full_calculation();
+        if (run_contours || !out_dir.empty()) {
+            try {
+                res.contours = tin::extract_elevation_contours(res, proj.settings.contour_interval, 5);
+            } catch (...) {
+            }
+        }
         auto haul = tin::compute_haul_plan_routed(res, 4, 3);
         auto health = tin::detect_survey_anomalies(proj.points);
-        auto uncert = tin::analyze_uncertainty_and_recommend(calc, 0.03, 6, 6);
-        auto sig = tin::analyze_change_significance(calc, 0.03);
+        tin::UncertaintyReport uncert;
+        uncert.cut_raw = res.total_cut;
+        uncert.fill_raw = res.total_fill;
+        uncert.net_raw = res.net_volume;
+        uncert.cut_corrected = res.total_cut;
+        uncert.fill_corrected = res.total_fill;
+        uncert.net_corrected = res.net_volume;
+        uncert.measure_sigma = sigma_z;
+        if (proj.points.size() >= 4) {
+            uncert = tin::analyze_uncertainty_and_recommend(calc, sigma_z, 6, 6);
+        }
+        tin::JacobianUncertaintyOptions jopts;
+        jopts.measure_sigma_m = sigma_z;
+        jopts.corr_length_m = corr_len;
+        jopts.auto_detect_idw_boundary = true;
+        jopts.top_k_sensitive = 5;
+        auto jac = tin::analyze_jacobian_uncertainty(calc, jopts);
+        // 将带 --corr-len 与 --sigma-z 的解析雅可比结果同步回填到导出报表结构体
+        uncert.jacobian_net_sigma_m3 = jac.net_sigma_m3;
+        uncert.jacobian_net_ci95_m3 = jac.net_ci95_m3;
+        uncert.jacobian_cut_ci95_m3 = jac.cut_ci95_m3;
+        uncert.jacobian_fill_ci95_m3 = jac.fill_ci95_m3;
+        uncert.jacobian_alpha_norm_m2 = jac.coupled_net_norm_m2;
+        uncert.jacobian_idw_amplification = jac.idw_amplification;
+        uncert.jacobian_idw_boundary_points = jac.idw_boundary_points;
+        uncert.jacobian_corr_length_m = jac.corr_length_m;
+        uncert.top_sensitive_points = jac.top_sensitive;
+        uncert.analytical_false_fill_m3 = jac.analytical_false_fill_m3;
+        uncert.analytical_expected_fill_m3 = jac.analytical_expected_fill_m3;
+        uncert.thin_layer_mean_depth_m = jac.thin_layer_mean_depth_m;
+        uncert.thin_layer_local_sigma_ratio = jac.thin_layer_local_sigma_ratio;
+        uncert.thin_layer_eta = jac.thin_layer_eta;
+        uncert.thin_layer_safe = jac.thin_layer_safe;
+        tin::SignificanceReport sig;
+        if (proj.points.size() >= 4) {
+            sig = tin::analyze_change_significance(calc, sigma_z);
+        }
         auto drain = tin::analyze_drainage_and_ponding(res, 0.3, false);
+
+        std::optional<tin::SectionMethodResult> sections_res;
+        if (section_spacing > 0.0) {
+            tin::SectionOptions sopts;
+            sopts.spacing = section_spacing;
+            sopts.azimuth_deg = section_azimuth;
+            sopts.samples_per_section = 180;
+            sopts.start_station_m = section_start_m;
+            sopts.anchor_to_spacing_grid = section_anchor_grid;
+            sopts.use_prismoidal = section_prismoidal;
+            sections_res = tin::run_sections_ex(calc, sopts);
+            res.sections = *sections_res;
+        }
 
         std::optional<tin::GradeOptimizationResult> grade_opt;
         if (run_ai_opt) grade_opt = tin::optimize_grade_cost(calc);
@@ -474,8 +1043,12 @@ int main(int argc, char** argv) {
                 x0 = std::min(x0, p.x); x1 = std::max(x1, p.x);
                 y0 = std::min(y0, p.y); y1 = std::max(y1, p.y);
             }
-            double ym = 0.5 * (y0 + y1);
-            cor = tin::compute_corridor_earthwork(calc, {{x0 + 2.0, ym}, {x1 - 2.0, ym}});
+            double ym = y0 + 0.5 * (y1 - y0);
+            double dx = x1 - x0;
+            if (dx > 1e-6) {
+                double margin = std::min(2.0, 0.1 * dx);
+                cor = tin::compute_corridor_earthwork(calc, {{x0 + margin, ym}, {x1 - margin, ym}});
+            }
         }
 
         std::optional<tin::GeoStrataResult> geo_strata;
@@ -500,10 +1073,14 @@ int main(int argc, char** argv) {
                 x0 = std::min(x0, p.x); x1 = std::max(x1, p.x);
                 y0 = std::min(y0, p.y); y1 = std::max(y1, p.y);
             }
-            double cx = 0.5 * (x0 + x1), cy = 0.5 * (y0 + y1);
-            double hx = std::max(5.0, 0.18 * (x1 - x0)), hy = std::max(5.0, 0.18 * (y1 - y0));
-            pad = tin::compute_building_pad_grading(
-                calc, {{cx - hx, cy - hy}, {cx + hx, cy - hy}, {cx + hx, cy + hy}, {cx - hx, cy + hy}});
+            double span_x = x1 - x0;
+            double span_y = y1 - y0;
+            if (span_x > 1e-6 && span_y > 1e-6) {
+                double cx = x0 + 0.5 * span_x, cy = y0 + 0.5 * span_y;
+                double hx = std::max(5.0, 0.18 * span_x), hy = std::max(5.0, 0.18 * span_y);
+                pad = tin::compute_building_pad_grading(
+                    calc, {{cx - hx, cy - hy}, {cx + hx, cy - hy}, {cx + hx, cy + hy}, {cx - hx, cy + hy}});
+            }
         }
 
         std::optional<tin::StakeoutTableResult> stakeout;
@@ -516,7 +1093,10 @@ int main(int argc, char** argv) {
         if (run_progress && !proj.points.empty()) {
             std::vector<tin::SurveyPoint> spts;
             if (!stage_file.empty()) {
-                spts = tin::import_points_file(stage_file).points;
+                spts = load_points_any(stage_file, "--stage-file");
+                if (spts.size() < 3) {
+                    throw std::runtime_error("Stage file has fewer than 3 valid survey points: " + stage_file);
+                }
             } else {
                 spts = proj.points;
                 for (auto& pt : spts) pt.z = pt.z + 0.6 * (used_z - pt.z);
@@ -532,10 +1112,16 @@ int main(int argc, char** argv) {
         std::optional<tin::ViewshedResult> viewshed;
         std::optional<tin::SolarSuitabilityResult> solar;
         if (run_solar && !proj.points.empty()) {
-            double sx = 0.0, sy = 0.0;
-            for (const auto& pt : proj.points) { sx += pt.x; sy += pt.y; }
+            const double ox0 = proj.points[0].x;
+            const double oy0 = proj.points[0].y;
+            double dx_sum = 0.0, dy_sum = 0.0;
+            for (const auto& pt : proj.points) {
+                dx_sum += (pt.x - ox0);
+                dy_sum += (pt.y - oy0);
+            }
+            const double npts_d = static_cast<double>(proj.points.size());
             viewshed = tin::compute_viewshed_analysis(
-                calc, {sx / static_cast<double>(proj.points.size()), sy / static_cast<double>(proj.points.size())});
+                calc, {ox0 + dx_sum / npts_d, oy0 + dy_sum / npts_d});
             solar = tin::compute_solar_suitability(res);
         }
 
@@ -555,14 +1141,21 @@ int main(int argc, char** argv) {
             &uncert);
 
         if (!out_dir.empty()) {
-            std::filesystem::path od(tin::utf8_to_wide(out_dir));
-            std::filesystem::create_directories(od);
-            auto j = [&](const wchar_t* name) { return tin::wide_to_utf8((od / name).wstring()); };
-            tin::export_boq_csv(proj, res, &haul, tin::HaulCostParams{}, nullptr, nullptr, &fleet, j(L"boq.csv"));
+            std::filesystem::path od = prepare_output_dir(out_dir);
+            auto j = [&](const char* name) { return path_to_utf8(od / name); };
+            tin::export_summary_csv(res, j("summary.csv"));
+            tin::export_detail_csv(res, j("detail.csv"));
+            tin::export_report_txt(res, static_cast<int>(proj.points.size()), proj.project_name, j("report.txt"));
+            tin::export_dxf_r12(res, j("site_tin.dxf"));
+            tin::export_boq_csv(proj, res, &haul, tin::HaulCostParams{}, nullptr, nullptr, &fleet, j("boq.csv"));
+            if (sections_res && !sections_res->stations.empty()) {
+                tin::export_sections_csv(*sections_res, j("sections.csv"));
+                tin::export_sections_svg(proj, *sections_res, j("sections.svg"), &res);
+            }
             tin::export_ai_report_html(
                 proj, &res,
                 grade_opt ? &(*grade_opt) : nullptr,
-                &health, &uncert, &sig, &drain, &diag, j(L"ai_report.html"),
+                &health, &uncert, &sig, &drain, &diag, j("ai_report.html"),
                 nullptr, &fleet,
                 pareto ? &(*pareto) : nullptr,
                 mb ? &(*mb) : nullptr,
@@ -586,32 +1179,36 @@ int main(int argc, char** argv) {
                 mb ? &(*mb) : nullptr,
                 cor ? &(*cor) : nullptr,
                 nullptr,
-                j(L"site.geojson"));
-            tin::export_landxml_12(proj, res, j(L"terrain.xml"));
-            tin::export_obj_mesh(res, j(L"terrain.obj"), 1.0);
-            tin::export_stl_binary(res, j(L"terrain.stl"), 1.0, 1.0);
-            tin::export_glb_mesh(res, j(L"terrain.glb"), 1.0, true);
-            tin::export_dem_asc(res, j(L"terrain.asc"), 0.0, false);
-            if (stakeout) tin::export_stakeout_csv(*stakeout, j(L"stakeout.csv"));
-            if (trench) tin::export_trench_csv(*trench, j(L"trench.csv"));
-            if (phasing) tin::export_phasing_csv(*phasing, j(L"phasing.csv"));
-            tin::export_ai_overlays_dxf(&res, &health, &uncert, &haul, nullptr, j(L"ai_overlays.dxf"));
+                j("site.geojson"));
+            tin::export_landxml_12(proj, res, j("terrain.xml"));
+            tin::export_obj_mesh(res, j("terrain.obj"), 1.0);
+            tin::export_stl_binary(res, j("terrain.stl"), 1.0, 1.0);
+            tin::export_glb_mesh(res, j("terrain.glb"), 1.0, true);
+            tin::export_dem_asc(res, j("terrain.asc"), 0.0, false);
+            if (stakeout) tin::export_stakeout_csv(*stakeout, j("stakeout.csv"));
+            if (trench) tin::export_trench_csv(*trench, j("trench.csv"));
+            if (phasing) tin::export_phasing_csv(*phasing, j("phasing.csv"));
+            tin::export_ai_overlays_dxf(&res, &health, &uncert, &haul, nullptr, j("ai_overlays.dxf"));
             if (run_svg) {
                 tin::export_publication_svg(
-                    proj, res, j(L"site_plan.svg"),
+                    proj, res, j("site_plan.svg"),
                     &haul,
                     mb ? &(*mb) : nullptr,
                     flood ? &(*flood) : nullptr);
             }
-            if (pareto) tin::export_pareto_csv(*pareto, j(L"pareto.csv"));
-            if (cor) tin::export_corridor_csv(*cor, j(L"corridor.csv"));
+            if (pareto) tin::export_pareto_csv(*pareto, j("pareto.csv"));
+            if (cor) tin::export_corridor_csv(*cor, j("corridor.csv"));
         }
 
         if (json_mode) {
             nlohmann::json js;
             js["project"] = proj.project_name;
             js["version"] = tin::TIN_CASS_VERSION_STR;
+            js["company"] = tin::TIN_CASS_COMPANY_STR;
+            js["threads"] = num_threads;
             js["svg_exported"] = (run_svg && !out_dir.empty());
+            js["dxf_exported"] = !out_dir.empty();
+            js["sections_svg_exported"] = (sections_res.has_value() && !sections_res->stations.empty() && !out_dir.empty());
             js["format"] = imp.detected_format;
             js["points"] = proj.points.size();
             js["design_elevation"] = used_z;
@@ -619,9 +1216,64 @@ int main(int argc, char** argv) {
             js["total_fill"] = res.total_fill;
             js["net_volume"] = res.net_volume;
             js["computed_area"] = res.computed_area;
+            js["triangle_count"] = res.triangle_count;
+            js["mixed_triangle_count"] = res.mixed_triangle_count;
             js["haul_cost"] = haul.estimated_cost;
             js["health_score"] = health.health_score;
             js["elapsed_ms"] = res.elapsed_ms;
+            js["predicate_stats"] = {
+                {"orient2d_calls", pstats.orient2d_calls},
+                {"orient2d_exact_fallbacks", pstats.orient2d_exact_fallbacks},
+                {"incircle_calls", pstats.incircle_calls},
+                {"incircle_exact_fallbacks", pstats.incircle_exact_fallbacks}
+            };
+            nlohmann::json top_sens = nlohmann::json::array();
+            for (const auto& s : jac.top_sensitive) {
+                top_sens.push_back({
+                    {"id", s.point_id},
+                    {"index", s.point_index},
+                    {"d_net_dz", s.d_net_dz},
+                    {"d_cut_dz", s.d_cut_dz},
+                    {"d_fill_dz", s.d_fill_dz},
+                    {"variance_share_pct", s.variance_share_pct}
+                });
+            }
+            auto finite_or_zero = [](double v) noexcept -> double {
+                return std::isfinite(v) ? v : 0.0;
+            };
+            js["jacobian_uncertainty"] = {
+                {"measure_sigma_m", finite_or_zero(jac.measure_sigma_m)},
+                {"corr_length_m", finite_or_zero(jac.corr_length_m)},
+                {"measured_points", jac.measured_points},
+                {"idw_boundary_points", jac.idw_boundary_points},
+                {"raw_net_norm_m2", finite_or_zero(jac.raw_net_norm_m2)},
+                {"coupled_net_norm_m2", finite_or_zero(jac.coupled_net_norm_m2)},
+                {"idw_amplification", finite_or_zero(jac.idw_amplification)},
+                {"net_sigma_iid_m3", finite_or_zero(jac.net_sigma_iid_m3)},
+                {"net_sigma_m3", finite_or_zero(jac.net_sigma_m3)},
+                {"net_ci95_iid_m3", finite_or_zero(jac.net_ci95_iid_m3)},
+                {"net_ci95_m3", finite_or_zero(jac.net_ci95_m3)},
+                {"cut_ci95_m3", finite_or_zero(jac.cut_ci95_m3)},
+                {"fill_ci95_m3", finite_or_zero(jac.fill_ci95_m3)},
+                {"analytical_false_fill_m3", finite_or_zero(jac.analytical_false_fill_m3)},
+                {"analytical_expected_fill_m3", finite_or_zero(jac.analytical_expected_fill_m3)},
+                {"thin_layer_mean_depth_m", finite_or_zero(jac.thin_layer_mean_depth_m)},
+                {"thin_layer_local_sigma_ratio", finite_or_zero(jac.thin_layer_local_sigma_ratio)},
+                {"thin_layer_eta", finite_or_zero(jac.thin_layer_eta)},
+                {"thin_layer_safe", jac.thin_layer_safe},
+                {"top_sensitive", top_sens}
+            };
+            if (sections_res) {
+                js["sections"] = {
+                    {"count", sections_res->stations.size()},
+                    {"spacing", sections_res->spacing},
+                    {"azimuth_deg", sections_res->azimuth_deg},
+                    {"used_prismoidal", sections_res->used_prismoidal},
+                    {"total_cut", sections_res->total_cut},
+                    {"total_fill", sections_res->total_fill},
+                    {"net_volume", sections_res->net_volume()}
+                };
+            }
             if (grade_opt) js["grade_opt_cost"] = grade_opt->optimized.total_cost;
             if (pareto) js["pareto_count"] = pareto->plans.size();
             if (mb) js["multi_bench_count"] = mb->bench_count;
@@ -647,15 +1299,23 @@ int main(int argc, char** argv) {
             if (flood) js["flooded_ratio_pct"] = flood->flooded_ratio_pct;
             if (phasing) js["phasing_days"] = phasing->total_days;
             if (borehole) js["hard_rock_ratio_pct"] = borehole->hard_rock_ratio_pct;
-            std::cout << js.dump(2) << "\n";
+            std::cout << safe_json_dump(js) << "\n";
         } else {
             std::cout << "[" << proj.project_name << "] pts=" << proj.points.size()
                       << " H=" << used_z << "m cut=" << res.total_cut
                       << "m3 fill=" << res.total_fill << "m3 haul_cost=¥" << haul.estimated_cost << "\n";
         }
+        std::cout.flush();
+        if (!std::cout) {
+            std::cerr << "CLI Error: failed to write output to stdout\n";
+            return 1;
+        }
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "CLI Error: " << e.what() << "\n";
+        return 1;
+    } catch (...) {
+        std::cerr << "CLI Error: unknown exception\n";
         return 1;
     }
 }

@@ -6,13 +6,14 @@
 
 注意：Windows 上窗口不能大于屏幕（CI 的屏幕只有 1024x768），所以断言都以窗口的实际尺寸为准。
 """
+import gc
 import time
 import tkinter as tk
 
 import pytest
 
 import main as app_main
-from conftest import create_main_window
+from conftest import create_main_window, destroy_main_window
 from run_full_test import generate_test_data
 
 
@@ -24,8 +25,12 @@ def app(tmp_path, monkeypatch):
     window = create_main_window(hidden=False)
     window.minsize(1, 1)
     window.geometry("{}x{}".format(*app_main.DEFAULT_WINDOW_SIZE))
-    yield window
-    window.destroy()
+    try:
+        yield window
+    finally:
+        destroy_main_window(window)
+        window = None
+        gc.collect()
 
 
 LAPTOP_WINDOW = app_main.window_size_for_screen(1366, 768)
@@ -222,10 +227,14 @@ def test_tables_do_not_grow_and_squeeze_neighbour_panel(app):
 def test_reset_view_button_does_not_cover_result_legend(app, size):
     """结果图左下角浮着“重置视图”按钮，图例在图下方一行：窗口再窄两者也不能叠在一起。"""
     app.geometry("{}x{}".format(*size))
+    app.update_idletasks()
+    app.update()
     app.import_frame.load_points(generate_test_data())
     app.import_frame._confirm_points()
     app.boundary_frame._create_auto_boundary()
     app.boundary_frame._confirm_boundary()
+    app.update_idletasks()
+    app.update()
     cf = app.calc_frame
     cf.design_elevation_var.set(50.0)
     cf.start_calculation()
@@ -241,11 +250,13 @@ def test_reset_view_button_does_not_cover_result_legend(app, size):
     widget = cf.canvas.get_tk_widget()
     button = _find(widget, "重置视图")
     canvas = cf.plotter.fig.canvas
-    ratio = getattr(canvas, "device_pixel_ratio", 1) or 1
     box = cf.plotter._result_legend.get_window_extent(canvas.get_renderer())
-    height = widget.winfo_height()
-    # matplotlib 像素原点在左下、按设备像素计；Tk 原点在左上、按逻辑像素计
-    legend = (box.x0 / ratio, height - box.y1 / ratio, box.x1 / ratio, height - box.y0 / ratio)
+    width = max(widget.winfo_width(), 1)
+    height = max(widget.winfo_height(), 1)
+    sx = float(canvas.figure.bbox.width) / width
+    sy = float(canvas.figure.bbox.height) / height
+    # matplotlib 像素原点在左下，按 figure.bbox 与 Tk 控件像素比精确折算到 Tk 左上角坐标
+    legend = (box.x0 / sx, height - box.y1 / sy, box.x1 / sx, height - box.y0 / sy)
     left, top = button.winfo_x(), button.winfo_y()
     right, bottom = left + button.winfo_width(), top + button.winfo_height()
     apart = right <= legend[0] or left >= legend[2] or bottom <= legend[1] or top >= legend[3]

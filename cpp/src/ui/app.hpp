@@ -10,16 +10,39 @@
 #include "ui/theme.hpp"
 #include "ui/viewport_3d.hpp"
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace tin::ui {
+
+// 数据导入状态机（与 Python R4 完整性语义对齐）
+enum class ImportState {
+    Idle = 0,
+    Loading,
+    Loaded,
+    Error
+};
 
 // 南方CASS 10/11 风格全功能 TIN 土方算量桌面工作站主控类
 class CassApp {
 public:
     CassApp(NativeWindowHandle hwnd, const ThemeFonts& fonts);
+    ~CassApp();
+
+    CassApp(const CassApp&) = delete;
+    CassApp& operator=(const CassApp&) = delete;
+    CassApp(CassApp&&) = delete;
+    CassApp& operator=(CassApp&&) = delete;
 
     // 每帧渲染（覆盖全窗口工作区：菜单栏 + 工具栏 + 左侧屏幕菜单 + 中央CAD视口 + 右侧属性页 + 命令行 + 状态栏）
     void render();
@@ -29,6 +52,37 @@ public:
     bool load_compare_from_path(const std::string& utf8_path);
     bool load_project_from_path(const std::string& utf8_path);
     bool save_project_to_path(const std::string& utf8_path);
+    bool load_boundary_from_path(const std::string& utf8_path);
+    bool load_breaklines_dxf_from_path(const std::string& utf8_path);
+    bool load_landxml_from_path(const std::string& utf8_path);
+    bool load_dem_asc_from_path(const std::string& utf8_path);
+
+    // 异步导入与算量控制（代数令牌防过期覆写 + 取消安全 + 析构安全回收）
+    bool start_async_import_points(const std::string& utf8_path);
+    bool start_async_import_compare(const std::string& utf8_path);
+    bool start_async_load_project(const std::string& utf8_path);
+    bool start_async_calculation();
+    bool poll_async_tasks();
+    void cancel_async_tasks();
+    void wait_async_tasks();
+    bool is_async_busy() const;
+
+    // 工程状态机与完整性查询
+    ImportState import_state() const { return import_state_; }
+    const std::string& last_import_error() const { return last_import_error_; }
+    const std::string& loaded_points_source() const { return loaded_points_source_; }
+    void dismiss_import_error();
+    bool is_dirty() const { return current_revision_ != saved_revision_; }
+    bool is_result_stale() const { return result_stale_; }
+    const std::optional<std::string>& current_project_path() const { return current_project_path_; }
+    const ValidationIssues& issues() const { return issues_; }
+    std::size_t import_skipped_count() const {
+        return import_format_errors_.size() + import_missing_values_.size();
+    }
+    std::size_t undo_count() const { return undo_stack_.size(); }
+    std::size_t redo_count() const { return redo_stack_.size(); }
+    const std::string& status_text() const { return status_text_; }
+    bool swap_compare_points_action();
 
     void generate_rect_boundary(double margin = 0.0);
     void generate_auto_outline();
@@ -44,6 +98,8 @@ public:
     bool solve_best_fit_plane_action();
     bool solve_balance_plane_action();
     bool run_sections_action(double spacing = 20.0, double azimuth_deg = 0.0);
+    void set_section_prismoidal(bool enabled) { section_prismoidal_ = enabled; }
+    bool section_prismoidal() const { return section_prismoidal_; }
     bool compute_strata_action();
     bool compute_haul_action();
     bool compute_slope_action();
@@ -87,6 +143,17 @@ public:
     bool run_ai_full_workflow_action();
     void set_3d_view(bool enabled);
     void set_3d_color_mode(ColorMode3D mode);
+    Viewport3D& viewport_3d() { return viewport_3d_; }
+    const Viewport3D& viewport_3d() const { return viewport_3d_; }
+    CadCanvas& canvas() { return canvas_; }
+    void set_measure_sigma(double sigma_m) {
+        measure_sigma_ = (std::isfinite(sigma_m) && sigma_m >= 0.0) ? sigma_m : 0.03;
+    }
+    void set_corr_length(double corr_m) {
+        corr_length_m_ = (std::isfinite(corr_m) && corr_m >= 0.0) ? corr_m : 0.0;
+    }
+    void select_section(int idx);
+    void clear_console_log() { console_lines_.clear(); }
     void set_tool_mode(CadToolMode mode);
     bool generate_quick_profile(bool horizontal = true);
 
@@ -162,9 +229,27 @@ private:
     void configure_calculator(TINEarthworkCalculator& calc) const;
     void update_point_stats();
     void sync_project_name_buffer();
-    void push_undo_snapshot();
+    void push_undo_snapshot(bool include_points = false, bool include_compare = false);
+    void reset_derived_results(bool clear_profile = true);
     void handle_draft_committed(const std::vector<XY>& pts, CadToolMode tool);
     void handle_profile_picked(const XY& a, const XY& b);
+    void mark_dirty(bool mark_result_stale = true);
+    bool has_degenerate_boundary(std::string* reason = nullptr) const;
+    bool commit_loaded_points(std::vector<SurveyPoint> pts,
+                              ValidationIssues raw_issues,
+                              const std::string& detected_format,
+                              const std::string& utf8_path,
+                              const char* cmd_tag,
+                              bool push_undo,
+                              const std::string& project_name_override = {});
+    bool commit_loaded_compare(std::vector<SurveyPoint> pts, const std::string& utf8_path);
+    bool commit_loaded_project(ProjectData loaded, const std::string& utf8_path);
+    void commit_calculation_result(CalculationResult res, std::optional<ProfileResult> prof);
+    void record_import_failure(const std::string& op_label,
+                               const std::string& path,
+                               const std::string& reason);
+    void retire_active_async_worker();
+    void reap_retired_workers();
 
     // 原生 Windows UTF-16 文件对话框
     std::optional<std::string> open_file_dialog(const wchar_t* title, const wchar_t* filter) const;
@@ -185,6 +270,7 @@ private:
     void action_export_dxf();
     void action_export_cass_dat();
     void action_export_sections_csv();
+    void action_export_sections_svg();
     void action_export_ai_report_html();
     void action_export_survey_rec_csv();
     void action_export_ai_dxf();
@@ -219,6 +305,7 @@ private:
     std::optional<GradeOptimizationResult> grade_opt_result_;
     std::optional<SiteHealthReport> health_report_;
     std::optional<UncertaintyReport> uncertainty_report_;
+    std::optional<JacobianUncertaintyReport> jacobian_report_;
     std::optional<SignificanceReport> significance_report_;
     std::optional<ThinningResult> thinning_result_;
     std::optional<DrainageReport> drainage_report_;
@@ -281,6 +368,7 @@ private:
     int compare_invert_ = 0;
     double section_spacing_ = 20.0;
     double section_azimuth_ = 0.0;
+    bool section_prismoidal_ = false;
     int selected_section_idx_ = -1;
 
     int strata_mode_idx_ = 1; // 0=标高分层 1=深度分层
@@ -294,6 +382,7 @@ private:
     GradeOptConstraints opt_constraints_;
     int recommend_count_ = 8;
     double measure_sigma_ = 0.03;
+    double corr_length_m_ = 0.0;
     double thin_tol_m_ = 0.15;
     double drain_min_slope_ = 0.3;
     double wall_cost_per_m2_ = 220.0;
@@ -327,10 +416,64 @@ private:
         std::vector<std::vector<XY>> holes;
         std::vector<Breakline> breaklines;
         CalculationSettings settings;
+        std::string project_name;
         std::optional<std::vector<SurveyPoint>> points;
+        std::optional<std::vector<SurveyPoint>> compare_points;
+        std::optional<std::string> compare_source;
+        int compare_invert = 0;
+        std::optional<std::vector<std::string>> import_format_errors;
+        std::optional<std::vector<std::string>> import_missing_values;
+        std::optional<std::string> loaded_points_source;
+        std::uint64_t revision = 0;
     };
+    static constexpr std::size_t kMaxUndoDepth = 50;
     std::vector<EditSnapshot> undo_stack_;
     std::vector<EditSnapshot> redo_stack_;
+
+    struct AsyncSlot {
+        enum class Kind { ImportPoints, ImportCompare, LoadProject, Calculate };
+        std::atomic<bool> cancel{false};
+        std::atomic<bool> finished{false};
+        std::uint64_t generation = 0;
+        Kind kind = Kind::ImportPoints;
+        std::string source_path;
+        std::mutex result_mutex;
+        std::vector<SurveyPoint> imported_points;
+        ValidationIssues imported_issues;
+        std::string detected_format;
+        std::optional<ProjectData> loaded_project;
+        std::optional<CalculationResult> calc_result;
+        std::optional<ProfileResult> profile_result;
+        std::string error_msg;
+    };
+    struct RetiredWorker {
+        std::shared_ptr<AsyncSlot> slot;
+        std::thread thread;
+    };
+    std::shared_ptr<AsyncSlot> async_slot_;
+    std::thread async_worker_;
+    std::vector<RetiredWorker> retired_workers_;
+    std::uint64_t async_generation_ = 0;
+
+    ImportState import_state_ = ImportState::Idle;
+    std::string loaded_points_source_;
+    std::string last_import_error_;
+    std::vector<std::string> import_format_errors_;
+    std::vector<std::string> import_missing_values_;
+    std::uint64_t next_revision_ = 1;
+    std::uint64_t current_revision_ = 0;
+    std::uint64_t saved_revision_ = 0;
+    std::uint64_t result_serial_ = 0;
+    bool result_stale_ = false;
+    std::size_t finite_point_count_ = 0;
+
+    std::string cached_pt_needle_;
+    std::uint64_t cached_pt_rev_ = 0;
+    std::size_t cached_pt_count_ = 0;
+    std::vector<int> cached_filtered_pts_;
+    int cached_tri_filter_ = -1;
+    std::uint64_t cached_tri_serial_ = 0;
+    std::vector<int> cached_vis_tris_;
 };
 
 } // namespace tin::ui

@@ -10,48 +10,55 @@ Pillow 现画成图片元素（ttk "image" element），不依赖第三方主题
 """
 from __future__ import annotations
 
+import math
 import platform
 import tkinter as tk
 from tkinter import ttk
 from typing import Tuple
 
-# 颜色语义名，各窗口与绘图共用
+# 颜色语义名，各窗口与绘图共用（统一现代铁路工程工作站亮色 Design Token）
 COLORS = {
-    "bg": "#F2F4F7",
+    "bg": "#F3F6FA",
     "surface": "#FFFFFF",
     "sheet": "#FFFFFF",
-    "ink": "#1D2939",
-    "dim": "#667085",
-    "rule": "#E4E7EC",
-    "border": "#D0D5DD",
-    "accent": "#2563EB",
-    "accent_hover": "#1D4ED8",
+    "ink": "#0F172A",
+    "dim": "#475569",
+    "rule": "#E2E8F0",
+    "border": "#CBD5E1",
+    "accent": "#1D4ED8",
+    "accent_hover": "#2563EB",
     "accent_pressed": "#1E40AF",
-    "accent_soft": "#EAF1FF",
+    "accent_soft": "#DBEAFE",
     "on_accent": "#FFFFFF",
-    "cut": "#D9534A",
-    "fill": "#1D9A8A",
-    "zero": "#D49B12",
-    "tab": "#F7F8FA",
+    "cut": "#DC2626",
+    "fill": "#0284C7",
+    "zero": "#D97706",
+    "tab": "#EEF2F7",
     "control": "#FFFFFF",
-    "control_hover": "#F4F6F9",
-    "control_pressed": "#E9EDF2",
+    "control_hover": "#F1F5F9",
+    "control_pressed": "#E2E8F0",
     "field": "#FFFFFF",
-    "select_bg": "#DCE7FE",
-    "select_fg": "#1D2939",
+    "select_bg": "#DBEAFE",
+    "select_fg": "#0F172A",
     "header_bg": "#FFFFFF",
-    "header_fg": "#1D2939",
-    "header_sub": "#667085",
-    "header_control": "#F2F4F7",
-    "header_control_hover": "#E4E7EC",
+    "header_fg": "#0F172A",
+    "header_sub": "#475569",
+    "header_control": "#F1F5F9",
+    "header_control_hover": "#E2E8F0",
     "nav_bg": "#FFFFFF",
     "status_bg": "#FFFFFF",
     "white": "#FFFFFF",
-    "disabled": "#98A2B3",
-    "tin": "#C3CBD5",
-    "flash": "#FBEFD2",      # 状态栏操作反馈的短暂高亮
-    "cut_bg": "#FBECEA",     # 结果卡片底色
-    "fill_bg": "#E6F4F2",
+    "disabled": "#94A3B8",
+    "tin": "#CBD5E1",
+    "flash": "#FEF3C7",         # 状态栏操作反馈的短暂高亮
+    "cut_bg": "#FEE2E2",        # 挖方结果卡片柔和底色
+    "fill_bg": "#E0F2FE",       # 填方结果卡片柔和底色
+    "net_bg": "#FFFFFF",        # 净方/面积卡片底色
+    "cut_border": "#FECACA",
+    "fill_border": "#BAE6FD",
+    "error": "#B91C1C",
+    "error_bg": "#FEF2F2",
+    "error_border": "#FCA5A5",
 }
 
 PLOT_COLORS = {
@@ -78,7 +85,10 @@ def resolve_font_family(root: tk.Misc) -> str:
 
     import tkinter.font as tkfont
 
-    available = set(tkfont.families(root))
+    try:
+        available = set(tkfont.families(root))
+    except tk.TclError:
+        available = set()
     system = platform.system()
     if system == "Darwin":
         candidates = ("PingFang SC", "Hiragino Sans GB", "Heiti SC", "Songti SC")
@@ -92,7 +102,10 @@ def resolve_font_family(root: tk.Misc) -> str:
             _FONT_FAMILY = name
             return name
 
-    _FONT_FAMILY = tkfont.nametofont("TkDefaultFont").actual()["family"]
+    try:
+        _FONT_FAMILY = tkfont.nametofont("TkDefaultFont", root).actual()["family"]
+    except tk.TclError:
+        _FONT_FAMILY = "TkDefaultFont"
     return _FONT_FAMILY
 
 
@@ -137,9 +150,12 @@ _SUPERSAMPLE = 4
 
 
 def _scale(root: tk.Misc) -> float:
-    """高 DPI 屏幕（Windows 150% 等）上按比例放大圆角和勾选框。"""
+    """高 DPI 屏幕（Windows 150% 等）上按比例放大圆角和勾选框，并限制极端虚拟屏异常 DPI。"""
     try:
-        return max(1.0, root.winfo_fpixels("1i") / 96.0)
+        factor = root.winfo_fpixels("1i") / 96.0
+        if not math.isfinite(factor):
+            return 1.0
+        return min(3.0, max(1.0, factor))
     except tk.TclError:
         return 1.0
 
@@ -152,23 +168,34 @@ def _image(root, draw, width: int, height: int):
     draw(ImageDraw.Draw(img), s)
     img = img.resize((width, height), Image.LANCZOS)
     photo = ImageTk.PhotoImage(img, master=root)
-    _IMAGES.append(photo)
+    images = getattr(root, "_theme_images", None)
+    if images is None:
+        images = []
+        root._theme_images = images
+    images.append(photo)
     return photo
 
 
-def _rounded(root, fill, outline=None, radius=6, size=None, bar=None, corners=None):
-    """九宫格用的圆角矩形。bar=(颜色, 高度) 时在底部画一条强调线（选中的页签）。"""
+def _rounded(root, fill, outline=None, radius=6, size=None, bar=None, top_bar=None, corners=None):
+    """九宫格用的圆角矩形。bar=(颜色, 高度) 画底边强调线；top_bar=(颜色, 高度) 画顶边语义色条。"""
     size = size or radius * 2 + 12  # 九宫格四边各 radius+2，中间留出可拉伸的部分
 
     def draw(d, s):
         w = size * s
         box = (0, 0, w - 1, w - 1)
-        d.rounded_rectangle(box, radius=radius * s, fill=fill, outline=outline,
-                            width=s if outline else 0, corners=corners)
+        kwargs = {"radius": radius * s, "fill": fill, "outline": outline, "width": s if outline else 0}
+        if corners is not None:
+            kwargs["corners"] = corners
+        d.rounded_rectangle(box, **kwargs)
         if bar:
             color, height = bar
             d.rounded_rectangle((radius * s // 2, w - height * s, w - 1 - radius * s // 2, w - 1),
-                                radius=height * s // 2, fill=color)
+                                radius=max(1, height * s // 2), fill=color)
+        if top_bar:
+            color, height = top_bar
+            pad = max(s, radius * s // 3)
+            d.rounded_rectangle((pad, s, w - 1 - pad, min(w - 1 - s, (height + 1) * s)),
+                                radius=max(s, height * s // 2), fill=color)
 
     return _image(root, draw, size, size)
 
@@ -185,10 +212,10 @@ def _indicator(root, kind: str, state: str, px: int):
         if disabled:
             fill, outline = COLORS["control_pressed"], COLORS["border"]
         if kind == "check":
-            d.rounded_rectangle(box, radius=4 * s * px // 16, fill=fill, outline=outline, width=s)
+            d.rounded_rectangle(box, radius=max(1, 4 * s * px // 16), fill=fill, outline=outline, width=s)
             if on:
                 d.line([(w * 0.27, w * 0.52), (w * 0.43, w * 0.68), (w * 0.74, w * 0.35)],
-                       fill=COLORS["on_accent"], width=int(1.8 * s * px / 16), joint="curve")
+                       fill=COLORS["on_accent"], width=max(1, round(1.8 * s * px / 16)), joint="curve")
         else:
             d.ellipse(box, fill=COLORS["field"] if not disabled else fill,
                       outline=outline, width=s if not on else int(1.6 * s))
@@ -200,13 +227,21 @@ def _indicator(root, kind: str, state: str, px: int):
 
 
 def _create_elements(root: tk.Misc, style: ttk.Style) -> None:
+    existing = set(style.element_names())
     k = _scale(root)
     r = round(6 * k)
     card_r = round(8 * k)
     c = COLORS
 
+    def create(name, *args, **kwargs):
+        if name not in existing:
+            style.element_create(name, *args, **kwargs)
+            existing.add(name)
+
     def button(name, normal, hover, pressed, disabled, outline_normal=None, outline_disabled=None):
-        style.element_create(
+        if name in existing:
+            return
+        create(
             name, "image", _rounded(root, normal, outline_normal, r),
             ("disabled", _rounded(root, disabled, outline_disabled, r)),
             ("pressed", _rounded(root, pressed, outline_normal, r)),
@@ -221,44 +256,63 @@ def _create_elements(root: tk.Misc, style: ttk.Style) -> None:
            c["header_control"])
     button("Ghost.button", c["surface"], c["control_hover"], c["control_pressed"], c["surface"])
 
-    style.element_create(
-        "Rounded.field", "image", _rounded(root, c["field"], c["border"], r),
-        ("disabled", _rounded(root, c["tab"], c["rule"], r)),
-        ("focus", _rounded(root, c["field"], c["accent"], r)),
-        ("readonly", _rounded(root, c["control"], c["border"], r)),
-        border=r + 2, padding=2, sticky="nsew",
-    )
-    style.element_create("Card.border", "image", _rounded(root, c["surface"], c["rule"], card_r),
-                         border=card_r + 2, padding=2, sticky="nsew")
-    style.element_create("Card.client", "image", _rounded(root, c["surface"], c["rule"], card_r),
-                         border=card_r + 2, padding=2, sticky="nsew")
+    if "Rounded.field" not in existing:
+        create(
+            "Rounded.field", "image", _rounded(root, c["field"], c["border"], r),
+            ("disabled", _rounded(root, c["tab"], c["rule"], r)),
+            ("focus", _rounded(root, c["field"], c["accent"], r)),
+            ("readonly", _rounded(root, c["control"], c["border"], r)),
+            border=r + 2, padding=2, sticky="nsew",
+        )
+    if "Card.border" not in existing:
+        create("Card.border", "image", _rounded(root, c["surface"], c["border"], card_r),
+               border=card_r + 2, padding=2, sticky="nsew")
+    if "Card.client" not in existing:
+        create("Card.client", "image", _rounded(root, c["surface"], c["border"], card_r),
+               border=card_r + 2, padding=2, sticky="nsew")
+    kpi_bar_h = max(2, round(3 * k))
+    for elem_name, bg_col, edge_col, bar_col in (
+        ("CutCard.border", c["cut_bg"], c["cut_border"], c["cut"]),
+        ("FillCard.border", c["fill_bg"], c["fill_border"], c["fill"]),
+        ("NetCard.border", c["net_bg"], c["border"], c["accent"]),
+    ):
+        if elem_name not in existing:
+            create(
+                elem_name, "image",
+                _rounded(root, bg_col, edge_col, card_r, top_bar=(bar_col, kpi_bar_h)),
+                border=card_r + 2, padding=2, sticky="nsew",
+            )
 
     # 页签：选中时底部一条强调线
     tab_r = round(4 * k)
-    style.element_create(
-        "Underline.tab", "image", _rounded(root, c["bg"], None, tab_r),
-        ("selected", _rounded(root, c["bg"], None, tab_r, bar=(c["accent"], max(2, round(3 * k))))),
-        ("active", _rounded(root, c["control_pressed"], None, tab_r)),
-        border=tab_r + 2, padding=0, sticky="nsew",
-    )
+    if "Underline.tab" not in existing:
+        create(
+            "Underline.tab", "image", _rounded(root, c["bg"], None, tab_r),
+            ("selected", _rounded(root, c["bg"], None, tab_r, bar=(c["accent"], max(2, round(3 * k))))),
+            ("active", _rounded(root, c["control_pressed"], None, tab_r)),
+            border=tab_r + 2, padding=0, sticky="nsew",
+        )
 
     px = round(16 * k)
     for kind, element in (("check", "Rounded.checkindicator"), ("radio", "Rounded.radioindicator")):
-        style.element_create(
-            element, "image", _indicator(root, kind, "off", px),
-            ("disabled", _indicator(root, kind, "disabled", px)),
-            ("selected", _indicator(root, kind, "on", px)),
-            sticky="", padding=(0, 0, round(6 * k), 0),
-        )
+        if element not in existing:
+            create(
+                element, "image", _indicator(root, kind, "off", px),
+                ("disabled", _indicator(root, kind, "disabled", px)),
+                ("selected", _indicator(root, kind, "on", px)),
+                sticky="", padding=(0, 0, round(6 * k), 0),
+            )
 
     thumb_r = round(4 * k)
     for orient in ("Vertical", "Horizontal"):
-        style.element_create(
-            f"Slim.{orient}.thumb", "image", _rounded(root, c["border"], None, thumb_r),
-            ("pressed", _rounded(root, c["dim"], None, thumb_r)),
-            ("active", _rounded(root, c["disabled"], None, thumb_r)),
-            border=thumb_r + 1, padding=0, sticky="nsew",
-        )
+        thumb_name = f"Slim.{orient}.thumb"
+        if thumb_name not in existing:
+            create(
+                thumb_name, "image", _rounded(root, c["border"], None, thumb_r),
+                ("pressed", _rounded(root, c["dim"], None, thumb_r)),
+                ("active", _rounded(root, c["disabled"], None, thumb_r)),
+                border=thumb_r + 1, padding=0, sticky="nsew",
+            )
 
 
 def _button_layout(element: str):
@@ -271,31 +325,37 @@ def _button_layout(element: str):
 
 # 圆角控件四角是透明的，透出的是样式的 background，所以按钮、输入框也要换成卡片底色
 _CARD_CLASSES = {"TFrame", "TLabel", "TCheckbutton", "TRadiobutton", "TLabelframe", "TSeparator",
-                 "TButton", "TEntry", "TMenubutton", "TCombobox"}
+                 "TButton", "TEntry", "TSpinbox", "TMenubutton", "TCombobox"}
 _card_styles: set = set()
 
 
 def _inside_card(widget) -> bool:
-    parent = widget.master
+    parent = getattr(widget, "master", None)
     while parent is not None:
         try:
             cls = parent.winfo_class()
+            if cls == "TLabelframe":
+                return True
+            if cls == "TNotebook":
+                # 结果区的子页签内容是白底卡片；主窗口的步骤页不是
+                return str(parent.cget("style")) != "Main.TNotebook"
+            if cls in ("Toplevel", "Tk"):
+                return False
         except tk.TclError:
             return False
-        if cls == "TLabelframe":
-            return True
-        if cls == "TNotebook":
-            # 结果区的子页签内容是白底卡片；主窗口的步骤页不是
-            return str(parent.cget("style")) != "Main.TNotebook"
-        if cls in ("Toplevel", "Tk"):
-            return False
-        parent = parent.master
+        parent = getattr(parent, "master", None)
     return False
 
 
 def _card_style(style: ttk.Style, base: str) -> str:
     name = "Card." + base
-    if name not in _card_styles:
+    master = getattr(style, "master", None)
+    root = master._root() if master is not None else None
+    cache = getattr(root, "_theme_card_styles", None) if root is not None else None
+    if cache is None:
+        cache = _card_styles
+    if name not in cache:
+        cache.add(name)
         _card_styles.add(name)
         if base.endswith("TLabelframe"):
             style.layout(name, [("Inner.border", {"sticky": "nsew"})])
@@ -313,6 +373,8 @@ def _on_map(event) -> None:
     if isinstance(widget, str):
         return
     try:
+        if not widget.winfo_exists():
+            return
         cls = widget.winfo_class()
     except tk.TclError:
         return
@@ -330,9 +392,14 @@ def _on_map(event) -> None:
         current = str(widget.cget("style"))
     except tk.TclError:
         return
-    if current.startswith(("Card.", "Page.", "Header.", "Nav.", "Status.")) or not _inside_card(widget):
+    if current.startswith(
+        ("Card.", "Page.", "Header.", "Nav.", "Status.", "CutCard.", "FillCard.", "NetCard.", "Error.")
+    ) or not _inside_card(widget):
         return
-    widget.configure(style=_card_style(ttk.Style(widget), current or cls))
+    try:
+        widget.configure(style=_card_style(ttk.Style(widget), current or cls))
+    except tk.TclError:
+        pass
 
 
 # ---------------------------------------------------------------- 主题
@@ -340,13 +407,17 @@ def _on_map(event) -> None:
 def apply_theme(root: tk.Tk) -> ttk.Style:
     """在 clam 主题上配置圆角控件与配色。"""
     _card_styles.clear()
+    root._theme_card_styles = set()
     c = COLORS
 
     family = resolve_font_family(root)
     root.configure(bg=c["bg"])
     import tkinter.font as tkfont
     for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont", "TkCaptionFont"):
-        tkfont.nametofont(name, root).configure(family=family, size=11)
+        try:
+            tkfont.nametofont(name, root).configure(family=family, size=11)
+        except tk.TclError:
+            pass
     root.option_add("*Toplevel.background", c["bg"])
     for option, value in (("background", c["surface"]), ("foreground", c["ink"]),
                           ("activeBackground", c["accent_soft"]), ("activeForeground", c["ink"]),
@@ -397,7 +468,8 @@ def apply_theme(root: tk.Tk) -> ttk.Style:
                     labelmargins=(2, 0, 0, round(6 * k)), padding=round(12 * k))
     style.configure("TLabelframe.Label", background=c["bg"], foreground=c["ink"], font=body_bold)
     # 卡片里再套的 LabelFrame：细边框分组
-    style.element_create("Inner.border", "from", "clam", "border")
+    if "Inner.border" not in style.element_names():
+        style.element_create("Inner.border", "from", "clam", "border")
     style.configure("Card.TLabelframe", relief="solid", borderwidth=1, bordercolor=c["rule"],
                     lightcolor=c["surface"], darkcolor=c["surface"], labeloutside=True,
                     labelmargins=(0, round(4 * k), 0, round(4 * k)), padding=round(8 * k))
@@ -435,6 +507,9 @@ def apply_theme(root: tk.Tk) -> ttk.Style:
     style.layout("TEntry", field_layout)
     style.configure("TEntry", foreground=c["ink"], padding=(round(8 * k), round(3 * k)), font=body)
     style.map("TEntry", foreground=[("disabled", c["disabled"])])
+    style.configure("TSpinbox", fieldbackground=c["field"], foreground=c["ink"], background=c["control"],
+                    bordercolor=c["border"], arrowcolor=c["dim"], padding=(round(6 * k), round(3 * k)), font=body)
+    style.map("TSpinbox", foreground=[("disabled", c["disabled"])], fieldbackground=[("disabled", c["tab"])])
     style.configure("Header.TEntry", background=c["header_bg"])
     style.layout("TCombobox", [("Rounded.field", {"sticky": "nsew", "children": [
         ("Combobox.downarrow", {"side": "right", "sticky": "ns"}),
@@ -519,12 +594,15 @@ def apply_theme(root: tk.Tk) -> ttk.Style:
     for name, fg, bg in (
         ("Cut", COLORS["cut"], COLORS["cut_bg"]),
         ("Fill", COLORS["fill"], COLORS["fill_bg"]),
-        ("Net", COLORS["ink"], COLORS["surface"]),
+        ("Net", COLORS["ink"], COLORS["net_bg"]),
     ):
+        style.layout(f"{name}Card.TFrame", [(f"{name}Card.border", {"sticky": "nsew"})])
         style.configure(f"{name}Card.TFrame", background=bg)
         style.configure(f"{name}CardTitle.TLabel", background=bg, foreground=COLORS["dim"], font=small)
         style.configure(f"{name}CardValue.TLabel", background=bg, foreground=fg, font=font(15, "bold"))
     style.configure("Status.TLabel", background=COLORS["status_bg"], foreground=COLORS["dim"], font=small)
 
-    root.bind_all("<Map>", _on_map, add="+")
+    if not getattr(root, "_theme_map_bound", False):
+        root.bind_all("<Map>", _on_map, add="+")
+        root._theme_map_bound = True
     return style

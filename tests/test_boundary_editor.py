@@ -296,12 +296,11 @@ def test_clicking_a_vertex_selects_it_in_the_list(frame):
 # ---------- 真实的 Tk 鼠标事件 ----------
 
 def _tk_position(frame, x, y):
-    """数据坐标对应的 Tk 控件坐标（原点在左上角，单位是未缩放的屏幕像素）。"""
+    """数据坐标对应的 Tk 控件坐标（精确逆变换 FigureCanvasTk._event_mpl_coords，全平台不除以 DPR）。"""
     frame.canvas.draw()
-    ratio = getattr(frame.canvas, "device_pixel_ratio", 1.0)
     px, py = frame.plotter.ax.transData.transform((x, y))
-    height = frame.canvas.get_width_height(physical=True)[1]
-    return int(round(px / ratio)), int(round((height - py) / ratio))
+    height = frame.plotter.fig.bbox.height
+    return int(round(px)), int(round(height - py))
 
 
 def _tk_event(main_window, frame, sequence, x, y):
@@ -312,12 +311,36 @@ def _tk_event(main_window, frame, sequence, x, y):
 
 def _make_window_receive_events(main_window, frame):
     """Windows 上测试窗口是 withdraw 隐藏的，Tk 不给没显示的窗口发鼠标、键盘事件；改成透明显示。"""
-    if not frame.canvas.get_tk_widget().winfo_ismapped():
+    widget = frame.canvas.get_tk_widget()
+    if not widget.winfo_ismapped():
         main_window.attributes("-alpha", 0.0)
         main_window.deiconify()
         main_window.update()
-    if not frame.canvas.get_tk_widget().winfo_ismapped():
+    if not widget.winfo_ismapped():
         pytest.skip("这个环境下测试窗口无法显示，发不了真实的鼠标、键盘事件")
+    # 无窗口管理器的 Xvfb 下，deiconify 后异步 <Configure> 可能滞后；
+    # FigureCanvasTk.resize 直接将 figure.bbox 设为 (widget.winfo_width(), widget.winfo_height())（不乘 DPR），
+    # 此处通过生产代码 sync_canvas_geometry 循环校验直至连续两轮稳定，确保首次点击零偏移。
+    prev_state = None
+    for _ in range(10):
+        main_window.update_idletasks()
+        main_window.update()
+        frame.plotter.sync_canvas_geometry(redraw=True)
+        main_window.update_idletasks()
+        main_window.update()
+        w, h = int(widget.winfo_width()), int(widget.winfo_height())
+        cw = float(frame.plotter.fig.bbox.width)
+        ch = float(frame.plotter.fig.bbox.height)
+        cur_state = (w, h, round(cw), round(ch))
+        if (
+            cur_state == prev_state
+            and w > 1
+            and h > 1
+            and abs(cw - w) <= 1.0
+            and abs(ch - h) <= 1.0
+        ):
+            break
+        prev_state = cur_state
 
 
 def test_real_tk_events_click_drag_and_right_click(main_window, frame):

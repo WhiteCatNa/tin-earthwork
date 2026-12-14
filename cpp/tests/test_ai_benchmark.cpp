@@ -10,6 +10,8 @@
 #include "ui/theme.hpp"
 #include "imgui.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -17,7 +19,9 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
+#include <optional>
 #include <queue>
 #include <sstream>
 #include <string>
@@ -25,11 +29,27 @@
 
 namespace {
 
+std::filesystem::path fs_path_from_utf8(const std::string& p) {
+#ifdef _WIN32
+    return std::filesystem::path(tin::utf8_to_wide(p));
+#else
+    return std::filesystem::path(p);
+#endif
+}
+
+std::string utf8_from_fs_path(const std::filesystem::path& p) {
+#ifdef _WIN32
+    return tin::wide_to_utf8(p.wstring());
+#else
+    return p.string();
+#endif
+}
+
 std::string find_test_xlsx(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--json") continue;
-        if (std::filesystem::exists(a)) return a;
+        if (std::filesystem::exists(fs_path_from_utf8(a))) return a;
     }
     const char* candidates[] = {
         "test_data_1000.xlsx",
@@ -318,18 +338,23 @@ int main(int argc, char** argv) {
     bool pit_accuracy_ok = (pb_res.stage_count == 2) && (std::abs(pb_res.excavation_volume - 1692.0) < 1.0);
 
     // v5.0 LAS / GeoJSON / CLI 就绪状态检查
-    std::string gj_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v5.geojson").wstring());
+    std::string gj_tmp = utf8_from_fs_path(std::filesystem::temp_directory_path() / "tin_bench_v5.geojson");
     tin::ProjectData gj_proj;
     gj_proj.project_name = "BenchGeoJSON";
     gj_proj.points = pb_calc.points();
     gj_proj.boundary = {{0.0, 0.0}, {50.0, 0.0}, {50.0, 50.0}, {0.0, 50.0}};
     auto gj_res = pb_calc.run_full_calculation();
     tin::export_geojson(gj_proj, &gj_res, nullptr, nullptr, nullptr, nullptr, &pb_res, gj_tmp);
-    bool has_geojson_io = std::filesystem::exists(tin::utf8_to_wide(gj_tmp)) &&
-                          std::filesystem::file_size(tin::utf8_to_wide(gj_tmp)) > 100;
-    bool has_cli_bin = std::filesystem::exists(std::filesystem::path(argv[0]).parent_path() / "tin_earthwork_cli") ||
-                       std::filesystem::exists("tin_earthwork_cli") ||
-                       std::filesystem::exists("cpp/build/tin_earthwork_cli");
+    bool has_geojson_io = std::filesystem::exists(fs_path_from_utf8(gj_tmp)) &&
+                          std::filesystem::file_size(fs_path_from_utf8(gj_tmp)) > 100;
+#ifdef _WIN32
+    const char* cli_name = "tin_earthwork_cli.exe";
+#else
+    const char* cli_name = "tin_earthwork_cli";
+#endif
+    bool has_cli_bin = std::filesystem::exists(fs_path_from_utf8(argv[0]).parent_path() / cli_name) ||
+                       std::filesystem::exists(cli_name) ||
+                       std::filesystem::exists(std::filesystem::path("cpp/build") / cli_name);
 
     // v6.0 岩土分层算量与 Bishop 边坡稳定基准
     auto gs_bench = tin::compute_geological_strata_volumes(res);
@@ -352,11 +377,11 @@ int main(int argc, char** argv) {
     double bishop_ms = b_r0.elapsed_ms;
 
     // v6.2 LandXML 1.2 / OBJ / Binary STL 导出检查
-    std::string xml_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v6.xml").wstring());
-    std::string obj_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v6.obj").wstring());
-    std::string stl_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v6.stl").wstring());
-    std::string glb_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v7.glb").wstring());
-    std::string asc_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v7.asc").wstring());
+    std::string xml_tmp = utf8_from_fs_path(std::filesystem::temp_directory_path() / "tin_bench_v6.xml");
+    std::string obj_tmp = utf8_from_fs_path(std::filesystem::temp_directory_path() / "tin_bench_v6.obj");
+    std::string stl_tmp = utf8_from_fs_path(std::filesystem::temp_directory_path() / "tin_bench_v6.stl");
+    std::string glb_tmp = utf8_from_fs_path(std::filesystem::temp_directory_path() / "tin_bench_v7.glb");
+    std::string asc_tmp = utf8_from_fs_path(std::filesystem::temp_directory_path() / "tin_bench_v7.asc");
     tin::export_landxml_12(gj_proj, res, xml_tmp);
     tin::export_obj_mesh(res, obj_tmp, 1.0);
     tin::export_stl_binary(res, stl_tmp, 1.0, 1.0);
@@ -364,18 +389,18 @@ int main(int argc, char** argv) {
     tin::export_glb_mesh(res, glb_tmp, 1.0, true);
     auto xml_imp = tin::import_landxml_12(xml_tmp);
     auto asc_imp = tin::import_dem_asc(asc_tmp, 1);
-    bool has_landxml_io = std::filesystem::exists(tin::utf8_to_wide(xml_tmp)) &&
-                          std::filesystem::file_size(tin::utf8_to_wide(xml_tmp)) > 200;
-    bool has_3d_mesh_io = std::filesystem::exists(tin::utf8_to_wide(obj_tmp)) &&
-                          std::filesystem::file_size(tin::utf8_to_wide(obj_tmp)) > 200 &&
-                          std::filesystem::exists(tin::utf8_to_wide(stl_tmp)) &&
-                          std::filesystem::file_size(tin::utf8_to_wide(stl_tmp)) > 84;
+    bool has_landxml_io = std::filesystem::exists(fs_path_from_utf8(xml_tmp)) &&
+                          std::filesystem::file_size(fs_path_from_utf8(xml_tmp)) > 200;
+    bool has_3d_mesh_io = std::filesystem::exists(fs_path_from_utf8(obj_tmp)) &&
+                          std::filesystem::file_size(fs_path_from_utf8(obj_tmp)) > 200 &&
+                          std::filesystem::exists(fs_path_from_utf8(stl_tmp)) &&
+                          std::filesystem::file_size(fs_path_from_utf8(stl_tmp)) > 84;
     bool has_landxml_roundtrip = has_landxml_io &&
                                  static_cast<int>(xml_imp.faces.size()) == res.triangle_count &&
                                  !xml_imp.points.empty();
     bool has_dem_asc_roundtrip = !asc_imp.points.empty();
-    bool has_glb_export = std::filesystem::exists(tin::utf8_to_wide(glb_tmp)) &&
-                          std::filesystem::file_size(tin::utf8_to_wide(glb_tmp)) > 64;
+    bool has_glb_export = std::filesystem::exists(fs_path_from_utf8(glb_tmp)) &&
+                          std::filesystem::file_size(fs_path_from_utf8(glb_tmp)) > 64;
 
     // v6.3 O(1) 空间索引加速比 & 50,176 点 (224x224) 大规模算量吞吐压测
     auto pts_50k = make_grid_points(224, 224, 1.0, [](double x, double y) {
@@ -531,11 +556,11 @@ int main(int argc, char** argv) {
     bool helmert_ok = h_tf.valid && h_tf.rmse < 1e-8 && std::abs(h_tf.rotation_deg - h_rot) < 1e-6;
 
     auto stk_b = tin::generate_stakeout_table(res, {}, 25.0);
-    std::string stk_tmp = tin::wide_to_utf8((std::filesystem::temp_directory_path() / L"tin_bench_v8_stk.csv").wstring());
+    std::string stk_tmp = utf8_from_fs_path(std::filesystem::temp_directory_path() / "tin_bench_v8_stk.csv");
     tin::export_stakeout_csv(stk_b, stk_tmp);
     bool stakeout_ok = (stk_b.points.size() >= 10) &&
-                       std::filesystem::exists(tin::utf8_to_wide(stk_tmp)) &&
-                       std::filesystem::file_size(tin::utf8_to_wide(stk_tmp)) > 150;
+                       std::filesystem::exists(fs_path_from_utf8(stk_tmp)) &&
+                       std::filesystem::file_size(fs_path_from_utf8(stk_tmp)) > 150;
 
     // v8.3 250,000 测点 (500x500, 498,002 面) 多线程全流程压测
     auto pts_250k = make_grid_points(500, 500, 1.0, [](double x, double y) {
@@ -616,10 +641,10 @@ int main(int argc, char** argv) {
     }
     bool has_trench_csv_and_html20 = false;
     {
-        auto b_tmp = std::filesystem::temp_directory_path() / L"tin_bench_v9_io";
+        auto b_tmp = std::filesystem::temp_directory_path() / "tin_bench_v9_io";
         std::filesystem::create_directories(b_tmp);
-        std::string tr_p_out = tin::wide_to_utf8((b_tmp / L"trench.csv").wstring());
-        std::string html_p_out = tin::wide_to_utf8((b_tmp / L"report20.html").wstring());
+        std::string tr_p_out = utf8_from_fs_path(b_tmp / "trench.csv");
+        std::string html_p_out = utf8_from_fs_path(b_tmp / "report20.html");
         tin::export_trench_csv(tr_bench, tr_p_out);
         tin::ProjectData b_proj;
         b_proj.project_name = "v9_bench";
@@ -629,11 +654,11 @@ int main(int argc, char** argv) {
             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
             nullptr, nullptr, nullptr,
             &tr_bench, &prog_bench, &sp_res, &vs_res, &sol_res);
-        std::ifstream hifs(std::filesystem::path(tin::utf8_to_wide(html_p_out)), std::ios::binary);
+        std::ifstream hifs(fs_path_from_utf8(html_p_out), std::ios::binary);
         std::string htxt((std::istreambuf_iterator<char>(hifs)), std::istreambuf_iterator<char>());
         has_trench_csv_and_html20 =
-            std::filesystem::exists(tin::utf8_to_wide(tr_p_out)) &&
-            std::filesystem::file_size(tin::utf8_to_wide(tr_p_out)) > 120 &&
+            std::filesystem::exists(fs_path_from_utf8(tr_p_out)) &&
+            std::filesystem::file_size(fs_path_from_utf8(tr_p_out)) > 120 &&
             htxt.find("17. 市政管沟土方与放坡支护") != std::string::npos &&
             htxt.find("20. 三维通视视域与光伏场区坡向适建性") != std::string::npos;
     }
@@ -695,10 +720,10 @@ int main(int argc, char** argv) {
     bool has_v10_3d_flood_and_2d = false;
     bool has_phasing_csv_and_html23 = false;
     {
-        auto b10_tmp = std::filesystem::temp_directory_path() / L"tin_bench_v10_io";
+        auto b10_tmp = std::filesystem::temp_directory_path() / "tin_bench_v10_io";
         std::filesystem::create_directories(b10_tmp);
-        std::string ph_p_out = tin::wide_to_utf8((b10_tmp / L"phasing.csv").wstring());
-        std::string html23_out = tin::wide_to_utf8((b10_tmp / L"report23.html").wstring());
+        std::string ph_p_out = utf8_from_fs_path(b10_tmp / "phasing.csv");
+        std::string html23_out = utf8_from_fs_path(b10_tmp / "report23.html");
         tin::export_phasing_csv(ph_bench, ph_p_out);
         tin::ProjectData b_proj;
         b_proj.project_name = "v10_bench";
@@ -708,11 +733,11 @@ int main(int argc, char** argv) {
             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
             &fl_bench, &ph_bench, &bh_bench);
-        std::ifstream hifs(std::filesystem::path(tin::utf8_to_wide(html23_out)), std::ios::binary);
+        std::ifstream hifs(fs_path_from_utf8(html23_out), std::ios::binary);
         std::string htxt((std::istreambuf_iterator<char>(hifs)), std::istreambuf_iterator<char>());
         has_phasing_csv_and_html23 =
-            std::filesystem::exists(tin::utf8_to_wide(ph_p_out)) &&
-            std::filesystem::file_size(tin::utf8_to_wide(ph_p_out)) > 120 &&
+            std::filesystem::exists(fs_path_from_utf8(ph_p_out)) &&
+            std::filesystem::file_size(fs_path_from_utf8(ph_p_out)) > 120 &&
             htxt.find("21. 洪水淹没演进与水深风险分级") != std::string::npos &&
             htxt.find("23. 地质钻孔 IDW 三维基岩面与石方爆破算量") != std::string::npos;
     }
@@ -1162,9 +1187,9 @@ int main(int argc, char** argv) {
 
     // v11.0 成品与论文级指标探针
     {
-        tin::XY u0{39500123.0, 4200456.0}, u1{39500133.0, 4200466.0};
-        double op = tin::robust_orient2d(u0, u1, {39500143.0, 4200476.0 + 1e-7});
-        double on = tin::robust_orient2d(u0, u1, {39500143.0, 4200476.0 - 1e-7});
+        tin::XY utm0{39500123.0, 4200456.0}, utm1{39500133.0, 4200466.0};
+        double op = tin::robust_orient2d(utm0, utm1, {39500143.0, 4200476.0 + 1e-7});
+        double on = tin::robust_orient2d(utm0, utm1, {39500143.0, 4200476.0 - 1e-7});
         double ip = tin::robust_incircle_ccw({1.0, 0.0}, {0.0, 1.0}, {-1.0, 0.0}, {0.0, -1.0 + 1e-11});
         double in = tin::robust_incircle_ccw({1.0, 0.0}, {0.0, 1.0}, {-1.0, 0.0}, {0.0, -1.0 - 1e-11});
 
@@ -1182,17 +1207,17 @@ int main(int argc, char** argv) {
                              std::abs(rt1.total_fill - rt4.total_fill) < 1e-6;
         has_robust_predicates = (op > 0.0 && on < 0.0 && ip > 0.0 && in < 0.0 && thread_parity);
 
-        auto tmp_v11 = std::filesystem::temp_directory_path() / L"tin_earthwork_bench_v11";
+        auto tmp_v11 = std::filesystem::temp_directory_path() / "tin_earthwork_bench_v11";
         std::filesystem::create_directories(tmp_v11);
-        auto svg_path = tmp_v11 / L"v11_bench_site.svg";
-        std::string svg_utf8 = tin::wide_to_utf8(svg_path.wstring());
+        auto svg_path = tmp_v11 / "v11_bench_site.svg";
+        std::string svg_utf8 = utf8_from_fs_path(svg_path);
         tin::export_publication_svg(app.project(), *app.result(), svg_utf8, app.haul_result(), nullptr, &fl_bench);
         std::ifstream svgs(svg_path, std::ios::binary);
         std::string svg_txt((std::istreambuf_iterator<char>(svgs)), std::istreambuf_iterator<char>());
         has_publication_svg = svg_txt.find("viewBox=\"0 0 1200 880\"") != std::string::npos &&
                               svg_txt.find("Scale Bar") != std::string::npos;
 
-        std::filesystem::path repo_root = std::filesystem::path(tin::utf8_to_wide(xlsx)).parent_path();
+        std::filesystem::path repo_root = fs_path_from_utf8(xlsx).parent_path();
         std::filesystem::path art = repo_root / "docs" / "paper_artifacts";
         has_paper_artifacts =
             std::filesystem::exists(art / "fig1_scalability_loglog.svg") &&

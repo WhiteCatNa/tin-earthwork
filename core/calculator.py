@@ -22,7 +22,6 @@ from core.geometry import (
     clip_by_sign,
     clip_ring_to_triangle,
     clip_segment_to_ring,
-    linear_plane,
     normalize_ring,
     points_in_ring,
     polygon_integral,
@@ -35,6 +34,9 @@ from core.geometry import (
 )
 
 XY = Tuple[float, float]
+
+# 退化/共线狭长三角形的相对行列式阈值（高于 IEEE 754 float64 叉积舍入噪声 ~1e-15）
+_DEGEN_DET_REL = 1e-14
 
 # 平面坐标重复判定容差 (m)，与导入时的数据检查一致
 DUPLICATE_TOLERANCE = 1e-3
@@ -170,18 +172,147 @@ def _signed_areas(tri_xy: np.ndarray) -> np.ndarray:
 
 
 def _triangle_planes(tri_xy: np.ndarray, tri_z: np.ndarray) -> np.ndarray:
-    """每个三角形上 z = a·x + b·y + c 的系数 (n, 3)；退化三角形取三点平均高程。"""
+    """每个三角形上 z = a·x + b·y + c 的系数 (n, 3)；退化/极端狭长三角形取三点平均高程。"""
     x0, y0 = tri_xy[:, 0, 0], tri_xy[:, 0, 1]
     x1, y1 = tri_xy[:, 1, 0] - x0, tri_xy[:, 1, 1] - y0
     x2, y2 = tri_xy[:, 2, 0] - x0, tri_xy[:, 2, 1] - y0
     z0, z1, z2 = tri_z[:, 0], tri_z[:, 1] - tri_z[:, 0], tri_z[:, 2] - tri_z[:, 0]
     det = x1 * y2 - x2 * y1
-    good = np.abs(det) > 0
+    e3x, e3y = x2 - x1, y2 - y1
+    scale = np.maximum(
+        np.maximum(x1 * x1 + y1 * y1, x2 * x2 + y2 * y2),
+        e3x * e3x + e3y * e3y,
+    )
+    good = (np.abs(det) > scale * _DEGEN_DET_REL) & np.isfinite(det)
     safe = np.where(good, det, 1.0)
     a = np.where(good, (z1 * y2 - z2 * y1) / safe, 0.0)
     b = np.where(good, (z2 * x1 - z1 * x2) / safe, 0.0)
-    c = np.where(good, z0 - a * x0 - b * y0, tri_z.mean(axis=1))
+    good_ab = good & np.isfinite(a) & np.isfinite(b)
+    a = np.where(good_ab, a, 0.0)
+    b = np.where(good_ab, b, 0.0)
+    mean_z = tri_z.mean(axis=1)
+    c = np.where(good_ab, z0 - a * x0 - b * y0, mean_z)
+    good_c = good_ab & np.isfinite(c)
+    a = np.where(good_c, a, 0.0)
+    b = np.where(good_c, b, 0.0)
+    c = np.where(good_c, c, mean_z)
     return np.column_stack([a, b, c]).reshape(-1, 3)
+
+
+def _triangle_local_planes(tri_xy: np.ndarray, tri_z: np.ndarray) -> np.ndarray:
+    """每个三角形以首顶点为锚点的局部平面 (x0, y0, z0, a, b)，避免 z0 - a*x0 - b*y0 大数相消。"""
+    x0, y0 = tri_xy[:, 0, 0], tri_xy[:, 0, 1]
+    x1, y1 = tri_xy[:, 1, 0] - x0, tri_xy[:, 1, 1] - y0
+    x2, y2 = tri_xy[:, 2, 0] - x0, tri_xy[:, 2, 1] - y0
+    z0, z1, z2 = tri_z[:, 0], tri_z[:, 1] - tri_z[:, 0], tri_z[:, 2] - tri_z[:, 0]
+    det = x1 * y2 - x2 * y1
+    e3x, e3y = x2 - x1, y2 - y1
+    scale = np.maximum(
+        np.maximum(x1 * x1 + y1 * y1, x2 * x2 + y2 * y2),
+        e3x * e3x + e3y * e3y,
+    )
+    good = (np.abs(det) > scale * _DEGEN_DET_REL) & np.isfinite(det)
+    safe = np.where(good, det, 1.0)
+    a = np.where(good, (z1 * y2 - z2 * y1) / safe, 0.0)
+    b = np.where(good, (z2 * x1 - z1 * x2) / safe, 0.0)
+    good_ab = good & np.isfinite(a) & np.isfinite(b)
+    a = np.where(good_ab, a, 0.0)
+    b = np.where(good_ab, b, 0.0)
+    anchor_z = np.where(good_ab, z0, tri_z.mean(axis=1))
+    return np.column_stack([x0, y0, anchor_z, a, b]).reshape(-1, 5)
+
+
+def _triangle_local_plane(
+    vertices: Sequence[XY], values: Sequence[float], eps_sq: float
+) -> Optional[Tuple[float, float, float, float, float]]:
+    """单个三角形以首顶点为锚点的局部线性平面 (x0, y0, v0, a, b)；退化/狭长时返回 None。"""
+    x0, y0 = float(vertices[0][0]), float(vertices[0][1])
+    x1, y1 = float(vertices[1][0]) - x0, float(vertices[1][1]) - y0
+    x2, y2 = float(vertices[2][0]) - x0, float(vertices[2][1]) - y0
+    det = x1 * y2 - x2 * y1
+    e3x, e3y = x2 - x1, y2 - y1
+    scale = max(x1 * x1 + y1 * y1, x2 * x2 + y2 * y2, e3x * e3x + e3y * e3y)
+    if not math.isfinite(det) or not (abs(det) > max(eps_sq, scale * _DEGEN_DET_REL)):
+        return None
+    v0 = float(values[0])
+    dv1 = float(values[1]) - v0
+    dv2 = float(values[2]) - v0
+    a = (dv1 * y2 - dv2 * y1) / det
+    b = (dv2 * x1 - dv1 * x2) / det
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return None
+    return x0, y0, v0, a, b
+
+
+def _on_ring_boundary(point: XY, ring: np.ndarray) -> bool:
+    """判断点是否恰好落在多边形某条边（含端点）上，确保内点严格远离边界。"""
+    px, py = point
+    pts = ring.tolist()
+    n = len(pts)
+    for i in range(n):
+        ax, ay = pts[i]
+        bx, by = pts[i + 1 if i + 1 < n else 0]
+        ex, ey = bx - ax, by - ay
+        len_sq = ex * ex + ey * ey
+        if len_sq == 0.0:
+            if px == ax and py == ay:
+                return True
+            continue
+        dx, dy = px - ax, py - ay
+        dot = dx * ex + dy * ey
+        if dot < -1e-12 * len_sq or dot > (1.0 + 1e-12) * len_sq:
+            continue
+        cross = dx * ey - dy * ex
+        if cross * cross <= 1e-24 * len_sq * len_sq:
+            return True
+    return False
+
+
+def _strict_interior_point(ring: np.ndarray) -> Optional[XY]:
+    """返回简单逆时针多边形严格内部的一点，用于捕获完全重合或顶点全落边界的内接挖空区。"""
+    n = len(ring)
+    if n < 3:
+        return None
+    cx = float(ring[:, 0].mean())
+    cy = float(ring[:, 1].mean())
+    if bool(points_in_ring(np.array([[cx, cy]], dtype=float), ring)[0]) and not _on_ring_boundary((cx, cy), ring):
+        return (cx, cy)
+    pts = ring.tolist()
+    order = sorted(range(n), key=lambda k: (pts[k][1], pts[k][0]))
+    for idx in order:
+        prev_i = (idx - 1) % n
+        next_i = (idx + 1) % n
+        px, py = pts[prev_i]
+        ix, iy = pts[idx]
+        nx, ny = pts[next_i]
+        if (ix - px) * (ny - iy) - (iy - py) * (nx - ix) <= 0.0:
+            continue
+        ex, ey = nx - px, ny - py
+        e0x, e0y = ix - px, iy - py
+        e1x, e1y = nx - ix, ny - iy
+        e2x, e2y = px - nx, py - ny
+        best_q: Optional[XY] = None
+        best_depth = -1.0
+        for k in range(n):
+            if k == prev_i or k == idx or k == next_i:
+                continue
+            qx, qy = pts[k]
+            if (
+                e0x * (qy - py) - e0y * (qx - px) >= 0.0
+                and e1x * (qy - iy) - e1y * (qx - ix) >= 0.0
+                and e2x * (qy - ny) - e2y * (qx - nx) >= 0.0
+            ):
+                depth = ey * (qx - px) - ex * (qy - py)
+                if depth > best_depth:
+                    best_depth = depth
+                    best_q = (qx, qy)
+        if best_q is None:
+            cand = ((px + ix + nx) / 3.0, (py + iy + ny) / 3.0)
+        else:
+            cand = ((ix + best_q[0]) * 0.5, (iy + best_q[1]) * 0.5)
+        if bool(points_in_ring(np.array([cand], dtype=float), ring)[0]) and not _on_ring_boundary(cand, ring):
+            return cand
+    return None
 
 
 def _fan_triangles(index: np.ndarray, sizes: np.ndarray) -> np.ndarray:
@@ -189,18 +320,24 @@ def _fan_triangles(index: np.ndarray, sizes: np.ndarray) -> np.ndarray:
 
     先去掉多边形内相邻重复的顶点和与起点重复的终点；三角形顺序为逐个多边形、逐个扇形。
     """
+    if not len(index) or not len(sizes):
+        return np.empty((0, 3), dtype=np.int64)
     cell = np.repeat(np.arange(len(sizes)), sizes)
     keep = np.ones(len(index), dtype=bool)
     keep[1:] = (index[1:] != index[:-1]) | (cell[1:] != cell[:-1])
     index, cell = index[keep], cell[keep]
+    if not len(index):
+        return np.empty((0, 3), dtype=np.int64)
 
     counts = np.bincount(cell, minlength=len(sizes))
     ends = np.cumsum(counts) - 1
     starts = ends - counts + 1
-    closed = (counts >= 2) & (index[starts.clip(0, max(len(index) - 1, 0))] == index[ends.clip(0)])
+    closed = (counts >= 2) & (index[starts.clip(0, len(index) - 1)] == index[ends.clip(0)])
     keep = np.ones(len(index), dtype=bool)
     keep[ends[closed]] = False
     index, cell = index[keep], cell[keep]
+    if not len(index):
+        return np.empty((0, 3), dtype=np.int64)
 
     counts = np.bincount(cell, minlength=len(sizes))
     starts = np.cumsum(counts) - counts
@@ -240,13 +377,13 @@ def _triangle_volume(points: Sequence[XY], dz: List[float], region: Optional[np.
     fill_polygon: List[XY] = []
 
     if clipped:
-        plane = linear_plane(*vertices, *dz, eps=eps * eps)
+        local_plane = _triangle_local_plane(vertices, dz, eps * eps)
         polygon = [(float(x), float(y)) for x, y in region]
-        if plane is None:
-            values = [sum(dz) / 3] * len(polygon)
+        if local_plane is None:
+            values = [sum(dz) / 3.0] * len(polygon)
         else:
-            a, b, c = plane
-            values = [a * x + b * y + c for x, y in polygon]
+            px0, py0, pz0, a, b = local_plane
+            values = [pz0 + a * (x - px0) + b * (y - py0) for x, y in polygon]
     else:
         polygon, values = vertices, dz
 
@@ -257,7 +394,8 @@ def _triangle_volume(points: Sequence[XY], dz: List[float], region: Optional[np.
         if clipped:
             area, volume = polygon_integral(polygon, values)
         else:
-            area = abs((x0 * (y1 - y2) + x1 * (y2 - y0) + x2 * (y0 - y1)) / 2)
+            (lx0, ly0), (lx1, ly1), (lx2, ly2) = vertices
+            area = abs(((lx1 - lx0) * (ly2 - ly0) - (lx2 - lx0) * (ly1 - ly0)) / 2)
             volume = area * sum(dz) / 3
         if volume > 0:
             cut_volume, cut_area = volume, area
@@ -266,7 +404,7 @@ def _triangle_volume(points: Sequence[XY], dz: List[float], region: Optional[np.
         if clipped:
             target = cut_polygon if volume > 0 else fill_polygon
             target.extend(_to_global(polygon, origin))
-        average = volume / area if area else 0.0
+        average = volume / area if area > 0 and math.isfinite(area) else 0.0
         return (area, volume, cut_volume, fill_volume, cut_area, fill_area, average, False,
                 cut_polygon, fill_polygon, [])
 
@@ -278,14 +416,14 @@ def _triangle_volume(points: Sequence[XY], dz: List[float], region: Optional[np.
     fill_volume = max(-fill, 0.0)
     volume = cut_volume - fill_volume
     area = cut_area + fill_area
-    average = volume / area if area else 0.0
+    average = volume / area if area > 0 and math.isfinite(area) else 0.0
 
     zero_segments: List[Tuple[XY, XY]] = []
     zero = zero_crossing_points(vertices, dz)
     if len(zero) == 2:
         # 与 TINEarthworkCalculator.clip_to_region 相同：先裁到边界以内，再去掉挖空区
         segments = [(zero[0], zero[1])]
-        if clipped:
+        if clipped and ring is not None:
             segments = clip_segment_to_ring(zero[0], zero[1], ring)
         for hole in holes:
             segments = [part for a, b in segments for part in clip_segment_to_ring(a, b, hole, inside=False)]
@@ -311,12 +449,28 @@ def _clip_task(task) -> List[Tuple[bool, Optional[np.ndarray]]]:
     return clips
 
 
+def _hole_clip_task(task) -> List[Optional[np.ndarray]]:
+    """与挖空区接触的三角形按挖空区裁剪：落在挖空区内的多边形（面积不大于 area_tol 时为 None）。"""
+    ring, triangles, area_tol = task
+    pieces: List[Optional[np.ndarray]] = []
+    for triangle in triangles:
+        piece = clip_ring_to_triangle(ring, triangle)
+        if abs(signed_area(piece)) > area_tol:
+            pieces.append(piece)
+        else:
+            pieces.append(None)
+    return pieces
+
+
 def _volume_batch(xy: np.ndarray, dz: np.ndarray, regions: List[Optional[np.ndarray]],
-                  in_hole: List[bool], context) -> list:
+                  hole_indices: List[Tuple[int, ...]], context) -> list:
     origin, eps, ring, hole_rings = context
     return [
-        _triangle_volume(points, values, region, origin, eps, ring, hole_rings if hole else ())
-        for points, values, region, hole in zip(xy.tolist(), dz.tolist(), regions, in_hole)
+        _triangle_volume(
+            points, values, region, origin, eps, ring,
+            tuple(hole_rings[h] for h in h_ids) if h_ids else (),
+        )
+        for points, values, region, h_ids in zip(xy.tolist(), dz.tolist(), regions, hole_indices)
     ]
 
 
@@ -379,6 +533,7 @@ class TINEarthworkCalculator:
         self.holes: List[List[XY]] = []               # 挖空区：建筑物、水池等不计方量的区域
         self._validate_holes = True
         self._hole_regions: Dict[int, List[np.ndarray]] = {}  # 三角形落在挖空区内的部分（局部坐标）
+        self._tri_hole_indices: Dict[int, List[int]] = {}     # 与各三角形实际相交的挖空区序号
         self._hole_rings: List[np.ndarray] = []
         self._hole_area = 0.0
         self.max_edge_length: Optional[float] = None  # 剔除边长大于该值的三角形（凸包边缘的狭长三角形）
@@ -409,7 +564,10 @@ class TINEarthworkCalculator:
 
     def set_design_elevation(self, elevation: float):
         """设置统一设计高程"""
-        self.design_elevation = elevation
+        value = float(elevation)
+        if not math.isfinite(value):
+            raise ValueError("设计高程必须是有限数字")
+        self.design_elevation = value
         self.design_plane = None
         self.design_overrides = {}
         self._apply_design()
@@ -420,15 +578,39 @@ class TINEarthworkCalculator:
         未列出的点使用 default；不传 default 时沿用当前的统一设计高程。
         """
         if default is not None:
-            self.design_elevation = float(default)
+            default_val = float(default)
+            if not math.isfinite(default_val):
+                raise ValueError("默认设计高程必须是有限数字")
+            self.design_elevation = default_val
+        cleaned_overrides: Dict[str, float] = {}
+        for key, value in elevations.items():
+            num = float(value)
+            if not math.isfinite(num):
+                raise ValueError(f"分区设计高程包含无效数字（点号 {key}）")
+            cleaned_overrides[str(key)] = num
         self.design_plane = None
-        self.design_overrides = {str(key): float(value) for key, value in elevations.items()}
+        self.design_overrides = cleaned_overrides
         self._apply_design()
 
     def set_design_plane(self, plane: PlaneDesign, overrides: Optional[Dict[str, float]] = None):
         """设置斜面设计面；overrides 中的点单独指定设计高程（分区）。"""
+        for label, value in (
+            ("基准点 X", plane.x0),
+            ("基准点 Y", plane.y0),
+            ("基准高程 H0", plane.h0),
+            ("X 向坡度", plane.slope_x),
+            ("Y 向坡度", plane.slope_y),
+        ):
+            if not math.isfinite(float(value)):
+                raise ValueError(f"斜面设计面{label}必须是有限数字")
+        cleaned_overrides: Dict[str, float] = {}
+        for key, value in (overrides or {}).items():
+            num = float(value)
+            if not math.isfinite(num):
+                raise ValueError(f"分区设计高程包含无效数字（点号 {key}）")
+            cleaned_overrides[str(key)] = num
         self.design_plane = plane
-        self.design_overrides = {str(key): float(value) for key, value in (overrides or {}).items()}
+        self.design_overrides = cleaned_overrides
         self._apply_design()
 
     def set_compare_points(self, points: Optional[Sequence[SurveyPoint]], kind: str = COMPARE_PERIOD):
@@ -496,31 +678,157 @@ class TINEarthworkCalculator:
         if bad:
             raise ValueError(f"以下{label}测点的坐标或高程为空或不是数字，请修正后再计算：{format_id_list(bad)}")
 
-    def _unique_point_indices(self, points: Sequence[SurveyPoint], coords: np.ndarray, label: str = "") -> np.ndarray:
-        """合并完全重复的测点；平面坐标相同但高程不同时报错，避免随机丢点。"""
-        keys = np.round(coords / DUPLICATE_TOLERANCE).astype(np.int64)
-        _, first, inverse = np.unique(keys, axis=0, return_index=True, return_inverse=True)
-        inverse = inverse.ravel()
-        if len(first) == len(coords):
-            return np.arange(len(coords))
+    def _unique_point_indices(
+        self,
+        points: Sequence[SurveyPoint],
+        coords: np.ndarray,
+        label: str = "",
+        *,
+        check_design: bool = True,
+    ) -> np.ndarray:
+        """合并平面距离不超过 DUPLICATE_TOLERANCE 的重复测点；高程冲突时报错，避免随机丢点。
+
+        先平移至局部原点，分两阶段 O(N log N) 去重：
+        1) 字典序排序折叠完全同坐标点（避免大批量重合点在近邻查询中产生二次配对）；
+        2) cKDTree(k=2) 筛出存在近邻的候选，用 9 邻格精确欧氏距离聚类，彻底消除
+           round 分桶的 0.5mm 网格边界漏检与对角误合并，同时规避 int64 溢出。
+        """
+        n = len(coords)
+        if n <= 1:
+            return np.arange(n, dtype=np.int64)
+
+        origin = coords.min(axis=0)
+        local = coords - origin
+
+        # 阶段 1：完全相同平面坐标 O(N log N) 折叠
+        order = np.lexsort((local[:, 1], local[:, 0]))
+        s_local = local[order]
+        diff_exact = np.empty(n, dtype=bool)
+        diff_exact[0] = True
+        diff_exact[1:] = (s_local[1:, 0] != s_local[:-1, 0]) | (s_local[1:, 1] != s_local[:-1, 1])
+        exact_starts = np.nonzero(diff_exact)[0]
+        exact_multi: Dict[int, List[int]] = {}
+        if len(exact_starts) == n:
+            rep_orig_idx = np.arange(n, dtype=np.int64)
+            rep_local = local
+            has_exact_dups = False
+        else:
+            has_exact_dups = True
+            exact_ends = np.append(exact_starts[1:], n)
+            group_sizes = exact_ends - exact_starts
+            rep_orig_idx = order[exact_starts].astype(np.int64, copy=True)
+            multi = np.nonzero(group_sizes > 1)[0]
+            for g in multi.tolist():
+                members_idx = np.sort(order[exact_starts[g]:exact_ends[g]])
+                first_idx = int(members_idx[0])
+                rep_orig_idx[g] = first_idx
+                exact_multi[first_idx] = members_idx.tolist()
+            rep_orig_idx.sort()
+            rep_local = local[rep_orig_idx]
+
+        # 阶段 2：精确欧氏距离 <= DUPLICATE_TOLERANCE 近邻聚类
+        tol = DUPLICATE_TOLERANCE
+        tol_sq_eps = tol * tol * (1.0 + 1e-12)
+        m = len(rep_orig_idx)
+        has_near_dups = False
+        near_mask: Optional[np.ndarray] = None
+        if m >= 2:
+            tree = cKDTree(rep_local)
+            # SciPy cKDTree.query 的 distance_upper_bound 为严格小于，略微放宽后再精确比较 <= tol
+            dists, _ = tree.query(rep_local, k=2, distance_upper_bound=tol * (1.0 + 1e-9))
+            near_mask = dists[:, 1] <= tol * (1.0 + 1e-12)
+            has_near_dups = bool(near_mask.any())
+
+        if not has_exact_dups and not has_near_dups:
+            return np.arange(n, dtype=np.int64)
+
+        dup_clusters: List[List[int]] = []
+        if not has_near_dups:
+            kept = rep_orig_idx
+            for first_idx in rep_orig_idx.tolist():
+                members = exact_multi.get(first_idx)
+                if members is not None:
+                    dup_clusters.append(members)
+        else:
+            assert near_mask is not None
+            kept_list: List[int] = []
+            # 仅对有近邻的代表点做 9 邻格圆堆叠聚类（每格最多 O(1) 个已接受代表点）
+            cell_reps: Dict[Tuple[int, int], List[Tuple[int, float, float, int]]] = {}
+            near_clusters: List[List[int]] = []
+            near_coords = rep_local.tolist()
+            floor = math.floor
+            for r_pos, (orig_idx, is_near) in enumerate(zip(rep_orig_idx.tolist(), near_mask.tolist())):
+                members = exact_multi.get(orig_idx)
+                if not is_near:
+                    kept_list.append(orig_idx)
+                    if members is not None:
+                        dup_clusters.append(members)
+                    continue
+                rx, ry = near_coords[r_pos]
+                sx, sy = rx / tol, ry / tol
+                if not (math.isfinite(sx) and math.isfinite(sy)):
+                    kept_list.append(orig_idx)
+                    if members is not None:
+                        dup_clusters.append(members)
+                    continue
+                cx = floor(sx)
+                cy = floor(sy)
+                best_cluster = -1
+                best_d2 = tol_sq_eps
+                best_owner_idx = -1
+                for dcx in (-1, 0, 1):
+                    for dcy in (-1, 0, 1):
+                        bucket = cell_reps.get((cx + dcx, cy + dcy))
+                        if not bucket:
+                            continue
+                        for owner_idx, ox, oy, cid in bucket:
+                            ddx = rx - ox
+                            ddy = ry - oy
+                            d2 = ddx * ddx + ddy * ddy
+                            if d2 <= tol_sq_eps and (
+                                best_cluster < 0 or d2 < best_d2 or (d2 == best_d2 and owner_idx < best_owner_idx)
+                            ):
+                                best_d2 = d2
+                                best_cluster = cid
+                                best_owner_idx = owner_idx
+                if best_cluster >= 0:
+                    if members is not None:
+                        near_clusters[best_cluster].extend(members)
+                    else:
+                        near_clusters[best_cluster].append(orig_idx)
+                else:
+                    cid = len(near_clusters)
+                    near_clusters.append(list(members) if members is not None else [orig_idx])
+                    cell_reps.setdefault((cx, cy), []).append((orig_idx, rx, ry, cid))
+                    kept_list.append(orig_idx)
+            for cluster in near_clusters:
+                if len(cluster) > 1:
+                    cluster.sort()
+                    dup_clusters.append(cluster)
+            kept_list.sort()
+            kept = np.array(kept_list, dtype=np.int64)
 
         conflicts: List[str] = []
         ignored: List[str] = []
-        for group in np.nonzero(np.bincount(inverse) > 1)[0]:
-            members = [points[i] for i in np.nonzero(inverse == group)[0]]
+        dup_clusters.sort(key=lambda group: group[0])
+        for members_idx in dup_clusters:
+            members = [points[i] for i in members_idx]
             keep = members[0]
-            same = all(
-                abs(pt.z - keep.z) <= ELEVATION_TOLERANCE
-                and abs(pt.design_z - keep.design_z) <= ELEVATION_TOLERANCE
-                for pt in members[1:]
-            )
-            if same:
+            zs = [pt.z for pt in members]
+            same_z = (max(zs) - min(zs)) <= ELEVATION_TOLERANCE
+            if check_design:
+                dzs = [pt.design_z for pt in members]
+                same_design = (max(dzs) - min(dzs)) <= ELEVATION_TOLERANCE
+            else:
+                same_design = True
+            if same_z and same_design:
                 ignored.extend(str(pt.id) for pt in members[1:])
             else:
-                conflicts.append(
-                    "、".join(f"{pt.id}(高程 {pt.z:.3f})" for pt in members)
-                    + f" 位于 ({keep.x:.3f}, {keep.y:.3f})"
-                )
+                if same_z and not same_design:
+                    detail = "、".join(f"{pt.id}(高程 {pt.z:.3f}，设计 {pt.design_z:.3f})" for pt in members)
+                else:
+                    detail = "、".join(f"{pt.id}(高程 {pt.z:.3f})" for pt in members)
+                conflicts.append(detail + f" 位于 ({keep.x:.3f}, {keep.y:.3f})")
         if conflicts:
             listed = "\n".join(conflicts[:MAX_LISTED])
             more = f"\n……共 {len(conflicts)} 组" if len(conflicts) > MAX_LISTED else ""
@@ -528,8 +836,9 @@ class TINEarthworkCalculator:
                 f"以下{label}测点平面坐标相同但高程不同，无法确定该用哪个，"
                 f"请在数据表中删除或修正后再计算：\n{listed}{more}"
             )
-        self.warnings.append(f"有 {len(ignored)} 个{label}测点与其他点完全重复，已忽略：{format_id_list(ignored)}")
-        return np.sort(first)
+        if ignored:
+            self.warnings.append(f"有 {len(ignored)} 个{label}测点与其他点完全重复，已忽略：{format_id_list(ignored)}")
+        return kept
 
     def _delaunay(self, local_unique: np.ndarray, points: Sequence[SurveyPoint], unique: np.ndarray,
                   label: str = "") -> Delaunay:
@@ -561,15 +870,30 @@ class TINEarthworkCalculator:
                    unique: np.ndarray) -> np.ndarray:
         """特征线上新增顶点的设计高程：统一高程、斜面按设计面取值；分区或逐点设计高程按测点三角网插值。"""
         local_xy = np.asarray(local_xy, dtype=float).reshape(-1, 2)
+        if not len(local_xy):
+            return np.empty(0, dtype=float)
         per_point = bool(self.design_overrides) or any(points[i].has_design_z for i in unique.tolist())
         if not per_point:
             if self.design_plane is not None:
                 ox, oy = self._origin
-                return np.asarray(self.design_plane.elevation(local_xy[:, 0] + ox, local_xy[:, 1] + oy), dtype=float)
+                plane = self.design_plane
+                # 先算原点与基准点之差再叠加局部坐标，避免 CGCS2000 大坐标中间加法舍入
+                dx = local_xy[:, 0] + (ox - plane.x0)
+                dy = local_xy[:, 1] + (oy - plane.y0)
+                return np.asarray(
+                    plane.h0 + plane.slope_x / 100.0 * dx + plane.slope_y / 100.0 * dy,
+                    dtype=float,
+                )
             return np.full(len(local_xy), float(self.design_elevation))
-        tin = Delaunay(local[unique])
-        surface = TinSurface(local[unique], tin.simplices,
-                             {"design_z": np.array([points[i].design_z for i in unique.tolist()], dtype=float)})
+        design_vals = np.array([points[i].design_z for i in unique.tolist()], dtype=float)
+        base_local = local[unique]
+        simplices = np.empty((0, 3), dtype=np.int64)
+        if len(unique) >= 3:
+            try:
+                simplices = Delaunay(base_local).simplices
+            except QhullError:
+                simplices = np.empty((0, 3), dtype=np.int64)
+        surface = TinSurface(base_local, simplices, {"design_z": design_vals})
         return surface.extrapolate(local_xy, "design_z")
 
     def _period_tin(self, points: List[SurveyPoint], local: np.ndarray, unique: np.ndarray,
@@ -588,11 +912,13 @@ class TINEarthworkCalculator:
         node_xy: List[Tuple[float, float]] = [tuple(row) for row in local[unique].tolist()]
         node_z: List[float] = [points[i].z for i in unique.tolist()]
         node_names: List[str] = []
-        virtual_keys: Dict[Tuple[int, int], int] = {}
+        virtual_cells: Dict[Tuple[int, int], List[int]] = {}
         segments: List[Tuple[int, int]] = []
         segment_line: List[int] = []
         ox, oy = self._origin
         prefix = f"{label}" if label else ""
+        tol = DUPLICATE_TOLERANCE
+        tol_sq = tol * tol
 
         for line_index, line in enumerate(lines):
             name = line.label(line_index)
@@ -602,7 +928,7 @@ class TINEarthworkCalculator:
                     raise ValueError(f"{prefix}{name}的第 {vertex_index + 1} 个顶点坐标或高程不是数字")
                 xy = (x - ox, y - oy)
                 distance, nearest = tree.query(xy)
-                if distance <= DUPLICATE_TOLERANCE:
+                if distance <= tol:
                     node = int(nearest)
                     if z is not None and abs(z - node_z[node]) > ELEVATION_TOLERANCE:
                         raise ValueError(
@@ -615,11 +941,26 @@ class TINEarthworkCalculator:
                         "不带高程的特征线，顶点必须落在测点上"
                     )
                 else:
-                    key = (int(round(xy[0] / DUPLICATE_TOLERANCE)), int(round(xy[1] / DUPLICATE_TOLERANCE)))
-                    node = virtual_keys.get(key, -1)
+                    sx, sy = xy[0] / tol, xy[1] / tol
+                    if not (math.isfinite(sx) and math.isfinite(sy)):
+                        raise ValueError(f"{prefix}{name}的第 {vertex_index + 1} 个顶点坐标超出可计算范围")
+                    cx = math.floor(sx)
+                    cy = math.floor(sy)
+                    node = -1
+                    best_d2 = tol_sq * (1.0 + 1e-12)
+                    for dcx in (-1, 0, 1):
+                        for dcy in (-1, 0, 1):
+                            for cand in virtual_cells.get((cx + dcx, cy + dcy), ()):
+                                vx, vy = node_xy[cand]
+                                ddx = xy[0] - vx
+                                ddy = xy[1] - vy
+                                d2 = ddx * ddx + ddy * ddy
+                                if d2 <= tol_sq and (node < 0 or d2 < best_d2):
+                                    best_d2 = d2
+                                    node = cand
                     if node < 0:
                         node = len(node_xy)
-                        virtual_keys[key] = node
+                        virtual_cells.setdefault((cx, cy), []).append(node)
                         node_xy.append(xy)
                         node_z.append(z)
                         node_names.append(f"{id_prefix}{BREAKLINE_ID_PREFIX}{line_index + 1}-{vertex_index + 1}")
@@ -653,7 +994,9 @@ class TINEarthworkCalculator:
             for segment, t in vertex.parents:
                 a, b = segments[segment]
                 estimates.append(z_all[a] + (z_all[b] - z_all[a]) * t)
-            z_all[vertex.index] = float(np.mean(estimates))
+            if not estimates:
+                continue
+            z_all[vertex.index] = sum(estimates) / len(estimates)
             crossing += 1
             names[vertex.index - len(unique)] = f"{id_prefix}{BREAKLINE_ID_PREFIX}交点{crossing}"
             spread = max(estimates) - min(estimates)
@@ -688,37 +1031,49 @@ class TINEarthworkCalculator:
             raise ValueError("计算边界无效：至少需要 3 个不重复的顶点")
         if not np.all(np.isfinite(ring)):
             raise ValueError("计算边界含有非数字坐标")
-        if ring_self_intersects(ring):
+        local = ring - np.asarray(self._origin, dtype=float)
+        if ring_self_intersects(local):
             raise ValueError("计算边界的边线相互交叉，请在边界页修正后再计算")
-        if abs(signed_area(ring)) <= 0:
+        if abs(signed_area(local)) <= 0.0:
             raise ValueError("计算边界无效：顶点共线，围不成面积")
-        return ring - np.asarray(self._origin)
+        return local
 
     def _prepare_holes(self, outer: Optional[np.ndarray]) -> List[np.ndarray]:
         """挖空区转为局部坐标的逆时针多边形，并检查是否有效。"""
-        rings = []
+        rings: List[np.ndarray] = []
+        interiors: List[Optional[XY]] = []
+        origin_arr = np.asarray(self._origin, dtype=float)
         for index, hole in enumerate(self.holes, 1):
             ring = normalize_ring(hole)
             if not self._validate_holes:
-                if len(ring) >= 3 and abs(signed_area(ring)) > 0:
-                    rings.append(ring - np.asarray(self._origin))
+                if len(ring) >= 3 and np.all(np.isfinite(ring)):
+                    local = ring - origin_arr
+                    if abs(signed_area(local)) > 0.0:
+                        rings.append(local)
                 continue
             name = f"第 {index} 个挖空区"
             if len(ring) < 3:
                 raise ValueError(f"{name}无效：至少需要 3 个不重复的顶点")
             if not np.all(np.isfinite(ring)):
                 raise ValueError(f"{name}含有非数字坐标")
-            if ring_self_intersects(ring):
+            local = ring - origin_arr
+            if ring_self_intersects(local):
                 raise ValueError(f"{name}的边线相互交叉，请修正")
-            if abs(signed_area(ring)) <= 0:
+            if abs(signed_area(local)) <= 0.0:
                 raise ValueError(f"{name}无效：顶点共线，围不成面积")
-            local = ring - np.asarray(self._origin)
             if outer is not None and not ring_inside_ring(local, outer):
                 raise ValueError(f"{name}超出了计算边界，挖空区必须完整位于计算边界之内")
-            for other_index, other in enumerate(rings, 1):
-                if rings_overlap(local, other):
+            local_interior = _strict_interior_point(local)
+            for other_index, (other, other_interior) in enumerate(zip(rings, interiors), 1):
+                overlaps = rings_overlap(local, other)
+                if not overlaps and local_interior is not None:
+                    overlaps = bool(points_in_ring(np.array([local_interior], dtype=float), other)[0])
+                if not overlaps and other_interior is not None:
+                    overlaps = bool(points_in_ring(np.array([other_interior], dtype=float), local)[0])
+                if overlaps:
                     raise ValueError(f"第 {other_index} 个和{name}相互重叠，请合并成一个")
             rings.append(local)
+            interiors.append(local_interior)
         return rings
 
     @staticmethod
@@ -726,8 +1081,22 @@ class TINEarthworkCalculator:
         """任一边长大于 limit 的三角形。"""
         if not limit or not len(tri_xy):
             return np.zeros(len(tri_xy), dtype=bool)
-        edges = tri_xy - np.roll(tri_xy, -1, axis=1)
-        return np.hypot(edges[..., 0], edges[..., 1]).max(axis=1) > limit
+        limit_f = float(limit)
+        limit_sq = limit_f * limit_f
+        p0, p1, p2 = tri_xy[:, 0], tri_xy[:, 1], tri_xy[:, 2]
+        e0 = p1 - p0
+        e1 = p2 - p1
+        e2 = p0 - p2
+        if not math.isfinite(limit_sq):
+            return (
+                (np.hypot(e0[:, 0], e0[:, 1]) > limit_f)
+                | (np.hypot(e1[:, 0], e1[:, 1]) > limit_f)
+                | (np.hypot(e2[:, 0], e2[:, 1]) > limit_f)
+            )
+        d0 = e0[:, 0] * e0[:, 0] + e0[:, 1] * e0[:, 1]
+        d1 = e1[:, 0] * e1[:, 0] + e1[:, 1] * e1[:, 1]
+        d2 = e2[:, 0] * e2[:, 0] + e2[:, 1] * e2[:, 1]
+        return (d0 > limit_sq) | (d1 > limit_sq) | (d2 > limit_sq)
 
     def _trim(self, local: np.ndarray, simplices: np.ndarray) -> np.ndarray:
         """剔除长边三角形，并记下被剔除的部分。"""
@@ -758,16 +1127,19 @@ class TINEarthworkCalculator:
                 "这些区域不计方量"
             )
         if not len(simplices):
-            raise ValueError("剔除长边三角形后没有剩余三角形，请加大最大边长")
+            if self.trimmed_triangles:
+                raise ValueError("剔除长边三角形后没有剩余三角形，请加大最大边长")
+            raise ValueError("无法构建有效三角网：没有非退化三角形，请检查测点坐标")
         return self._classify(vertex_points, local, simplices)
 
     @parallel.gc_paused()
     def build_from_mesh(self, vertex_points: List[SurveyPoint], simplices: np.ndarray) -> List[Triangle]:
         """用给定的三角剖分（如方格网）代替 Delaunay，其余计算完全相同。"""
         self.warnings = []
+        self.trimmed_triangles = []
         self._check_finite(vertex_points)
         coords = np.array([[p.x, p.y] for p in vertex_points], dtype=float).reshape(-1, 2)
-        origin = coords.min(axis=0)
+        origin = coords.min(axis=0) if len(coords) else np.zeros(2, dtype=float)
         self._origin = (float(origin[0]), float(origin[1]))
         self._tin_a = self._tin_b = None
         self.breakline_points = []
@@ -799,8 +1171,9 @@ class TINEarthworkCalculator:
         self._check_finite(after, second)
         coords_a = np.array([[p.x, p.y] for p in before], dtype=float)
         coords_b = np.array([[p.x, p.y] for p in after], dtype=float)
-        unique_a = self._unique_point_indices(before, coords_a, first)
-        unique_b = self._unique_point_indices(after, coords_b, second)
+        # 两期对比/设计三角网模式只使用两期实测/设计点本身的 z，不受旧 design_z 残留干扰
+        unique_a = self._unique_point_indices(before, coords_a, first, check_design=False)
+        unique_b = self._unique_point_indices(after, coords_b, second, check_design=False)
         origin = np.minimum(coords_a[unique_a].min(axis=0), coords_b[unique_b].min(axis=0))
         self._origin = (float(origin[0]), float(origin[1]))
         local_a = coords_a - origin
@@ -817,22 +1190,31 @@ class TINEarthworkCalculator:
 
         tri_a = local_a_all[simp_a]
         tri_b = local_b_all[simp_b]
-        extent = float(max(np.ptp(local_a[unique_a], axis=0).max(), np.ptp(local_b[unique_b], axis=0).max())) or 1.0
-        area_tol = (extent * 1e-9) * extent * 1e-3
-        cells = overlay_triangulations(tri_a, tri_b, area_tol)
         long_a = self._long_edges(tri_a, self.max_edge_length)
         long_b = self._long_edges(tri_b, self.max_edge_length)
         if long_a.any() or long_b.any():
             self.trimmed_triangles += [self._to_global(tri) for tri in np.concatenate([tri_a[long_a], tri_b[long_b]])]
-            keep = ~long_a[cells.tri_a] & ~long_b[cells.tri_b]
-            cells = OverlayCells(cells.points[np.repeat(keep, cells.sizes)], cells.sizes[keep],
-                                 cells.tri_a[keep], cells.tri_b[keep])
+            if not (~long_a).any() or not (~long_b).any():
+                raise ValueError("剔除长边三角形后没有剩余三角形，请加大最大边长")
+            tri_a_active = tri_a[~long_a]
+            simp_a_active = simp_a[~long_a]
+            tri_b_active = tri_b[~long_b]
+            simp_b_active = simp_b[~long_b]
+        else:
+            tri_a_active, simp_a_active = tri_a, simp_a
+            tri_b_active, simp_b_active = tri_b, simp_b
+
+        all_xy = np.vstack([local_a_all, local_b_all])
+        extent = float(np.ptp(all_xy, axis=0).max()) if len(all_xy) else 1.0
+        extent = extent or 1.0
+        area_tol = (extent * 1e-9) * extent * 1e-3
+        cells = overlay_triangulations(tri_a_active, tri_b_active, area_tol)
         if not cells.count:
             raise ValueError(
                 f"{first}和{second}的范围没有重叠，无法对比。请检查坐标是否同一坐标系、X/Y 方向是否一致。"
             )
-        planes_a = _triangle_planes(tri_a, np.array([p.z for p in before_all])[simp_a])
-        planes_b = _triangle_planes(tri_b, np.array([p.z for p in after_all])[simp_b])
+        planes_a = _triangle_local_planes(tri_a_active, np.array([p.z for p in before_all], dtype=float)[simp_a_active])
+        planes_b = _triangle_local_planes(tri_b_active, np.array([p.z for p in after_all], dtype=float)[simp_b_active])
 
         # 所有交集多边形的顶点按坐标去重（批量处理，避免逐点 Python 调用）
         sizes = cells.sizes
@@ -840,19 +1222,24 @@ class TINEarthworkCalculator:
         cell_of = np.repeat(np.arange(cells.count), sizes)
         key_tol = extent * 1e-9
         keys = np.round(flat / key_tol).astype(np.int64)
-        _, first, inverse = np.unique(keys, axis=0, return_index=True, return_inverse=True)
+        _, first_idx, inverse = np.unique(keys, axis=0, return_index=True, return_inverse=True)
         inverse = inverse.ravel()
-        vertex_xy = flat[first]
-        # 每个顶点的两期高程取自它首次出现的那个交集多边形（其内两期地面都是线性的）
-        owner = cell_of[first]
+        vertex_xy = flat[first_idx]
+        # 每个顶点的两期高程以所属三角形首顶点为局部锚点线性求值，消除大偏移相消误差
+        owner = cell_of[first_idx]
         pa = planes_a[cells.tri_a[owner]]
         pb = planes_b[cells.tri_b[owner]]
-        z_before = pa[:, 0] * vertex_xy[:, 0] + pa[:, 1] * vertex_xy[:, 1] + pa[:, 2]
-        z_after = pb[:, 0] * vertex_xy[:, 0] + pb[:, 1] * vertex_xy[:, 1] + pb[:, 2]
+        z_before = pa[:, 2] + pa[:, 3] * (vertex_xy[:, 0] - pa[:, 0]) + pa[:, 4] * (vertex_xy[:, 1] - pa[:, 1])
+        z_after = pb[:, 2] + pb[:, 3] * (vertex_xy[:, 0] - pb[:, 0]) + pb[:, 4] * (vertex_xy[:, 1] - pb[:, 1])
 
         simplices_array = _fan_triangles(inverse, sizes)
         areas = np.abs(_signed_areas(vertex_xy[simplices_array])) if len(simplices_array) else np.zeros(0)
-        simplices_array = simplices_array[areas > area_tol]
+        valid_area = areas > area_tol
+        simplices_array = simplices_array[valid_area]
+        if not len(simplices_array):
+            raise ValueError(
+                f"{first}和{second}的范围没有重叠，无法对比。请检查坐标是否同一坐标系、X/Y 方向是否一致。"
+            )
 
         # 与原测点重合的顶点沿用原点号，便于在明细中核对；其余为两期三角网边线的交点
         names: Dict[Tuple[int, int], str] = {}
@@ -860,14 +1247,14 @@ class TINEarthworkCalculator:
             names[tuple(row)] = f"{self._compare_prefix()}{after[index].id}"
         for index, row in zip(unique_a, np.round(local_a[unique_a] / key_tol).astype(np.int64).tolist()):
             names[tuple(row)] = str(before[index].id)
-        # 特征线新增顶点：后期在前、前期在后，与上面一样前期优先
-        for extra, extra_local in ((extra_b, extra_local_b), (extra_a, extra_local_a)):
+        # 特征线新增顶点：用 setdefault 避免覆盖原测点号，先写前期再写后期保证前期优先
+        for extra, extra_local in ((extra_a, extra_local_a), (extra_b, extra_local_b)):
             for point, row in zip(extra, np.round(np.asarray(extra_local).reshape(-1, 2) / key_tol).astype(np.int64).tolist()):
                 names.setdefault(tuple(row), str(point.id))
         ox, oy = self._origin
         crossing = 0
         vertex_points: List[SurveyPoint] = []
-        for (x, y), row, zb, za in zip(vertex_xy.tolist(), keys[first].tolist(), z_after.tolist(), z_before.tolist()):
+        for (x, y), row, zb, za in zip(vertex_xy.tolist(), keys[first_idx].tolist(), z_after.tolist(), z_before.tolist()):
             name = names.get(tuple(row))
             if name is None:
                 crossing += 1
@@ -876,8 +1263,8 @@ class TINEarthworkCalculator:
                 id=name, x=x + ox, y=y + oy, z=za, design_z=zb, delta_z=za - zb, has_design_z=True,
             ))
 
-        hull_a = float(np.abs(_signed_areas(tri_a)).sum())
-        self._overlap_ratio = float(areas[areas > area_tol].sum()) / hull_a if hull_a > 0 else None
+        hull_a = float(np.abs(_signed_areas(tri_a_active)).sum())
+        self._overlap_ratio = float(areas[valid_area].sum()) / hull_a if hull_a > 0 else None
         return vertex_points, vertex_xy, simplices_array
 
     def _compare_prefix(self) -> str:
@@ -885,6 +1272,8 @@ class TINEarthworkCalculator:
 
     def _classify(self, vertex_points: List[SurveyPoint], local: np.ndarray, simplices: np.ndarray) -> List[Triangle]:
         self._regions = {}
+        self._hole_regions = {}
+        self._tri_hole_indices = {}
         tri_xy = local[simplices]
         used = local[np.unique(simplices)] if len(simplices) else local
         extent = float(np.ptp(used, axis=0).max()) if len(used) else 1.0
@@ -896,31 +1285,61 @@ class TINEarthworkCalculator:
         self._hole_rings = self._prepare_holes(self._ring)
         self._hole_area = sum(abs(signed_area(ring)) for ring in self._hole_rings)
         if self._ring is not None:
-            self._boundary_area -= self._hole_area
+            self._boundary_area = max(0.0, self._boundary_area - self._hole_area)
         outside = np.zeros(len(simplices), dtype=bool)
         area_tol = self._eps * extent * 1e-3
-        if self._ring is not None:
-            touching = triangles_touching_ring(tri_xy, self._ring, self._eps)
-            clear = np.nonzero(~touching)[0]
-            outside[clear] = ~points_in_ring(tri_xy[clear].mean(axis=1), self._ring)
-            indices = np.nonzero(touching)[0]
-            if parallel.use_processes(len(indices), parallel.MIN_PARALLEL_CLIPS):
-                tasks = [(self._ring, tri_xy[indices[rows.start:rows.stop]], area_tol)
-                         for rows in parallel.process_chunks(len(indices))]
-                clips = [item for part in parallel.process_map(_clip_task, tasks) for item in part]
-            else:
-                clips = _clip_task((self._ring, tri_xy[indices], area_tol))
-            for index, (is_outside, region) in zip(indices.tolist(), clips):
-                if is_outside:
-                    outside[index] = True
-                elif region is not None:
-                    self._regions[index] = region
-        self._classify_holes(tri_xy, outside, area_tol)
 
-        # 水平投影面积按全局坐标批量计算，公式与 _triangle_area 相同（逐元素运算，结果一致）
-        global_xy = np.array([(p.x, p.y) for p in vertex_points], dtype=float).reshape(-1, 2)[simplices]
-        (x0, y0), (x1, y1), (x2, y2) = global_xy[:, 0].T, global_xy[:, 1].T, global_xy[:, 2].T
-        areas = np.abs((x0 * (y1 - y2) + x1 * (y2 - y0) + x2 * (y0 - y1)) / 2).tolist()
+        tri_bboxes: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
+        if len(simplices) and (self._ring is not None or self._hole_rings):
+            tri_bboxes = (
+                tri_xy[:, :, 0].min(axis=1),
+                tri_xy[:, :, 0].max(axis=1),
+                tri_xy[:, :, 1].min(axis=1),
+                tri_xy[:, :, 1].max(axis=1),
+            )
+
+        if self._ring is not None and len(simplices):
+            assert tri_bboxes is not None
+            tri_xmin, tri_xmax, tri_ymin, tri_ymax = tri_bboxes
+            rxmin = float(self._ring[:, 0].min()) - self._eps
+            rxmax = float(self._ring[:, 0].max()) + self._eps
+            rymin = float(self._ring[:, 1].min()) - self._eps
+            rymax = float(self._ring[:, 1].max()) + self._eps
+            in_bbox = (tri_xmax >= rxmin) & (tri_xmin <= rxmax) & (tri_ymax >= rymin) & (tri_ymin <= rymax)
+            outside[~in_bbox] = True
+            if in_bbox.all():
+                cand = np.arange(len(simplices), dtype=np.int64)
+                sub_xy = tri_xy
+            elif in_bbox.any():
+                cand = np.nonzero(in_bbox)[0]
+                sub_xy = tri_xy[cand]
+            else:
+                cand = np.empty(0, dtype=np.int64)
+                sub_xy = tri_xy[:0]
+
+            if len(cand):
+                touching = triangles_touching_ring(sub_xy, self._ring, self._eps)
+                clear_local = np.nonzero(~touching)[0]
+                if len(clear_local):
+                    outside[cand[clear_local]] = ~points_in_ring(sub_xy[clear_local].mean(axis=1), self._ring)
+                touch_local = np.nonzero(touching)[0]
+                if len(touch_local):
+                    indices = cand[touch_local]
+                    if parallel.use_processes(len(indices), parallel.MIN_PARALLEL_CLIPS):
+                        tasks = [(self._ring, sub_xy[touch_local[rows.start:rows.stop]], area_tol)
+                                 for rows in parallel.process_chunks(len(indices))]
+                        clips = [item for part in parallel.process_map(_clip_task, tasks) for item in part]
+                    else:
+                        clips = _clip_task((self._ring, sub_xy[touch_local], area_tol))
+                    for index, (is_outside, region) in zip(indices.tolist(), clips):
+                        if is_outside:
+                            outside[index] = True
+                        elif region is not None:
+                            self._regions[index] = region
+        self._classify_holes(tri_xy, outside, area_tol, tri_bboxes)
+
+        # 水平投影面积直接用局部坐标 tri_xy 批量计算，避免大地坐标大数相减舍入与重复拷贝
+        areas = np.abs(_signed_areas(tri_xy)).tolist() if len(simplices) else []
 
         self.triangles = []
         regions, hole_regions = self._regions, self._hole_regions
@@ -935,34 +1354,72 @@ class TINEarthworkCalculator:
             ))
         return self.triangles
 
-    def _classify_holes(self, tri_xy: np.ndarray, outside: np.ndarray, area_tol: float):
+    def _classify_holes(
+        self,
+        tri_xy: np.ndarray,
+        outside: np.ndarray,
+        area_tol: float,
+        tri_bboxes: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None,
+    ):
         """记下每个三角形落在挖空区内的部分；整个落在挖空区内的三角形视为边界外。"""
         self._hole_regions = {}
-        for ring in self._hole_rings:
-            touching = triangles_touching_ring(tri_xy, ring, self._eps)
-            clear = np.nonzero(~touching & ~outside)[0]
-            outside[clear[points_in_ring(tri_xy[clear].mean(axis=1), ring)]] = True
-            for index in np.nonzero(touching & ~outside)[0].tolist():
-                piece = clip_ring_to_triangle(ring, tri_xy[index])
-                piece_area = abs(signed_area(piece))
-                if piece_area <= area_tol:
+        self._tri_hole_indices = {}
+        if not self._hole_rings or not len(tri_xy):
+            return
+        if tri_bboxes is None:
+            tri_xmin = tri_xy[:, :, 0].min(axis=1)
+            tri_xmax = tri_xy[:, :, 0].max(axis=1)
+            tri_ymin = tri_xy[:, :, 1].min(axis=1)
+            tri_ymax = tri_xy[:, :, 1].max(axis=1)
+        else:
+            tri_xmin, tri_xmax, tri_ymin, tri_ymax = tri_bboxes
+
+        for hole_idx, ring in enumerate(self._hole_rings):
+            hxmin = float(ring[:, 0].min()) - self._eps
+            hxmax = float(ring[:, 0].max()) + self._eps
+            hymin = float(ring[:, 1].min()) - self._eps
+            hymax = float(ring[:, 1].max()) + self._eps
+            cand = np.nonzero(
+                ~outside & (tri_xmax >= hxmin) & (tri_xmin <= hxmax) & (tri_ymax >= hymin) & (tri_ymin <= hymax)
+            )[0]
+            if not len(cand):
+                continue
+            sub_xy = tri_xy[cand]
+            touching = triangles_touching_ring(sub_xy, ring, self._eps)
+            clear_local = np.nonzero(~touching)[0]
+            if len(clear_local):
+                in_hole = points_in_ring(sub_xy[clear_local].mean(axis=1), ring)
+                if in_hole.any():
+                    outside[cand[clear_local[in_hole]]] = True
+            touch_local = np.nonzero(touching)[0]
+            if not len(touch_local):
+                continue
+            touch_idx = cand[touch_local]
+            if parallel.use_processes(len(touch_idx), parallel.MIN_PARALLEL_CLIPS):
+                tasks = [(ring, sub_xy[touch_local[rows.start:rows.stop]], area_tol)
+                         for rows in parallel.process_chunks(len(touch_idx))]
+                pieces_list = [item for part in parallel.process_map(_hole_clip_task, tasks) for item in part]
+            else:
+                pieces_list = _hole_clip_task((ring, sub_xy[touch_local], area_tol))
+            for index, piece in zip(touch_idx.tolist(), pieces_list):
+                if piece is None:
                     continue
                 region = self._regions.get(index)
                 region_area = abs(signed_area(region if region is not None else tri_xy[index]))
                 pieces = self._hole_regions.setdefault(index, [])
                 pieces.append(piece)
+                self._tri_hole_indices.setdefault(index, []).append(hole_idx)
                 if region_area - sum(abs(signed_area(p)) for p in pieces) <= area_tol + region_area * 1e-9:
                     outside[index] = True
         for index in [i for i in self._hole_regions if outside[i]]:
             del self._hole_regions[index]
+            self._tri_hole_indices.pop(index, None)
             self._regions.pop(index, None)
 
     def _triangle_area(self, points: Tuple[SurveyPoint, SurveyPoint, SurveyPoint]) -> float:
         """计算三角形的水平投影面积。"""
         p0, p1, p2 = points
-        return abs(
-            (p0.x * (p1.y - p2.y) + p1.x * (p2.y - p0.y) + p2.x * (p0.y - p1.y)) / 2
-        )
+        return abs(((p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y)) / 2)
 
     # ------------------------------------------------------------------
     # 方量
@@ -975,45 +1432,156 @@ class TINEarthworkCalculator:
     def _triangle_results(self, triangles: List[Triangle]) -> list:
         """每个三角形的计算结果，顺序与 triangles 相同。
 
-        未被边界或挖空区裁剪、全挖或全填的三角形（通常占绝大多数）用 numpy 批量计算，逐元素运算顺序与
-        _triangle_volume 相同，结果一致，返回 7 项标量；其余逐个计算，量大时分块交给进程池，
-        返回 _triangle_volume 的完整元组。
+        未被边界或挖空区裁剪的三角形（含全挖、全填及跨零混合三角形）全部用 numpy 向量化批量精确计算：
+        - 单一挖/填三角形返回 7 项标量；
+        - 跨零未裁剪三角形按孤立顶点与对侧四边形解析剖分，无除零/大数相消风险，返回 11 项完整元组；
+        - 被边界或挖空区裁剪的三角形逐个裁剪积分，量大时分块交给进程池，串行与并行逐位一致。
         """
-        if not triangles:
+        n = len(triangles)
+        if not n:
             return []
         points = {id(p): p for tri in triangles for p in tri.vertex_points}
         slot = {key: i for i, key in enumerate(points)}
         vertices = np.array([slot[id(p)] for tri in triangles for p in tri.vertex_points], dtype=np.int64).reshape(-1, 3)
-        xy = np.array([(p.x, p.y) for p in points.values()], dtype=float).reshape(-1, 2)[vertices]
-        dz = np.array([p.delta_z for p in points.values()], dtype=float)[vertices]
-        clipped = np.fromiter((tri.is_clipped for tri in triangles), dtype=bool, count=len(triangles))
-        simple = ~clipped & ~((dz > 0).any(axis=1) & (dz < 0).any(axis=1))
+        pt_list = list(points.values())
+        xy = np.array([(p.x, p.y) for p in pt_list], dtype=float).reshape(-1, 2)[vertices]
+        dz = np.array([p.delta_z for p in pt_list], dtype=float)[vertices]
+        if not np.all(np.isfinite(dz)):
+            raise ValueError("测点高差存在非数字（NaN/Inf），请检查实测高程与设计面设置")
 
-        (x0, y0), (x1, y1), (x2, y2) = xy[:, 0].T, xy[:, 1].T, xy[:, 2].T
-        area = np.abs((x0 * (y1 - y2) + x1 * (y2 - y0) + x2 * (y0 - y1)) / 2)
-        # 求和用内置 sum（Python 3.12 起为补偿求和，与逐元素相加末位可能不同）
-        volume = area * np.array([sum(row) for row in dz.tolist()], dtype=float).reshape(-1) / 3
-        cut, fill = volume > 0, volume < 0
-        average = np.divide(volume, area, out=np.zeros_like(volume), where=area != 0)
-        results: list = np.column_stack([
-            area, volume, np.where(cut, volume, 0.0), np.where(fill, -volume, 0.0),
-            np.where(cut, area, 0.0), np.where(fill, area, 0.0), average,
-        ]).tolist()
+        clipped = np.fromiter((tri.is_clipped for tri in triangles), dtype=bool, count=n)
+        pos = dz > 0.0
+        neg = dz < 0.0
+        mixed = pos.any(axis=1) & neg.any(axis=1)
+        simple = ~clipped & ~mixed
+        unclipped_mixed = ~clipped & mixed
 
-        others = np.nonzero(~simple)[0]
+        # 使用相对边向量叉积计算面积，避免 CGCS2000 7 位大坐标相消误差
+        x0, y0 = xy[:, 0, 0], xy[:, 0, 1]
+        x1, y1 = xy[:, 1, 0], xy[:, 1, 1]
+        x2, y2 = xy[:, 2, 0], xy[:, 2, 1]
+        area = np.abs(((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)) * 0.5)
+
+        results: list = [None] * n
+
+        if simple.all():
+            volume = area * (dz[:, 0] + dz[:, 1] + dz[:, 2]) / 3.0
+            cut, fill = volume > 0.0, volume < 0.0
+            average = np.divide(volume, area, out=np.zeros_like(volume), where=area != 0.0)
+            return np.column_stack([
+                area, volume, np.where(cut, volume, 0.0), np.where(fill, -volume, 0.0),
+                np.where(cut, area, 0.0), np.where(fill, area, 0.0), average,
+            ]).tolist()
+
+        if simple.any():
+            simple_idx = np.nonzero(simple)[0]
+            s_area = area[simple_idx]
+            s_dz = dz[simple_idx]
+            s_vol = s_area * (s_dz[:, 0] + s_dz[:, 1] + s_dz[:, 2]) / 3.0
+            s_cut, s_fill = s_vol > 0.0, s_vol < 0.0
+            s_avg = np.divide(s_vol, s_area, out=np.zeros_like(s_vol), where=s_area != 0.0)
+            s_rows = np.column_stack([
+                s_area, s_vol, np.where(s_cut, s_vol, 0.0), np.where(s_fill, -s_vol, 0.0),
+                np.where(s_cut, s_area, 0.0), np.where(s_fill, s_area, 0.0), s_avg,
+            ]).tolist()
+            for i, row in zip(simple_idx.tolist(), s_rows):
+                results[i] = row
+
+        if unclipped_mixed.any():
+            mixed_idx = np.nonzero(unclipped_mixed)[0]
+            m_xy = xy[mixed_idx]
+            m_dz = dz[mixed_idx]
+            m_area = area[mixed_idx]
+            m_pos = pos[mixed_idx]
+            m_neg = neg[mixed_idx]
+            # 跨零三角形三顶点正负个数仅可能为 (1+,2-)、(1+,1-,1零)、(2+,1-)：
+            # n_pos == 1 时孤立顶点为正（挖方侧），n_pos == 2 时孤立顶点为负（填方侧）。
+            solo_is_cut = m_pos.sum(axis=1) == 1
+            solo_idx = np.where(solo_is_cut, np.argmax(m_pos, axis=1), np.argmax(m_neg, axis=1))
+            a_idx = (solo_idx + 1) % 3
+            b_idx = (solo_idx + 2) % 3
+            rows = np.arange(len(mixed_idx))
+
+            p_solo = m_xy[rows, solo_idx]
+            p_a = m_xy[rows, a_idx]
+            p_b = m_xy[rows, b_idx]
+            h_solo = m_dz[rows, solo_idx]
+            h_a = m_dz[rows, a_idx]
+            h_b = m_dz[rows, b_idx]
+
+            denom_a = h_solo - h_a
+            denom_b = h_solo - h_b
+            valid_a = (denom_a != 0.0) & np.isfinite(denom_a)
+            valid_b = (denom_b != 0.0) & np.isfinite(denom_b)
+            t_a = np.clip(np.divide(h_solo, denom_a, out=np.zeros_like(h_solo), where=valid_a), 0.0, 1.0)
+            s_a = np.clip(np.divide(-h_a, denom_a, out=np.ones_like(h_solo), where=valid_a), 0.0, 1.0)
+            t_b = np.clip(np.divide(h_solo, denom_b, out=np.zeros_like(h_solo), where=valid_b), 0.0, 1.0)
+            s_b = np.clip(np.divide(-h_b, denom_b, out=np.ones_like(h_solo), where=valid_b), 0.0, 1.0)
+
+            # 全部为正项求和，杜绝大数相消（含某顶点恰为 0 的情形，此时 t=1、s=0）
+            solo_area = m_area * (t_a * t_b)
+            solo_vol = solo_area * (np.abs(h_solo) / 3.0)
+            quad_area = m_area * (s_a + t_a * s_b)
+            quad_vol = m_area * (s_a * (np.abs(h_a) + np.abs(h_b)) + t_a * s_b * np.abs(h_b)) / 3.0
+
+            cut_area = np.where(solo_is_cut, solo_area, quad_area)
+            fill_area = np.where(solo_is_cut, quad_area, solo_area)
+            cut_vol = np.where(solo_is_cut, solo_vol, quad_vol)
+            fill_vol = np.where(solo_is_cut, quad_vol, solo_vol)
+            net_vol = cut_vol - fill_vol
+            tot_area = cut_area + fill_area
+            avg_dz = np.divide(net_vol, tot_area, out=np.zeros_like(net_vol), where=tot_area != 0.0)
+
+            ha_is_zero = h_a == 0.0
+            hb_is_zero = h_b == 0.0
+            q_a = np.where(ha_is_zero[:, None], p_a, p_solo + t_a[:, None] * (p_a - p_solo))
+            q_b = np.where(hb_is_zero[:, None], p_b, p_solo + t_b[:, None] * (p_b - p_solo))
+
+            m_scalars = np.column_stack([
+                tot_area, net_vol, cut_vol, fill_vol, cut_area, fill_area, avg_dz,
+            ]).tolist()
+            for idx, row, ps, pa, pb, qa, qb, za, zb, is_solo_cut in zip(
+                mixed_idx.tolist(),
+                m_scalars,
+                p_solo.tolist(),
+                p_a.tolist(),
+                p_b.tolist(),
+                q_a.tolist(),
+                q_b.tolist(),
+                ha_is_zero.tolist(),
+                hb_is_zero.tolist(),
+                solo_is_cut.tolist(),
+            ):
+                ps_t = (ps[0], ps[1])
+                pa_t = (pa[0], pa[1])
+                pb_t = (pb[0], pb[1])
+                qa_t = (qa[0], qa[1])
+                qb_t = (qb[0], qb[1])
+                solo_poly = [ps_t, qa_t, qb_t]
+                if za:
+                    quad_poly = [pa_t, pb_t, qb_t]
+                elif zb:
+                    quad_poly = [qa_t, pa_t, pb_t]
+                else:
+                    quad_poly = [qa_t, pa_t, pb_t, qb_t]
+                cut_poly, fill_poly = (solo_poly, quad_poly) if is_solo_cut else (quad_poly, solo_poly)
+                zseg = [(qa_t, qb_t)] if qa_t != qb_t else []
+                results[idx] = (*row, True, cut_poly, fill_poly, zseg)
+
+        others = np.nonzero(clipped)[0]
         if len(others):
-            xy, dz = xy[others], dz[others]
+            c_xy, c_dz = xy[others], dz[others]
             ids = [triangles[i].id for i in others.tolist()]
             regions = [self._regions.get(i) for i in ids]
-            in_hole = [i in self._hole_regions for i in ids]
+            hole_indices = [tuple(self._tri_hole_indices.get(i, ())) for i in ids]
             context = (self._origin, self._eps, self._ring, self._hole_rings)
             if parallel.use_processes(len(others)):
-                tasks = [(xy[rows.start:rows.stop], dz[rows.start:rows.stop], regions[rows.start:rows.stop],
-                          in_hole[rows.start:rows.stop], context)
+                tasks = [(c_xy[rows.start:rows.stop], c_dz[rows.start:rows.stop], regions[rows.start:rows.stop],
+                          hole_indices[rows.start:rows.stop], context)
                          for rows in parallel.process_chunks(len(others))]
                 values = (v for part in parallel.process_map(_volume_task, tasks) for v in _unpack_volumes(part))
             else:
-                values = _volume_batch(xy, dz, regions, in_hole, context)
+                values = _volume_batch(c_xy, c_dz, regions, hole_indices, context)
             for i, item in zip(others.tolist(), values):
                 results[i] = item
         return results
@@ -1023,7 +1591,8 @@ class TINEarthworkCalculator:
         segments = [(start, end)]
         if tri.id in self._regions:
             segments = clip_segment_to_ring(start, end, self._ring)
-        for hole in self._hole_rings if tri.id in self._hole_regions else []:
+        for hole_idx in self._tri_hole_indices.get(tri.id, ()):
+            hole = self._hole_rings[hole_idx]
             segments = [part for a, b in segments for part in clip_segment_to_ring(a, b, hole, inside=False)]
         return [tuple(self._to_global(segment)) for segment in segments]
 
@@ -1059,29 +1628,52 @@ class TINEarthworkCalculator:
         ox, oy = self._origin
         vertices = [(p0.x - ox, p0.y - oy), (p1.x - ox, p1.y - oy), (p2.x - ox, p2.y - oy)]
         dz = [p0.delta_z, p1.delta_z, p2.delta_z]
-        plane = linear_plane(*vertices, *dz, eps=self._eps * self._eps)
+        orig_cut_area, orig_fill_area = tri.cut_area, tri.fill_area
+        orig_cut_vol, orig_fill_vol = tri.cut_volume, tri.fill_volume
+        local_plane = _triangle_local_plane(vertices, dz, self._eps * self._eps)
+        mean_dz = (dz[0] + dz[1] + dz[2]) / 3.0
         for piece in self._hole_regions[tri.id]:
             polygon = [(float(x), float(y)) for x, y in piece]
-            if plane is None:
-                values = [sum(dz) / 3] * len(polygon)
+            if local_plane is None:
+                values = [mean_dz] * len(polygon)
             else:
-                a, b, c = plane
-                values = [a * x + b * y + c for x, y in polygon]
-            area, _ = polygon_integral(polygon, values)
-            cut_area, cut = polygon_integral(*clip_by_sign(polygon, values, positive=True))
-            fill_area, fill = polygon_integral(*clip_by_sign(polygon, values, positive=False))
-            tri.area -= area
-            if cut > 0:
-                tri.cut_volume -= cut
-                tri.cut_area -= cut_area
-            if fill < 0:
-                tri.fill_volume += fill
-                tri.fill_area -= fill_area
+                px0, py0, pz0, a, b = local_plane
+                values = [pz0 + a * (x - px0) + b * (y - py0) for x, y in polygon]
+            has_pos = any(v > 0.0 for v in values)
+            has_neg = any(v < 0.0 for v in values)
+            if has_pos and has_neg:
+                area, _ = polygon_integral(polygon, values)
+                cut_area, cut = polygon_integral(*clip_by_sign(polygon, values, positive=True))
+                fill_area, fill = polygon_integral(*clip_by_sign(polygon, values, positive=False))
+                tri.area -= area
+                if cut > 0.0:
+                    tri.cut_volume -= cut
+                    tri.cut_area -= cut_area
+                if fill < 0.0:
+                    tri.fill_volume += fill
+                    tri.fill_area -= fill_area
+            else:
+                area, vol = polygon_integral(polygon, values)
+                tri.area -= area
+                if vol > 0.0:
+                    tri.cut_volume -= vol
+                    tri.cut_area -= area
+                elif vol < 0.0:
+                    tri.fill_volume += vol
+                    tri.fill_area -= area
         tri.area = max(tri.area, 0.0)
         tri.cut_volume, tri.fill_volume = max(tri.cut_volume, 0.0), max(tri.fill_volume, 0.0)
         tri.cut_area, tri.fill_area = max(tri.cut_area, 0.0), max(tri.fill_area, 0.0)
+        if orig_cut_vol > 0.0 and tri.cut_volume <= 1e-12 * orig_cut_vol and tri.cut_area <= 1e-12 * orig_cut_area:
+            tri.cut_volume = 0.0
+            tri.cut_area = 0.0
+        if orig_fill_vol > 0.0 and tri.fill_volume <= 1e-12 * orig_fill_vol and tri.fill_area <= 1e-12 * orig_fill_area:
+            tri.fill_volume = 0.0
+            tri.fill_area = 0.0
+        if tri.is_mixed and (tri.cut_volume <= 0.0 or tri.fill_volume <= 0.0):
+            tri.is_mixed = False
         tri.volume = tri.cut_volume - tri.fill_volume
-        tri.avg_delta_z = tri.volume / tri.area if tri.area else 0.0
+        tri.avg_delta_z = tri.volume / tri.area if tri.area > 0.0 else 0.0
 
     @parallel.gc_paused()
     def calculate_volumes(self) -> CalculationResult:
@@ -1201,26 +1793,51 @@ class TINEarthworkCalculator:
         挖空区部分符号为 −1，与所在三角形相减即得实际计算范围。须在 build_tin() 之后调用。
         """
         ox, oy = self._origin
+        eps_sq = self._eps * self._eps
         pieces: List[Tuple[np.ndarray, np.ndarray, float]] = []
         for tri in self.triangles:
             if tri.is_boundary:
                 continue
-            vertices = np.array([(p.x - ox, p.y - oy) for p in tri.vertex_points])
-            zs = [p.z for p in tri.vertex_points]
-            plane = linear_plane(*map(tuple, vertices), *zs, eps=self._eps * self._eps)
-
-            def heights(polygon: np.ndarray) -> np.ndarray:
-                if plane is None:
-                    return np.full(len(polygon), sum(zs) / 3)
-                a, b, c = plane
-                return polygon[:, 0] * a + polygon[:, 1] * b + c
-
+            p0, p1, p2 = tri.vertex_points
+            vertices = np.array(
+                [(p0.x - ox, p0.y - oy), (p1.x - ox, p1.y - oy), (p2.x - ox, p2.y - oy)],
+                dtype=float,
+            )
+            zs = (p0.z, p1.z, p2.z)
             region = self._regions.get(tri.id)
-            region = vertices if region is None else np.asarray(region, dtype=float)
-            pieces.append((region, heights(region), 1.0))
-            for hole in self._hole_regions.get(tri.id, []):
-                hole = np.asarray(hole, dtype=float)
-                pieces.append((hole, heights(hole), -1.0))
+            holes = self._hole_regions.get(tri.id)
+            if region is None and not holes:
+                pieces.append((vertices, np.array(zs, dtype=float), 1.0))
+                continue
+            local_plane = _triangle_local_plane(
+                (
+                    (float(vertices[0, 0]), float(vertices[0, 1])),
+                    (float(vertices[1, 0]), float(vertices[1, 1])),
+                    (float(vertices[2, 0]), float(vertices[2, 1])),
+                ),
+                zs,
+                eps_sq,
+            )
+            mean_z = (zs[0] + zs[1] + zs[2]) / 3.0
+            if region is None:
+                pieces.append((vertices, np.array(zs, dtype=float), 1.0))
+            else:
+                region_arr = np.asarray(region, dtype=float)
+                if local_plane is None:
+                    h_reg = np.full(len(region_arr), mean_z)
+                else:
+                    px0, py0, pz0, a, b = local_plane
+                    h_reg = pz0 + (region_arr[:, 0] - px0) * a + (region_arr[:, 1] - py0) * b
+                pieces.append((region_arr, h_reg, 1.0))
+            if holes:
+                for hole in holes:
+                    hole_arr = np.asarray(hole, dtype=float)
+                    if local_plane is None:
+                        h_hole = np.full(len(hole_arr), mean_z)
+                    else:
+                        px0, py0, pz0, a, b = local_plane
+                        h_hole = pz0 + (hole_arr[:, 0] - px0) * a + (hole_arr[:, 1] - py0) * b
+                    pieces.append((hole_arr, h_hole, -1.0))
         return pieces
 
     @property
@@ -1246,10 +1863,12 @@ class TINEarthworkCalculator:
         """在任意平面位置取 (实测/前期地面高程, 设计/后期高程)。
 
         设计高程在前期三角网上按顶点设计高程线性插值——与 TIN 法对设计面的处理一致，
-        对统一高程和斜面是精确值。网外为 NaN；extrapolate=True 时按最近三角形平面外推。
+        对统一高程和斜面是精确值。网外为 NaN；extrapolate=True 时按最近测点最小二乘平面外推。
         """
         local = np.asarray(xy, dtype=float).reshape(-1, 2) - np.asarray(self._origin)
         natural, natural_key, compare, compare_key = self._surfaces()
+        if compare is natural:
+            return natural.sample_many(local, (natural_key, compare_key), extrapolate=extrapolate)
         sample = (lambda s, k: s.extrapolate(local, k)) if extrapolate else (lambda s, k: s.interpolate(local, k))
         return sample(natural, natural_key), sample(compare, compare_key)
 
@@ -1294,22 +1913,51 @@ def check_holes(boundary: Sequence[XY], holes: Sequence[Sequence[XY]]):
     calculator = TINEarthworkCalculator()
     calculator.set_boundary(list(boundary))
     calculator.set_holes(holes)
+    # 选取首个有限坐标作为局部原点，确保 CGCS2000 大坐标下边界与孔洞合法性检查不失真
+    for ring in (boundary, *holes):
+        for pt in ring:
+            x, y = float(pt[0]), float(pt[1])
+            if math.isfinite(x) and math.isfinite(y):
+                calculator._origin = (x, y)
+                break
+        else:
+            continue
+        break
     calculator._prepare_holes(calculator._prepare_boundary())
+
+
+def _coord_round_decimals(points_iter) -> int:
+    """CGCS2000 7~8 位大坐标下 float64 ULP 约 7.5e-9，改用 6 位小数（1 微米）避免零线端点断链。"""
+    max_abs = 0.0
+    for x, y in points_iter:
+        ax = abs(float(x))
+        ay = abs(float(y))
+        if ax > max_abs:
+            max_abs = ax
+        if ay > max_abs:
+            max_abs = ay
+    return 6 if max_abs > 1e4 else 8
 
 
 def extract_zero_contour_segments(result: CalculationResult) -> List[Tuple[XY, XY]]:
     """收集边界内所有零填挖线段（去重）。"""
+    raw: List[Tuple[XY, XY]] = [
+        (a, b)
+        for tri in result.triangles
+        if not tri.is_boundary
+        for a, b in tri.zero_segments
+    ]
+    if not raw:
+        return []
+    decimals = _coord_round_decimals(pt for seg in raw for pt in seg)
     segments: List[Tuple[XY, XY]] = []
     seen = set()
-    for tri in result.triangles:
-        if tri.is_boundary:
+    for a, b in raw:
+        key = tuple(sorted(((round(a[0], decimals), round(a[1], decimals)), (round(b[0], decimals), round(b[1], decimals)))))
+        if key[0] == key[1] or key in seen:
             continue
-        for a, b in tri.zero_segments:
-            key = tuple(sorted(((round(a[0], 8), round(a[1], 8)), (round(b[0], 8), round(b[1], 8)))))
-            if key[0] == key[1] or key in seen:
-                continue
-            seen.add(key)
-            segments.append((a, b))
+        seen.add(key)
+        segments.append((a, b))
     return segments
 
 
@@ -1320,14 +1968,19 @@ def chain_segments(
     if not segments:
         return []
 
+    decimals = _coord_round_decimals(pt for seg in segments for pt in seg)
+
     def rk(point: XY) -> XY:
-        return (round(float(point[0]), 8), round(float(point[1]), 8))
+        return (round(float(point[0]), decimals), round(float(point[1]), decimals))
 
     adj: Dict[XY, List[XY]] = {}
+    orig: Dict[XY, XY] = {}
     for start, end in segments:
         a, b = rk(start), rk(end)
         if a == b:
             continue
+        orig.setdefault(a, (float(start[0]), float(start[1])))
+        orig.setdefault(b, (float(end[0]), float(end[1])))
         adj.setdefault(a, []).append(b)
         adj.setdefault(b, []).append(a)
 
@@ -1352,11 +2005,12 @@ def chain_segments(
                 break
             visited.add(tuple(sorted((current, nxt))))
             path.append(nxt)
-        return path
+        return [orig[node] for node in path]
 
     polylines: List[List[XY]] = []
     endpoints = [node for node, nbrs in adj.items() if len(nbrs) == 1]
-    ordered_starts = endpoints + [node for node in adj if node not in endpoints]
+    endpoint_set = set(endpoints)
+    ordered_starts = endpoints + [node for node in adj if node not in endpoint_set]
     for node in ordered_starts:
         for nbr in adj.get(node, []):
             edge = tuple(sorted((node, nbr)))

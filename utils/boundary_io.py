@@ -1,17 +1,20 @@
 """现场采集的边界：读取带点号的边界点文件，以及把一串点号解析成边界顶点。"""
+import csv
 import fnmatch
 import math
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
+import numpy as np
 import pandas as pd
 
 from core.calculator import SurveyPoint
 from utils.data_handler import DataValidator
-from utils.dxf_io import read_text_with_encodings
+from utils.fileio import atomic_open_text, read_text_with_encodings
 
 XY = Tuple[float, float]
 
@@ -29,8 +32,13 @@ class BoundaryPoints:
 
 
 def _number(cell) -> Optional[float]:
-    if isinstance(cell, bool) or cell is None:
+    if isinstance(cell, (bool, np.bool_)) or cell is None:
         return None
+    if isinstance(cell, str):
+        text = cell.strip()
+        if not text or "_" in text:
+            return None
+        cell = text
     try:
         value = float(cell)
     except (TypeError, ValueError):
@@ -40,13 +48,15 @@ def _number(cell) -> Optional[float]:
 
 def _text(cell) -> str:
     """单元格的文字；Excel 里的整数值（12.0）写成 12。"""
-    if cell is None:
+    if cell is None or cell is pd.NA or cell is pd.NaT:
         return ""
-    if isinstance(cell, float):
-        if math.isnan(cell):
+    if isinstance(cell, (float, np.floating)):
+        if not math.isfinite(cell):
             return ""
-        if cell.is_integer():
-            return str(int(cell))
+        fval = float(cell)
+        if fval.is_integer():
+            return str(int(fval))
+        return str(fval)
     return str(cell).strip()
 
 
@@ -59,6 +69,11 @@ def _is_whole(cell) -> bool:
 
 
 def _split_fields(line: str) -> List[str]:
+    if "," in line and '"' in line and not any(sep in line for sep in ("，", ";", "；", "\t")):
+        try:
+            return [part.strip() for part in next(csv.reader([line]))]
+        except csv.Error:
+            pass
     for separator in (",", "，", ";", "；", "\t"):
         if separator in line:
             return [part.strip() for part in re.split(r"[,，;；\t]", line)]
@@ -67,7 +82,7 @@ def _split_fields(line: str) -> List[str]:
 
 def _rows_from_text(text: str) -> List[List[object]]:
     rows = []
-    for raw in text.splitlines():
+    for raw in text.lstrip("\ufeff").splitlines():
         line = raw.strip()
         if not line or line.startswith(("#", "*", "//")) or line.upper() in {"BEGIN", "END"}:
             continue
@@ -75,14 +90,15 @@ def _rows_from_text(text: str) -> List[List[object]]:
     return rows
 
 
-def _read_rows(filepath: str) -> List[List[object]]:
+def _read_rows(filepath: Union[str, bytes, os.PathLike]) -> List[List[object]]:
     """把文件读成一行行的单元格，不假定有表头。"""
-    suffix = Path(filepath).suffix.lower()
+    path = Path(os.fsdecode(filepath))
+    suffix = path.suffix.lower()
     if suffix in (".xlsx", ".xls"):
-        frame = pd.read_excel(filepath, header=None, dtype=object)
+        frame = pd.read_excel(path, header=None, dtype=object)
         rows = [[None if pd.isna(cell) else cell for cell in row] for row in frame.itertuples(index=False)]
     else:
-        rows = _rows_from_text(read_text_with_encodings(filepath))
+        rows = _rows_from_text(read_text_with_encodings(path))
     return [row for row in rows if any(_text(cell) for cell in row)]
 
 
@@ -119,7 +135,11 @@ def _columns_by_position(rows: Sequence[Sequence[object]]) -> Tuple[Optional[int
 
     def mostly_numeric(index: int) -> bool:
         cells = column(index)
-        return sum(_number(cell) is not None for cell in cells) >= 0.9 * len(cells)
+        non_empty = [cell for cell in cells if _text(cell)]
+        if not non_empty:
+            return False
+        numeric_count = sum(_number(cell) is not None for cell in non_empty)
+        return numeric_count >= 0.9 * len(non_empty) and numeric_count >= 0.5 * len(cells)
 
     if width >= 3 and not mostly_numeric(0):
         numeric = [index for index in range(1, width) if mostly_numeric(index)]
@@ -129,11 +149,20 @@ def _columns_by_position(rows: Sequence[Sequence[object]]) -> Tuple[Optional[int
     if width >= 3:
         first = column(0)
         whole_ids = all(_is_whole(cell) for cell in first) and len({_text(cell) for cell in first}) == len(first)
-        others_have_decimals = any(not _is_whole(cell) for index in (1, 2) for cell in column(index))
-        if whole_ids and (width >= 4 or others_have_decimals):
-            return 0, 1, 2
+        numeric_after_first = [index for index in range(1, width) if mostly_numeric(index)]
+        if whole_ids and len(numeric_after_first) >= 2:
+            x_idx, y_idx = numeric_after_first[0], numeric_after_first[1]
+            others_have_decimals = any(
+                not _is_whole(cell) for index in (x_idx, y_idx) for cell in column(index)
+            )
+            if width >= 4 or others_have_decimals or x_idx > 1:
+                return 0, x_idx, y_idx
     if width < 2:
         raise ValueError("文件列数不足，至少需要 X、Y 两列")
+    if not mostly_numeric(1):
+        numeric = [index for index in range(width) if mostly_numeric(index)]
+        if len(numeric) >= 2:
+            return None, numeric[0], numeric[1]
     return None, 0, 1
 
 
@@ -152,13 +181,14 @@ def _tidy(points: List[XY], ids: List[str]) -> Tuple[List[XY], List[str]]:
     return kept_points, kept_ids
 
 
-def read_boundary_points(filepath: str) -> BoundaryPoints:
+def read_boundary_points(filepath: Union[str, bytes, os.PathLike]) -> BoundaryPoints:
     """读取现场采集的边界点文件（Excel / CSV / TXT / CASS .dat），按文件顺序连成边界。
 
     带表头时按列名认 X、Y（规则与测点导入相同）；没有表头时按内容判断是
     “点号、X、Y(、高程)”还是“X、Y(、高程)”。CASS .dat 的东坐标作 X、北坐标作 Y，也与测点导入一致。
     """
-    return _boundary_from_rows(_read_rows(filepath), is_dat=Path(filepath).suffix.lower() == ".dat")
+    path = Path(os.fsdecode(filepath))
+    return _boundary_from_rows(_read_rows(path), is_dat=path.suffix.lower() == ".dat")
 
 
 def read_boundary_text(text: str) -> BoundaryPoints:
@@ -269,9 +299,14 @@ def _expand_range(token: str, index: _PointIndex) -> Optional[List[SurveyPoint]]
         found: List[SurveyPoint] = []
         missing: List[str] = []
         for number in range(start, end + (1 if end >= start else -1), 1 if end >= start else -1):
-            point = index.find(f"{prefix}{number}") or index.find(f"{prefix}{str(number).zfill(width)}")
+            raw_num = str(number)
+            padded_num = raw_num.zfill(width)
+            if padded_num != raw_num:
+                point = index.find(f"{prefix}{padded_num}") or index.find(f"{prefix}{raw_num}")
+            else:
+                point = index.find(f"{prefix}{raw_num}")
             if point is None:
-                missing.append(f"{prefix}{number}")
+                missing.append(f"{prefix}{raw_num}")
             else:
                 found.append(point)
         if missing:
@@ -288,7 +323,7 @@ def parse_point_sequence(text: str, points: Sequence[SurveyPoint]) -> List[Surve
     - “12-18”“B3~B9”是区间，按点号里的数字依次展开，也可以倒着写（18-12）
     - “B*”“边界?”是通配，匹配到的点按点号的自然顺序排列
     """
-    tokens = [token for token in re.split(r"[,，、;；\s]+", text.strip()) if token]
+    tokens = [token for token in re.split(r"[,，、;；\s]+", ("" if text is None else str(text)).strip()) if token]
     if not tokens:
         raise ValueError("请输入边界点的点号，如 5,6,7,12-18")
     index = _PointIndex(points)
@@ -329,7 +364,10 @@ def parse_point_sequence(text: str, points: Sequence[SurveyPoint]) -> List[Surve
 
 def find_point(token: str, points: Sequence[SurveyPoint]) -> Optional[SurveyPoint]:
     """按点号找一个测点（大小写、Excel 带出的“.0”不敏感）；没有返回 None，重复时报错。"""
-    return _PointIndex(points).find(token.strip())
+    cleaned = ("" if token is None else str(token)).strip()
+    if not cleaned:
+        return None
+    return _PointIndex(points).find(cleaned)
 
 
 def vertex_ids(ring: Sequence[XY], points: Sequence[SurveyPoint]) -> List[str]:
@@ -347,17 +385,29 @@ def boundary_table(ring: Sequence[XY], points: Sequence[SurveyPoint] = ()) -> Li
     """边界坐标表：序号、对应测点点号、X、Y、到下一点的边长（最后一行是回到起点的闭合边）。"""
     from core.boundary_check import edge_lengths
 
-    ids = vertex_ids(ring, points)
-    lengths = edge_lengths(ring)
+    validated: List[XY] = []
+    for index, (x, y) in enumerate(ring, 1):
+        fx, fy = _number(x), _number(y)
+        if fx is None or fy is None:
+            raise ValueError(f"边界第 {index} 个顶点坐标无效，必须是有限数值")
+        validated.append((fx, fy))
+    ids = vertex_ids(validated, points)
+    lengths = edge_lengths(validated)
     return [
-        [index, ids[index - 1], round(float(x), 4), round(float(y), 4), round(lengths[index - 1], 3)]
-        for index, (x, y) in enumerate(ring, 1)
+        [index, ids[index - 1], round(x, 4), round(y, 4), round(lengths[index - 1], 3)]
+        for index, (x, y) in enumerate(validated, 1)
     ]
 
 
-def write_boundary_csv(filepath: str, ring: Sequence[XY], points: Sequence[SurveyPoint] = ()) -> None:
+def write_boundary_csv(
+    filepath: Union[str, bytes, os.PathLike],
+    ring: Sequence[XY],
+    points: Sequence[SurveyPoint] = (),
+) -> None:
     """边界导出成 CSV（带表头，Excel 直接打开不乱码）；本程序“导入边界文件”可原样读回。"""
-    lines = [",".join(BOUNDARY_TABLE_HEADERS)]
-    for number, point_id, x, y, length in boundary_table(ring, points):
-        lines.append(f"{number},{point_id},{x!r},{y!r},{length!r}")
-    Path(filepath).write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
+    rows = boundary_table(ring, points)
+    with atomic_open_text(filepath, encoding="utf-8-sig", newline="", create_parents=False) as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(BOUNDARY_TABLE_HEADERS)
+        for number, point_id, x, y, length in rows:
+            writer.writerow([number, point_id, repr(x), repr(y), repr(length)])

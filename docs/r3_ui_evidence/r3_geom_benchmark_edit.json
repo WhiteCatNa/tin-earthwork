@@ -1,0 +1,324 @@
+{
+  "schema_version": "r3_geom_benchmark_edit_v1",
+  "evidence_type": "real_gui_boundary_edit_to_earthwork_calculation_closed_loop",
+  "dpi_environment": "xvfb 1440x900x24 -dpi 100 (default non-integer 1.041667x scaling)",
+  "benchmarks": [
+    {
+      "benchmark": "synthetic_flat_11x11_dh_plus_2m",
+      "design_elevation_m": 50.0,
+      "stages": [
+        {
+          "stage": "stage_A_initial_square",
+          "expected_boundary": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              0.0
+            ],
+            [
+              100.0,
+              100.0
+            ],
+            [
+              0.0,
+              100.0
+            ]
+          ],
+          "actual_boundary": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              0.0
+            ],
+            [
+              100.0,
+              100.0
+            ],
+            [
+              0.0,
+              100.0
+            ]
+          ],
+          "boundary_exact_match": true,
+          "expected_area_m2": 10000.0,
+          "actual_area_m2": 10000.0,
+          "area_error_m2": 0.0,
+          "expected_cut_m3": 20000.0,
+          "actual_cut_m3": 20000.0,
+          "cut_error_m3": 0.0,
+          "expected_fill_m3": 0.0,
+          "actual_fill_m3": 0.0,
+          "fill_error_m3": 0.0,
+          "actual_net_m3": 20000.0,
+          "net_error_m3": 0.0,
+          "triangle_count": 200,
+          "pass": true
+        },
+        {
+          "stage": "stage_B_after_drag_vertex",
+          "expected_boundary": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              0.0
+            ],
+            [
+              80.0,
+              80.0
+            ],
+            [
+              0.0,
+              100.0
+            ]
+          ],
+          "actual_boundary": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              0.0
+            ],
+            [
+              80.0,
+              80.0
+            ],
+            [
+              0.0,
+              100.0
+            ]
+          ],
+          "boundary_exact_match": true,
+          "expected_area_m2": 8000.0,
+          "actual_area_m2": 8000.0,
+          "area_error_m2": 0.0,
+          "expected_cut_m3": 16000.0,
+          "actual_cut_m3": 16000.0,
+          "cut_error_m3": 0.0,
+          "expected_fill_m3": 0.0,
+          "actual_fill_m3": 0.0,
+          "fill_error_m3": 0.0,
+          "actual_net_m3": 16000.0,
+          "net_error_m3": 0.0,
+          "triangle_count": 176,
+          "pass": true
+        },
+        {
+          "stage": "stage_C_after_delete_vertex",
+          "expected_boundary": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              80.0,
+              80.0
+            ],
+            [
+              0.0,
+              100.0
+            ]
+          ],
+          "actual_boundary": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              80.0,
+              80.0
+            ],
+            [
+              0.0,
+              100.0
+            ]
+          ],
+          "boundary_exact_match": true,
+          "expected_area_m2": 4000.0,
+          "actual_area_m2": 4000.0,
+          "area_error_m2": 0.0,
+          "expected_cut_m3": 8000.0,
+          "actual_cut_m3": 8000.0,
+          "cut_error_m3": 0.0,
+          "expected_fill_m3": 0.0,
+          "actual_fill_m3": 0.0,
+          "fill_error_m3": 0.0,
+          "actual_net_m3": 8000.0,
+          "net_error_m3": 0.0,
+          "triangle_count": 92,
+          "pass": true
+        }
+      ],
+      "all_pass": true
+    },
+    {
+      "benchmark": "synthetic_linear_slope_11x11_z_50_plus_0.02x",
+      "design_elevation_m": 50.0,
+      "stages": [
+        {
+          "stage": "stage_A_initial_square",
+          "expected_boundary": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              0.0
+            ],
+            [
+              100.0,
+              100.0
+            ],
+            [
+              0.0,
+              100.0
+            ]
+          ],
+          "actual_boundary": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              0.0
+            ],
+            [
+              100.0,
+              100.0
+            ],
+            [
+              0.0,
+              100.0
+            ]
+          ],
+          "boundary_exact_match": true,
+          "expected_area_m2": 10000.0,
+          "actual_area_m2": 10000.0,
+          "area_error_m2": 0.0,
+          "expected_cut_m3": 10000.0,
+          "actual_cut_m3": 10000.0,
+          "cut_error_m3": 0.0,
+          "expected_fill_m3": 0.0,
+          "actual_fill_m3": 0.0,
+          "fill_error_m3": 0.0,
+          "actual_net_m3": 10000.0,
+          "net_error_m3": 0.0,
+          "triangle_count": 200,
+          "pass": true
+        },
+        {
+          "stage": "stage_B_after_drag_vertex",
+          "expected_boundary": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              0.0
+            ],
+            [
+              80.0,
+              80.0
+            ],
+            [
+              0.0,
+              100.0
+            ]
+          ],
+          "actual_boundary": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              0.0
+            ],
+            [
+              80.0,
+              80.0
+            ],
+            [
+              0.0,
+              100.0
+            ]
+          ],
+          "boundary_exact_match": true,
+          "expected_area_m2": 8000.0,
+          "actual_area_m2": 8000.0,
+          "area_error_m2": 0.0,
+          "expected_cut_m3": 6933.333333333334,
+          "actual_cut_m3": 6933.333333333335,
+          "cut_error_m3": 9.094947017729282e-13,
+          "expected_fill_m3": 0.0,
+          "actual_fill_m3": 0.0,
+          "fill_error_m3": 0.0,
+          "actual_net_m3": 6933.333333333335,
+          "net_error_m3": 9.094947017729282e-13,
+          "triangle_count": 176,
+          "pass": true
+        },
+        {
+          "stage": "stage_C_after_delete_vertex",
+          "expected_boundary": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              80.0,
+              80.0
+            ],
+            [
+              0.0,
+              100.0
+            ]
+          ],
+          "actual_boundary": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              80.0,
+              80.0
+            ],
+            [
+              0.0,
+              100.0
+            ]
+          ],
+          "boundary_exact_match": true,
+          "expected_area_m2": 4000.0,
+          "actual_area_m2": 4000.0,
+          "area_error_m2": 0.0,
+          "expected_cut_m3": 2133.3333333333335,
+          "actual_cut_m3": 2133.333333333335,
+          "cut_error_m3": 1.3642420526593924e-12,
+          "expected_fill_m3": 0.0,
+          "actual_fill_m3": 0.0,
+          "fill_error_m3": 0.0,
+          "actual_net_m3": 2133.333333333335,
+          "net_error_m3": 1.3642420526593924e-12,
+          "triangle_count": 92,
+          "pass": true
+        }
+      ],
+      "all_pass": true
+    }
+  ],
+  "all_pass": true
+}

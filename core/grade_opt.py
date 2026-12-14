@@ -20,12 +20,21 @@ from typing import Callable, List, Optional, Tuple
 
 import numpy as np
 
-from core.balance import SoilFactors, _design_copy, balance_elevation, best_fit_plane, balance_plane
+from core.balance import (
+    SoilFactors,
+    _active_vertices,
+    _balance_elevation_on_copy,
+    _balance_plane_on_copy,
+    _best_fit_plane_on_copy,
+    _central_moments,
+    _design_copy,
+)
 from core.calculator import TINEarthworkCalculator
-from core.haul import HaulResult, run_haul, suggest_zone_size
+from core.haul import prepare_haul_grid, suggest_zone_size
 from core.surface import PlaneDesign
 
 MAX_EVALUATIONS = 160
+MAX_SLOPE_PERCENT = 50.0
 
 
 @dataclass
@@ -40,9 +49,18 @@ class CostRates:
     def validate(self) -> "CostRates":
         for name, value in (("挖方单价", self.cut), ("填方单价", self.fill), ("运输单价", self.haul),
                             ("外运单价", self.waste), ("借土单价", self.borrow)):
-            if not math.isfinite(value) or value < 0:
+            if isinstance(value, bool) or not isinstance(value, (int, float, np.floating, np.integer)):
+                raise ValueError(f"{name}不是有效数字")
+            num = float(value)
+            if not math.isfinite(num):
+                raise ValueError(f"{name}不是有效数字")
+            if num < 0:
                 raise ValueError(f"{name}不能为负数")
         return self
+
+    def total(self, cut: float, fill: float, work: float, waste: float, borrow: float) -> float:
+        return (self.cut * cut + self.fill * fill + self.haul * work / 1000.0
+                + self.waste * waste + self.borrow * borrow)
 
     def to_dict(self):
         return {"cut": self.cut, "fill": self.fill, "haul": self.haul, "waste": self.waste, "borrow": self.borrow}
@@ -61,8 +79,11 @@ class GradeOption:
 
     def cost_parts(self, rates: CostRates) -> List[Tuple[str, float]]:
         return [("挖方", rates.cut * self.cut), ("填方", rates.fill * self.fill),
-                ("场内运输", rates.haul * self.work / 1000), ("余土外运", rates.waste * self.waste),
+                ("场内运输", rates.haul * self.work / 1000.0), ("余土外运", rates.waste * self.waste),
                 ("借土", rates.borrow * self.borrow)]
+
+    def with_label(self, label: str) -> "GradeOption":
+        return GradeOption(label, self.plane, self.cut, self.fill, self.work, self.waste, self.borrow, self.cost)
 
 
 @dataclass
@@ -94,6 +115,26 @@ HEADERS = ["方案", "基准高程 H0", "X 坡度 %", "Y 坡度 %", "挖方 m³"
            "费用 元"]
 
 
+def _validate_slope_range(name: str, bounds: Tuple[float, float]) -> Tuple[float, float]:
+    if isinstance(bounds, (str, bytes)):
+        raise ValueError(f"{name}范围必须是包含下限与上限的二元组")
+    try:
+        low, high = bounds
+    except (TypeError, ValueError):
+        raise ValueError(f"{name}范围必须是包含下限与上限的二元组") from None
+    if isinstance(low, bool) or isinstance(high, bool):
+        raise ValueError(f"{name}范围必须是包含下限与上限的二元组")
+    try:
+        low, high = float(low), float(high)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name}范围必须是包含下限与上限的二元组") from None
+    if not (math.isfinite(low) and math.isfinite(high)) or low > high:
+        raise ValueError(f"{name}范围无效：下限应不大于上限")
+    if max(abs(low), abs(high)) > MAX_SLOPE_PERCENT:
+        raise ValueError(f"{name}范围超过 ±50%，请核对")
+    return low, high
+
+
 def optimize_grade(calculator: TINEarthworkCalculator, rates: Optional[CostRates] = None,
                    slope_x: Tuple[float, float] = (-2.0, 2.0), slope_y: Tuple[float, float] = (-2.0, 2.0),
                    zone_size: Optional[float] = None, factors: Optional[SoilFactors] = None,
@@ -103,58 +144,138 @@ def optimize_grade(calculator: TINEarthworkCalculator, rates: Optional[CostRates
 
     rates = (rates or CostRates()).validate()
     factors = (factors or SoilFactors()).validate()
-    for name, (low, high) in (("X 坡度", slope_x), ("Y 坡度", slope_y)):
-        if not (math.isfinite(low) and math.isfinite(high)) or low > high:
-            raise ValueError(f"{name}范围无效：下限应不大于上限")
-        if max(abs(low), abs(high)) > 50:
-            raise ValueError(f"{name}范围超过 ±50%，请核对")
+    sx_bounds = _validate_slope_range("X 坡度", slope_x)
+    sy_bounds = _validate_slope_range("Y 坡度", slope_y)
+    if zone_size is not None:
+        if isinstance(zone_size, bool):
+            raise ValueError("调配区边长必须大于 0")
+        try:
+            zone_size = float(zone_size)
+        except (TypeError, ValueError):
+            raise ValueError("调配区边长必须大于 0") from None
+        if not math.isfinite(zone_size) or zone_size <= 0:
+            raise ValueError("调配区边长必须大于 0")
+
     copy = _design_copy(calculator)
-    zone_size = float(zone_size) if zone_size else suggest_zone_size(copy)
-    balanced_flat = balance_elevation(calculator, factors)
-    fitted = best_fit_plane(calculator, factors).plane
+    if zone_size is None:
+        zone_size = suggest_zone_size(copy)
+    balanced_flat = _balance_elevation_on_copy(copy, factors)
+    try:
+        fitted = _best_fit_plane_on_copy(copy, factors).plane
+    except ValueError as exc:
+        if "过于狭长" not in str(exc):
+            raise
+        # 狭长廊道 2D 最小二乘矩阵奇异时，退回形心水平基准并在坡度约束内继续优化
+        area, xc, yc, _, _, _, _, _, _ = _central_moments(copy.computed_pieces())
+        ox, oy = copy.origin
+        if math.isfinite(area) and area > 0 and math.isfinite(xc) and math.isfinite(yc):
+            x0, y0 = round(float(xc + ox), 3), round(float(yc + oy), 3)
+        else:
+            verts = _active_vertices(copy)
+            x0 = round(sum(p.x for p in verts) / len(verts), 3)
+            y0 = round(sum(p.y for p in verts) / len(verts), 3)
+        fitted = PlaneDesign(x0, y0, balanced_flat.elevation, 0.0, 0.0)
+
     x0, y0 = fitted.x0, fitted.y0
-    clipped = PlaneDesign(x0, y0, fitted.h0, float(np.clip(fitted.slope_x, *slope_x)),
-                          float(np.clip(fitted.slope_y, *slope_y)))
-    clipped = balance_plane(calculator, clipped, factors).plane
-    zs = np.array([p.z for p in copy.points])
-    span = max(float(zs.max() - zs.min()), 1.0)
+    clipped = PlaneDesign(x0, y0, fitted.h0, float(np.clip(fitted.slope_x, *sx_bounds)),
+                          float(np.clip(fitted.slope_y, *sy_bounds)))
+    clipped = _balance_plane_on_copy(copy, clipped, factors).plane
+
+    # 仅按参与计算的边界内顶点确定高程跨度与最大倾斜幅值，并预裁剪调配网格供所有评估复用
+    active_verts = _active_vertices(copy)
+    zs = np.array([p.z for p in active_verts], dtype=float)
+    xs = np.array([p.x - x0 for p in active_verts], dtype=float)
+    ys = np.array([p.y - y0 for p in active_verts], dtype=float)
+    z_min, z_max = float(zs.min()), float(zs.max())
+    span = max(z_max - z_min, 1.0)
+    dx_max = float(np.max(np.abs(xs))) if len(xs) else 0.0
+    dy_max = float(np.max(np.abs(ys))) if len(ys) else 0.0
+    tilt_span = (
+        max(abs(sx_bounds[0]), abs(sx_bounds[1])) * dx_max
+        + max(abs(sy_bounds[0]), abs(sy_bounds[1])) * dy_max
+    ) / 100.0
+    h_margin = max(span, tilt_span, 1.0)
+
+    haul_grid = prepare_haul_grid(copy, zone_size)
+    compact = float(factors.compact)
     count = [0]
 
-    def evaluate(h0: float, sx: float, sy: float) -> Tuple[float, HaulResult]:
-        copy.set_design_plane(PlaneDesign(x0, y0, h0, sx, sy))
-        haul = run_haul(copy, zone_size, factors.compact)
+    def evaluate(h0: float, sx: float, sy: float, label: str = "") -> GradeOption:
+        plane = PlaneDesign(x0, y0, float(h0), float(sx), float(sy))
+        haul = haul_grid.solve_plane(plane, compact)
         cut = sum(z.cut for z in haul.zones)
         fill = sum(z.fill for z in haul.zones)
-        cost = (rates.cut * cut + rates.fill * fill + rates.haul * haul.work / 1000 + rates.waste * haul.waste
-                + rates.borrow * haul.borrow)
+        cost = rates.total(cut, fill, haul.work, haul.waste, haul.borrow)
         count[0] += 1
         if progress is not None:
             progress(count[0])
-        return cost, haul
-
-    def option(label: str, plane: PlaneDesign) -> GradeOption:
-        cost, haul = evaluate(plane.h0, plane.slope_x, plane.slope_y)
-        return GradeOption(label, PlaneDesign(x0, y0, plane.h0, plane.slope_x, plane.slope_y),
-                           sum(z.cut for z in haul.zones), sum(z.fill for z in haul.zones), haul.work,
-                           haul.waste, haul.borrow, cost)
+        return GradeOption(label, plane, cut, fill, haul.work, haul.waste, haul.borrow, cost)
 
     # 水平面的基准点换到同一个 (X0, Y0)，高程不变
     flat = PlaneDesign(x0, y0, balanced_flat.elevation, 0.0, 0.0)
-    flat_ok = slope_x[0] <= 0.0 <= slope_x[1] and slope_y[0] <= 0.0 <= slope_y[1]
-    baselines = [option("挖填平衡水平面" if flat_ok else "挖填平衡水平面（超出坡度范围，仅供对照）", flat),
-                 option("最小二乘斜面（挖填平衡）", clipped)]
+    flat_ok = sx_bounds[0] <= 0.0 <= sx_bounds[1] and sy_bounds[0] <= 0.0 <= sy_bounds[1]
+    baselines = [
+        evaluate(flat.h0, flat.slope_x, flat.slope_y,
+                 "挖填平衡水平面" if flat_ok else "挖填平衡水平面（超出坡度范围，仅供对照）"),
+        evaluate(clipped.h0, clipped.slope_x, clipped.slope_y, "最小二乘斜面（挖填平衡）"),
+    ]
     feasible = [b for b, ok in zip(baselines, (flat_ok, True)) if ok]
     start = min(feasible, key=lambda b: b.cost)
 
-    bounds = [(float(zs.min()) - span, float(zs.max()) + span), tuple(slope_x), tuple(slope_y)]
-    found = minimize(lambda v: evaluate(*v)[0], np.array([start.plane.h0, start.plane.slope_x, start.plane.slope_y]),
-                     method="Powell", bounds=bounds,
-                     options={"maxfev": MAX_EVALUATIONS, "xtol": 1e-3, "ftol": 1e-6})
-    best = option("费用最小斜面", PlaneDesign(x0, y0, float(found.x[0]), float(found.x[1]), float(found.x[2])))
-    if start.cost < best.cost:        # 优化结果不应比可行的起点差
-        best = GradeOption("费用最小斜面", start.plane, start.cut, start.fill, start.work, start.waste, start.borrow,
-                           start.cost)
-    return GradeResult(rates, tuple(slope_x), tuple(slope_y), zone_size, best, baselines, count[0])
+    h0_bounds = (min(z_min - h_margin, start.plane.h0 - h_margin),
+                 max(z_max + h_margin, start.plane.h0 + h_margin))
+    full_bounds = (h0_bounds, sx_bounds, sy_bounds)
+    full_start = (start.plane.h0, start.plane.slope_x, start.plane.slope_y)
+    # 仅对上下界严格不同的自由维度优化，避免固定坡度（low == high）导致 Powell 退化
+    free_idx = [i for i, (low, high) in enumerate(full_bounds) if low < high]
+
+    def unpack(u: np.ndarray) -> Tuple[float, float, float]:
+        arr = np.atleast_1d(np.asarray(u, dtype=float))
+        vals = [low for low, _ in full_bounds]
+        for pos, idx in enumerate(free_idx):
+            low, high = full_bounds[idx]
+            vals[idx] = float(np.clip(arr[pos], low, high))
+        return vals[0], vals[1], vals[2]
+
+    best_seen = start
+
+    def objective(u: np.ndarray) -> float:
+        nonlocal best_seen
+        if not np.all(np.isfinite(u)):
+            return math.inf
+        try:
+            cand = evaluate(*unpack(u))
+        except ValueError:
+            return math.inf
+        if math.isfinite(cand.cost) and cand.cost < best_seen.cost:
+            best_seen = cand
+        return cand.cost if math.isfinite(cand.cost) else math.inf
+
+    # 总费用非负，若起点费用已为 0（如零单价或全平场精确拟合）则已达全局最优，无需继续搜索
+    if free_idx and best_seen.cost > 0.0:
+        u0 = np.array([
+            float(np.clip(full_start[i], full_bounds[i][0], full_bounds[i][1]))
+            for i in free_idx
+        ], dtype=float)
+        active_bounds = [full_bounds[i] for i in free_idx]
+        try:
+            found = minimize(objective, u0, method="Powell", bounds=active_bounds,
+                             options={"maxfev": max(int(MAX_EVALUATIONS), 1), "xtol": 1e-3, "ftol": 1e-6})
+        except (ValueError, RuntimeError):
+            found = None
+        if found is not None and found.x is not None and np.all(np.isfinite(found.x)):
+            fx = unpack(np.asarray(found.x, dtype=float))
+            bp = best_seen.plane
+            if max(abs(fx[0] - bp.h0), abs(fx[1] - bp.slope_x), abs(fx[2] - bp.slope_y)) > 1e-12:
+                try:
+                    cand = evaluate(*fx)
+                except ValueError:
+                    cand = None
+                if cand is not None and math.isfinite(cand.cost) and cand.cost < best_seen.cost:
+                    best_seen = cand
+
+    best = best_seen.with_label("费用最小斜面")
+    return GradeResult(rates, sx_bounds, sy_bounds, zone_size, best, baselines, count[0])
 
 
 def summary_text(result: GradeResult) -> str:

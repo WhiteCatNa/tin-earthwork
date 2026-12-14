@@ -4,24 +4,45 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/cpp/build"
 APP_NAME="TIN土方工作站.app"
-APP_DIR="$ROOT_DIR/dist/$APP_NAME"
-CONTENTS_DIR="$APP_DIR/Contents"
+DIST_DIR="$ROOT_DIR/dist"
+APP_DIR="$DIST_DIR/$APP_NAME"
+STAGE_APP="$DIST_DIR/.${APP_NAME}.staging.$$"
+CONTENTS_DIR="$STAGE_APP/Contents"
 
-echo "[1/4] Configuring and building Release desktop workstation & CLI..."
+cleanup_stage() {
+    if [[ -d "$STAGE_APP" ]]; then
+        rm -rf "$STAGE_APP"
+    fi
+}
+trap cleanup_stage EXIT
+
+APP_VERSION="$(sed -n 's/.*TIN_CASS_VERSION_STR[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
+    "$ROOT_DIR/cpp/src/core/version.hpp" 2>/dev/null | head -n 1 || true)"
+if [[ -z "$APP_VERSION" ]]; then
+    APP_VERSION="11.0.0"
+fi
+JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+
+echo "[1/4] Configuring and building Release desktop workstation & CLI (v${APP_VERSION}, -j${JOBS})..."
 cmake -S "$ROOT_DIR/cpp" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release
-cmake --build "$BUILD_DIR" -j8 --target tin_earthwork_cass tin_earthwork_cli
+cmake --build "$BUILD_DIR" "-j${JOBS}" --target tin_earthwork_cass tin_earthwork_cli
 
-echo "[2/4] Assembling macOS Application Bundle: $APP_DIR"
-rm -rf "$APP_DIR"
+echo "[2/4] Staging macOS Application Bundle: $APP_DIR"
+mkdir -p "$DIST_DIR"
+rm -rf "$STAGE_APP"
 mkdir -p "$CONTENTS_DIR/MacOS" "$CONTENTS_DIR/Resources"
 
 cp "$BUILD_DIR/tin_earthwork_cass" "$CONTENTS_DIR/MacOS/tin_earthwork_cass"
 cp "$BUILD_DIR/tin_earthwork_cli" "$CONTENTS_DIR/MacOS/tin_earthwork_cli"
 chmod +x "$CONTENTS_DIR/MacOS/tin_earthwork_cass" "$CONTENTS_DIR/MacOS/tin_earthwork_cli"
 
-cp "$ROOT_DIR/test_data_1000.xlsx" "$CONTENTS_DIR/Resources/test_data_1000.xlsx"
+if [[ -f "$ROOT_DIR/test_data_1000.xlsx" ]]; then
+    cp "$ROOT_DIR/test_data_1000.xlsx" "$CONTENTS_DIR/Resources/test_data_1000.xlsx"
+else
+    echo "  [WARN] Optional demo dataset $ROOT_DIR/test_data_1000.xlsx not found; skipping."
+fi
 
-cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
+cat > "$CONTENTS_DIR/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -41,19 +62,29 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>11.0.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>11.0.0</string>
+    <string>${APP_VERSION}</string>
     <key>LSMinimumSystemVersion</key>
     <string>12.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 安徽铁建工程有限公司</string>
 </dict>
 </plist>
 EOF
 
-echo "[3/4] Checking plist validity and binary architecture..."
+echo "[3/4] Checking plist validity, ad-hoc signing, and swapping bundle atomically..."
 plutil -lint "$CONTENTS_DIR/Info.plist"
+if command -v codesign >/dev/null 2>&1; then
+    codesign --force --deep --sign - "$STAGE_APP"
+fi
 file "$CONTENTS_DIR/MacOS/tin_earthwork_cass"
+
+rm -rf "$APP_DIR"
+mv "$STAGE_APP" "$APP_DIR"
 
 echo "[4/4] Done! Double-click or run: open \"$APP_DIR\""

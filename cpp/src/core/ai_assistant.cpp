@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <initializer_list>
 #include <iomanip>
 #include <sstream>
 
@@ -39,18 +40,31 @@ bool contains_any(const std::string& hay, std::initializer_list<const char*> nee
     return false;
 }
 
+std::string truncate_utf8_preview(const std::string& s, size_t max_bytes) {
+    if (s.size() <= max_bytes) return s;
+    size_t cut = max_bytes;
+    while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0U) == 0x80U) {
+        --cut;
+    }
+    return s.substr(0, cut) + "...";
+}
+
 std::vector<double> extract_numbers(const std::string& s) {
     std::vector<double> nums;
     size_t i = 0;
     while (i < s.size()) {
         unsigned char c = static_cast<unsigned char>(s[i]);
-        bool start_num = std::isdigit(c) ||
+        bool leading_dot = (c == '.' && i + 1 < s.size() &&
+                            std::isdigit(static_cast<unsigned char>(s[i + 1])) &&
+                            (i == 0 || (!std::isdigit(static_cast<unsigned char>(s[i - 1])) && s[i - 1] != '.')));
+        bool start_num = std::isdigit(c) || leading_dot ||
                          ((c == '-' || c == '+') && i + 1 < s.size() &&
-                          (std::isdigit(static_cast<unsigned char>(s[i + 1])) || s[i + 1] == '.'));
+                          (std::isdigit(static_cast<unsigned char>(s[i + 1])) ||
+                           (s[i + 1] == '.' && i + 2 < s.size() &&
+                            std::isdigit(static_cast<unsigned char>(s[i + 2])))));
         if (start_num) {
-            // 避免把 "3D" / "2D" 当作业务参数
             size_t end = i + 1;
-            bool has_dot = false;
+            bool has_dot = (c == '.');
             while (end < s.size()) {
                 unsigned char ec = static_cast<unsigned char>(s[end]);
                 if (std::isdigit(ec)) {
@@ -62,12 +76,19 @@ std::vector<double> extract_numbers(const std::string& s) {
                     break;
                 }
             }
-            if (end < s.size() && (s[end] == 'd' || s[end] == 'D')) {
+            // 仅忽略 "2D" / "3D" 视图词，避免误伤 "10d" / "10days" 等工期参数
+            std::string tok = s.substr(i, end - i);
+            if ((tok == "2" || tok == "3") && end < s.size() &&
+                (s[end] == 'd' || s[end] == 'D') &&
+                (end + 1 == s.size() || !std::isalpha(static_cast<unsigned char>(s[end + 1])))) {
                 i = end + 1;
                 continue;
             }
             try {
-                nums.push_back(std::stod(s.substr(i, end - i)));
+                double val = std::stod(tok);
+                if (std::isfinite(val)) {
+                    nums.push_back(val);
+                }
             } catch (...) {}
             i = end;
         } else {
@@ -75,6 +96,26 @@ std::vector<double> extract_numbers(const std::string& s) {
         }
     }
     return nums;
+}
+
+double boundary_ring_abs_area(const std::vector<XY>& ring, bool& has_non_finite) {
+    has_non_finite = false;
+    if (ring.size() < 3) return 0.0;
+    for (const auto& p : ring) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y)) {
+            has_non_finite = true;
+            return 0.0;
+        }
+    }
+    const double ox = ring[0].x;
+    const double oy = ring[0].y;
+    double area2 = 0.0;
+    for (size_t i = 0; i < ring.size(); ++i) {
+        const auto& a = ring[i];
+        const auto& b = ring[(i + 1) % ring.size()];
+        area2 += (a.x - ox) * (b.y - oy) - (b.x - ox) * (a.y - oy);
+    }
+    return std::abs(area2) * 0.5;
 }
 
 } // namespace
@@ -405,15 +446,19 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         return out;
     }
     if (up.rfind("H=", 0) == 0 || up.rfind("Z=", 0) == 0) {
+        std::string arg = trim_str(cmd.substr(2));
         try {
-            out.param1 = std::stod(cmd.substr(2));
-            out.has_param1 = true;
-            out.action = AssistantAction::SetElevation;
-            return out;
-        } catch (...) {
-            out.reply = "参数格式错误，示例: H=50.5";
-            return out;
-        }
+            size_t pos = 0;
+            double v = std::stod(arg, &pos);
+            if (pos == arg.size() && std::isfinite(v)) {
+                out.param1 = v;
+                out.has_param1 = true;
+                out.action = AssistantAction::SetElevation;
+                return out;
+            }
+        } catch (...) {}
+        out.reply = "参数格式错误，示例: H=50.5";
+        return out;
     }
 
     // 2. 中英双语自然语言工程意图解析 + 参数抽取
@@ -474,10 +519,15 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.reply = "AI助手: 将多级台阶设计标高写入当前工程分区设计面";
         return out;
     }
-    if (contains_any(lo, {"多级台阶", "坡向台阶", "三级台阶", "四级台阶", "multi bench", "multibench", "dp terrace"})) {
+    if (contains_any(lo, {"多级台阶", "坡向台阶", "三级台阶", "四级台阶", "multi bench", "multibench", "dp terrace"}) ||
+        (lo.find("级台阶") != std::string::npos && !contains_any(lo, {"双级台阶", "两级台阶"}))) {
         out.action = AssistantAction::OptimizeMultiBench;
         if (!nums.empty()) {
-            out.count_param = std::clamp(static_cast<int>(std::lround(nums[0])), 2, 4);
+            out.count_param = static_cast<int>(std::lround(std::clamp(nums[0], 2.0, 4.0)));
+        } else if (lo.find("四级") != std::string::npos) {
+            out.count_param = 4;
+        } else if (lo.find("二级") != std::string::npos) {
+            out.count_param = 2;
         } else {
             out.count_param = 3;
         }
@@ -507,9 +557,23 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.reply = "AI助手: 导出工程量清单报价表 (BOQ CSV)";
         return out;
     }
+    if (contains_any(lo, {"导出论文矢量图", "导出矢量图", "导出svg", "export svg", "publication svg"})) {
+        out.action = AssistantAction::ExportPublicationSvg;
+        out.reply = "AI助手: 导出论文出版级矢量图 (SVG 1.1)";
+        return out;
+    }
     if (contains_any(lo, {"geojson", "矢量", "gis"})) {
         out.action = AssistantAction::ExportGeoJson;
         out.reply = "AI助手: 导出 RFC-7946 GeoJSON 矢量成果";
+        return out;
+    }
+    if (contains_any(lo, {"导出管沟", "export trench"})) {
+        out.action = AssistantAction::ExportTrenchCsv;
+        return out;
+    }
+    if (contains_any(lo, {"管沟", "排水沟开挖", "电缆沟", "pipe trench", "trench"})) {
+        out.action = AssistantAction::RunTrench;
+        out.reply = "AI助手: 执行市政管沟开挖/回填/超深支护计算";
         return out;
     }
     if (contains_any(lo, {"积水", "排水", "drainage", "ponding"})) {
@@ -521,10 +585,14 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.reply = "AI助手: 执行场地排水坡度与积水风险检查";
         return out;
     }
+    if (contains_any(lo, {"导出补测", "补测点csv", "export survey"})) {
+        out.action = AssistantAction::ExportSurveyRecCsv;
+        return out;
+    }
     if (contains_any(lo, {"补测", "不确定度", "置信区间", "误差分布", "uncertainty", "recommend", "survey point"})) {
         out.action = AssistantAction::RunUncertainty;
         if (!nums.empty()) {
-            out.count_param = std::clamp(static_cast<int>(std::lround(nums.back())), 1, 50);
+            out.count_param = static_cast<int>(std::lround(std::clamp(nums.back(), 1.0, 50.0)));
         }
         out.reply = "AI助手: 执行不确定度评定与自适应补测点推荐";
         return out;
@@ -553,15 +621,6 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.reply = "AI助手: 求解挖填零平衡设计标高 H0";
         return out;
     }
-    if (contains_any(lo, {"导出管沟", "export trench"})) {
-        out.action = AssistantAction::ExportTrenchCsv;
-        return out;
-    }
-    if (contains_any(lo, {"管沟", "排水沟开挖", "电缆沟", "pipe trench", "trench"})) {
-        out.action = AssistantAction::RunTrench;
-        out.reply = "AI助手: 执行市政管沟开挖/回填/超深支护计算";
-        return out;
-    }
     if (contains_any(lo, {"进度结算", "两期进度", "超挖", "进度审计", "progress audit", "over-excavation"})) {
         out.action = AssistantAction::RunProgressAudit;
         out.reply = "AI助手: 执行两期实测地形动态进度结算与超挖审计";
@@ -584,11 +643,6 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
     }
     if (contains_any(lo, {"导出分期", "export phasing"})) {
         out.action = AssistantAction::ExportPhasingCsv;
-        return out;
-    }
-    if (contains_any(lo, {"导出论文矢量图", "导出矢量图", "导出svg", "export svg", "publication svg"})) {
-        out.action = AssistantAction::ExportPublicationSvg;
-        out.reply = "AI助手: 导出论文出版级矢量图 (SVG 1.1)";
         return out;
     }
     if (contains_any(lo, {"洪水", "淹没", "内涝", "flood", "inundation"})) {
@@ -614,6 +668,15 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
     if (contains_any(lo, {"廊道", "道路", "管线", "路基", "纵坡", "质量曲线", "corridor", "alignment", "mass haul"})) {
         out.action = AssistantAction::RunCorridor;
         out.reply = "AI助手: 执行线性廊道土方计算与纵断面坡度优化";
+        return out;
+    }
+    if (contains_any(lo, {"导出放样", "export stakeout"})) {
+        out.action = AssistantAction::ExportStakeoutCsv;
+        return out;
+    }
+    if (contains_any(lo, {"放样", "桩号表", "stakeout"})) {
+        out.action = AssistantAction::RunStakeout;
+        out.reply = "AI助手: 生成施工放样坐标与高差指令清单";
         return out;
     }
     if (contains_any(lo, {"平行断面", "横断面", "断面法", "桩号", "cross section", "sections"})) {
@@ -651,33 +714,29 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.reply = "AI助手: 执行建筑场坪放坡与零平衡正负零优化";
         return out;
     }
-    if (contains_any(lo, {"导出放样", "export stakeout"})) {
-        out.action = AssistantAction::ExportStakeoutCsv;
-        return out;
-    }
-    if (contains_any(lo, {"放样", "桩号表", "stakeout"})) {
-        out.action = AssistantAction::RunStakeout;
-        out.reply = "AI助手: 生成施工放样坐标与高差指令清单";
-        return out;
-    }
     if (contains_any(lo, {"四参数", "坐标配准", "坐标转换", "helmert", "4-param"})) {
         out.action = AssistantAction::RunHelmert;
         out.reply = "AI助手: 执行大地测量 Helmert 四参数最小二乘配准";
         return out;
     }
+    if (contains_any(lo, {"稳定", "安全系数", "滑坡", "bishop", "stability"})) {
+        out.action = AssistantAction::RunSlopeStability;
+        return out;
+    }
     if (contains_any(lo, {"放坡", "边坡", "坡脚", "坡顶", "slope grading", "daylight"})) {
         out.action = AssistantAction::ComputeSlope;
+        auto clamp_slope = [](double v) { return std::clamp(std::abs(v), 0.05, 50.0); };
         // 识别如 "1:1.2 1:1.5" 或 "1.2 1.5"
         if (nums.size() >= 4 && std::abs(nums[0] - 1.0) < 1e-6 && std::abs(nums[2] - 1.0) < 1e-6) {
-            out.param1 = nums[1];
-            out.param2 = nums[3];
+            out.param1 = clamp_slope(nums[1]);
+            out.param2 = clamp_slope(nums[3]);
             out.has_param1 = out.has_param2 = true;
         } else if (nums.size() >= 2) {
-            out.param1 = nums[0];
-            out.param2 = nums[1];
+            out.param1 = clamp_slope(nums[0]);
+            out.param2 = clamp_slope(nums[1]);
             out.has_param1 = out.has_param2 = true;
         } else if (nums.size() == 1) {
-            out.param1 = out.param2 = nums[0];
+            out.param1 = out.param2 = clamp_slope(nums[0]);
             out.has_param1 = out.has_param2 = true;
         }
         return out;
@@ -726,6 +785,11 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::ToggleGrid;
         return out;
     }
+    if (contains_any(lo, {"排洪", "洪峰", "暴雨", "涵洞", "明沟", "stormwater", "culvert"})) {
+        out.action = AssistantAction::RunStormwater;
+        out.reply = "AI助手: 执行流域汇水排洪与涵洞水力设计 (Rational + Manning)";
+        return out;
+    }
     if (contains_any(lo, {"径流", "汇水", "水流", "runoff", "watershed"})) {
         out.action = AssistantAction::RunRunoff;
         return out;
@@ -746,17 +810,16 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::RunGeoStrata;
         return out;
     }
-    if (contains_any(lo, {"稳定", "安全系数", "滑坡", "bishop", "stability"})) {
-        out.action = AssistantAction::RunSlopeStability;
+    if (contains_any(lo, {"导入landxml", "import landxml"})) {
+        out.action = AssistantAction::ImportLandXml;
+        return out;
+    }
+    if (contains_any(lo, {"导入dem", "import dem", "import asc"})) {
+        out.action = AssistantAction::ImportDemAsc;
         return out;
     }
     if (contains_any(lo, {"landxml", "导出xml"})) {
         out.action = AssistantAction::ExportLandXml;
-        return out;
-    }
-    if (contains_any(lo, {"汇水", "排洪", "洪峰", "暴雨", "涵洞", "明沟", "stormwater", "culvert", "watershed"})) {
-        out.action = AssistantAction::RunStormwater;
-        out.reply = "AI助手: 执行流域汇水排洪与涵洞水力设计 (Rational + Manning)";
         return out;
     }
     if (contains_any(lo, {"碳排", "借弃土", "绿色施工", "油耗", "co2", "carbon", "borrow spoil"})) {
@@ -772,24 +835,12 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         out.action = AssistantAction::ExportDemAsc;
         return out;
     }
-    if (contains_any(lo, {"导入landxml", "import landxml"})) {
-        out.action = AssistantAction::ImportLandXml;
-        return out;
-    }
-    if (contains_any(lo, {"导入dem", "import dem", "import asc"})) {
-        out.action = AssistantAction::ImportDemAsc;
-        return out;
-    }
     if (contains_any(lo, {"等高线", "contour"})) {
         out.action = AssistantAction::ToggleContours;
         return out;
     }
     if (contains_any(lo, {"html", "决策报告", "智能报告", "export report"})) {
         out.action = AssistantAction::ExportHtmlReport;
-        return out;
-    }
-    if (contains_any(lo, {"导出补测", "补测点csv", "export survey"})) {
-        out.action = AssistantAction::ExportSurveyRecCsv;
         return out;
     }
     if (contains_any(lo, {"导出dxf", "输出dxf", "export dxf", "save dxf"})) {
@@ -815,13 +866,14 @@ AssistantIntent parse_engineering_intent(const std::string& raw_input) {
         return out;
     }
 
-    out.reply = "未能识别指令 \"" + cmd + "\"，输入 HELP 查看命令清单，或尝试中文如“优化总费用”、“检查异常点”、“把标高设为50.5”。";
+    out.reply = "未能识别指令 \"" + truncate_utf8_preview(cmd, 120) +
+                "\"，输入 HELP 查看命令清单，或尝试中文如“优化总费用”、“检查异常点”、“把标高设为50.5”。";
     return out;
 }
 
 std::vector<std::string> suggest_command_completions(const std::string& prefix) {
     static const char* kCommands[] = {
-        "AI", "AIOPT", "ANOMALY", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH", "BISHOP", "BOREHOLE", "BOXQUERY",
+        "AI", "AIOPT", "ANOMALY", "APPLY_BENCH", "AREA", "AUTOB", "BALANCE", "BALPLANE", "BENCH", "BISHOP", "BOREHOLE", "BOXQUERY",
         "CALC", "CARBON", "CLEAN", "CLEAR", "CLRBND", "CONTOUR", "CORRIDOR", "DARK", "DAT",
         "DIAG", "DIST", "DRAIN", "DXF", "EXP_AIDXF", "EXP_BOQ", "EXP_DEM", "EXP_GEOJSON", "EXP_GLB", "EXP_PHASING", "EXP_REC", "EXP_STAKEOUT", "EXP_SVG", "EXP_TRENCH", "FITPLANE", "FLEET", "FLOOD", "GEOJSON", "GEOSTRATA", "GLB", "GRID", "H0", "HAUL",
         "HELP", "HELMERT", "HTMLRPT", "IMPORT_DEM", "IMPORT_LANDXML", "LANDXML", "LIGHT", "LOS", "MEASURE", "MULTIBENCH", "OBJ", "OPT", "OUTLINE", "PAD", "PARETO", "PHASING", "PIT", "PROFILE", "PROGRESS",
@@ -846,7 +898,7 @@ DiagnosisSummary generate_site_diagnosis(
     const GradeOptimizationResult* grade_opt,
     const UncertaintyReport* uncertainty) {
     DiagnosisSummary out;
-    out.health_score = health ? health->health_score : 100;
+    out.health_score = health ? std::clamp(health->health_score, 0, 100) : 100;
 
     if (project.points.size() < 3) {
         out.items.push_back({1, "缺少实测地形数据", "请先导入高程测点 (.xlsx / .csv / .dat) 或打开示范工程。"});
@@ -858,59 +910,109 @@ DiagnosisSummary generate_site_diagnosis(
         if (health->anomalies.empty()) {
             out.items.push_back({0, "测点空间连续性良好", "未检出高程突刺、深坑或孤立坐标飞点。"});
         } else {
+            const auto& first_a = health->anomalies.front();
+            std::string pt_label = first_a.point_id.empty()
+                                       ? ("#" + std::to_string(first_a.point_index))
+                                       : first_a.point_id;
             std::ostringstream os;
             os << "检出 " << health->anomalies.size() << " 个疑似异常测点，首条: "
-               << health->anomalies.front().point_id << " (" << health->anomalies.front().reason << ")。";
+               << pt_label << " (" << first_a.reason << ")。";
             out.items.push_back({1, "存在疑似测量粗差", os.str()});
         }
     }
 
     if (project.boundary.size() < 3) {
         out.items.push_back({2, "建议设置计算边界", "当前按测点凸包计算；若场地边界呈凹形或有红线要求，建议执行 OUTLINE 或手绘边界。"});
+    } else {
+        bool bnd_non_finite = false;
+        double bnd_area = boundary_ring_abs_area(project.boundary, bnd_non_finite);
+        if (bnd_non_finite || bnd_area <= 1e-6) {
+            out.items.push_back({1, "计算边界退化为零面积",
+                                 "当前边界多边形面积接近 0 或包含非法坐标，请重新绘制边界或执行 OUTLINE 自动提取外轮廓。"});
+        }
     }
 
     if (calc_res) {
-        double vol_sum = calc_res->total_cut + calc_res->total_fill;
-        if (vol_sum > 1e-6) {
-            double imbal = std::abs(calc_res->net_volume) / vol_sum * 100.0;
-            std::ostringstream os;
-            os << std::fixed << std::setprecision(1)
-               << "挖方 " << calc_res->total_cut << " m³，填方 " << calc_res->total_fill
-               << " m³，净余缺 " << calc_res->net_volume << " m³（不平衡率 " << imbal << "%）。";
-            if (imbal > 15.0 && !calc_res->is_compare) {
-                os << " 建议求解零平衡标高 H0 或运行联合费用优化降低外运/借土成本。";
-                out.items.push_back({2, "挖填不平衡度偏高", os.str()});
+        const double total_cut = std::isfinite(calc_res->total_cut) ? std::max(0.0, calc_res->total_cut) : 0.0;
+        const double total_fill = std::isfinite(calc_res->total_fill) ? std::max(0.0, calc_res->total_fill) : 0.0;
+        const double net_vol = std::isfinite(calc_res->net_volume) ? calc_res->net_volume : (total_cut - total_fill);
+        const double comp_area = std::isfinite(calc_res->computed_area) ? calc_res->computed_area : 0.0;
+
+        if (comp_area <= 1e-9 || calc_res->triangle_count <= 0) {
+            out.items.push_back({1, "有效计算域为空",
+                                 "当前有效计算面积或三角网数量为 0，请检查边界是否覆盖测点或挖空区是否过大。"});
+        } else {
+            double vol_sum = total_cut + total_fill;
+            if (vol_sum > 1e-6) {
+                double imbal = std::isfinite(vol_sum)
+                                   ? (std::abs(net_vol) / vol_sum * 100.0)
+                                   : (std::abs(0.5 * total_cut - 0.5 * total_fill) /
+                                      (0.5 * total_cut + 0.5 * total_fill) * 100.0);
+                if (!std::isfinite(imbal)) imbal = 0.0;
+                std::ostringstream os;
+                os << std::fixed << std::setprecision(1)
+                   << "挖方 " << total_cut << " m³，填方 " << total_fill
+                   << " m³，净余缺 " << net_vol << " m³（不平衡率 " << imbal << "%）。";
+                if (imbal > 15.0 && !calc_res->is_compare) {
+                    os << " 建议求解零平衡标高 H0 或运行联合费用优化降低外运/借土成本。";
+                    out.items.push_back({2, "挖填不平衡度偏高", os.str()});
+                } else {
+                    out.items.push_back({0, "土方平衡度可控", os.str()});
+                }
             } else {
-                out.items.push_back({0, "土方平衡度可控", os.str()});
+                out.items.push_back({0, "挖填方量为零",
+                                     "当前设计面与实测地形高度一致，挖填方量接近 0 m³。"});
             }
         }
-        if (calc_res->grid_check.has_value() && calc_res->total_cut > 1e-6) {
-            double diff_pct = std::abs(calc_res->grid_check->total_cut - calc_res->total_cut) / calc_res->total_cut * 100.0;
-            std::ostringstream os;
-            os << std::fixed << std::setprecision(2)
-               << "方格网法校核挖方相对偏差 " << diff_pct << "%（TIN 法精确剖分零线，方格网仅作复核参考）。";
-            out.items.push_back({0, "双算法校核完成", os.str()});
+
+        if (calc_res->grid_check.has_value()) {
+            const double gc_cut = calc_res->grid_check->total_cut;
+            const double gc_fill = calc_res->grid_check->total_fill;
+            if (total_cut > 1e-6 && std::isfinite(gc_cut)) {
+                double diff_pct = std::abs(gc_cut - total_cut) / total_cut * 100.0;
+                if (std::isfinite(diff_pct)) {
+                    std::ostringstream os;
+                    os << std::fixed << std::setprecision(2)
+                       << "方格网法校核挖方相对偏差 " << diff_pct << "%（TIN 法精确剖分零线，方格网仅作复核参考）。";
+                    out.items.push_back({diff_pct > 5.0 ? 1 : 0, "双算法校核完成", os.str()});
+                }
+            } else if (total_fill > 1e-6 && std::isfinite(gc_fill)) {
+                double diff_pct = std::abs(gc_fill - total_fill) / total_fill * 100.0;
+                if (std::isfinite(diff_pct)) {
+                    std::ostringstream os;
+                    os << std::fixed << std::setprecision(2)
+                       << "方格网法校核填方相对偏差 " << diff_pct << "%（TIN 法精确剖分零线，方格网仅作复核参考）。";
+                    out.items.push_back({diff_pct > 5.0 ? 1 : 0, "双算法校核完成", os.str()});
+                }
+            }
         }
     }
 
-    if (grade_opt && grade_opt->converged) {
+    if (grade_opt && grade_opt->converged && std::isfinite(grade_opt->optimized.total_cost)) {
+        const double sav = std::isfinite(grade_opt->savings_vs_flat) ? grade_opt->savings_vs_flat : 0.0;
+        const double sav_pct = std::isfinite(grade_opt->savings_pct_vs_flat) ? grade_opt->savings_pct_vs_flat : 0.0;
         std::ostringstream os;
         os << std::fixed << std::setprecision(1)
-           << "AI 联合费用最优斜面综合成本 ¥" << grade_opt->optimized.total_cost
-           << "，较平场平衡节省 ¥" << grade_opt->savings_vs_flat
-           << "（" << grade_opt->savings_pct_vs_flat << "%）。";
-        out.items.push_back({grade_opt->savings_pct_vs_flat >= 5.0 ? 2 : 0, "设计面联合节费方案就绪", os.str()});
+           << "AI 联合费用最优斜面综合成本 ¥" << grade_opt->optimized.total_cost;
+        if (sav >= 0.0) {
+            os << "，较平场平衡节省 ¥" << sav << "（" << sav_pct << "%）。";
+        } else {
+            os << "，受约束条件影响较平场平衡高出 ¥" << (-sav) << "。";
+        }
+        out.items.push_back({sav_pct >= 5.0 ? 2 : 0, "设计面联合节费方案就绪", os.str()});
     }
 
     if (uncertainty) {
+        const double cut_ci = std::isfinite(uncertainty->cut_rel_ci95_pct) ? uncertainty->cut_rel_ci95_pct : 0.0;
+        const double fill_ci = std::isfinite(uncertainty->fill_rel_ci95_pct) ? uncertainty->fill_rel_ci95_pct : 0.0;
         std::ostringstream os;
         os << std::fixed << std::setprecision(1)
-           << "95% 不确定度半宽：挖方 ±" << uncertainty->cut_rel_ci95_pct
-           << "%，填方 ±" << uncertainty->fill_rel_ci95_pct << "%。";
+           << "95% 不确定度半宽：挖方 ±" << cut_ci
+           << "%，填方 ±" << fill_ci << "%。";
         if (!uncertainty->recommendations.empty()) {
             os << " 已按曲率-面积误差尺度推荐 " << uncertainty->recommendations.size() << " 处高收益补测点。";
         }
-        out.items.push_back({(uncertainty->cut_rel_ci95_pct > 5.0 || uncertainty->fill_rel_ci95_pct > 5.0) ? 2 : 0,
+        out.items.push_back({(cut_ci > 5.0 || fill_ci > 5.0) ? 2 : 0,
                              "精度不确定度与补测建议", os.str()});
     }
 
