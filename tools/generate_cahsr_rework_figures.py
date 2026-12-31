@@ -71,39 +71,39 @@ def clean(ax: plt.Axes, axis: str = "y") -> None:
 
 def fig1() -> None:
     """误差成因 → 软件模块 → 现场成果"""
-    fig = plt.figure(figsize=(WIDTH, 7.6 * CM))
-    ax = fig.add_axes([0, 0, 1, 1], xlim=(0, 146), ylim=(0, 76))
+    fig = plt.figure(figsize=(WIDTH, 6.4 * CM))
+    ax = fig.add_axes([0, 0, 1, 1], xlim=(0, 146), ylim=(0, 64))
     ax.axis("off")
 
     def card(x, y, w, h, title, body, fc="white", ec="#B8C3C6", tc=INK, bc=MUTED, ts=7.8, bs=6.7):
         ax.add_patch(patches.FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0,rounding_size=1.3", fc=fc, ec=ec, lw=0.7))
-        ax.text(x + 2.4, y + h - 2.5, title, va="top", fontsize=ts, fontweight="bold", color=tc)
-        ax.text(x + 2.4, y + h - 7.2, body, va="top", fontsize=bs, color=bc, linespacing=1.5)
+        ax.text(x + 2.4, y + h - 2.0, title, va="top", fontsize=ts, fontweight="bold", color=tc)
+        ax.text(x + 2.4, y + h - 6.5, body, va="top", fontsize=bs, color=bc, linespacing=1.5)
 
     for x, t in ((2, "误差成因"), (52, "软件模块（共享C++20内核）"), (106, "现场成果")):
-        ax.text(x, 72.6, t, fontsize=8.6, fontweight="bold", va="center")
+        ax.text(x, 60.6, t, fontsize=8.6, fontweight="bold", va="center")
     causes = [("边界失真", "凸包越界；方格斜边锯齿"), ("跨零抵消与重采样平滑", "四角均高；IDW削平窄沟"),
               ("基准偏置与相关误差", "偏差按面积累积为 $A\\delta$"), ("大坐标浮点舍入", "近共线点定向符号误判")]
-    cy = [54.5, 37.5, 20.5, 3.5]
+    cy = [44.1, 29.9, 15.7, 1.5]
     for (t, b), y in zip(causes, cy):
-        card(2, y, 38, 14, t, b, fc="#FBF1EC", ec="#E3B9A6")
+        card(2, y, 38, 12, t, b, fc="#FBF1EC", ec="#E3B9A6")
     mods = [("稳健构网与零线算量", "归一化坐标，三级自适应定向谓词\n凹边界裁剪，混合三角形沿零线剖分"),
             ("基准配准与误差传递", "稳定区中位数配准\n空间相关误差的蒙特卡洛传递"),
             ("特征布点与容差抽稀", "坡折线优先采点\n贪心插点至残差不超过容差 $\\tau$")]
-    my = [49.5, 26.5, 3.5]
+    my = [39.3, 20.4, 1.5]
     for (t, b), y in zip(mods, my):
-        card(52, y, 43, 19, t, b, fc=TIN, ec=TIN, tc="white", bc="#D8EEEB", ts=8.2, bs=6.7)
+        card(52, y, 43, 16.8, t, b, fc=TIN, ec=TIN, tc="white", bc="#D8EEEB", ts=8.2, bs=6.7)
     outs = [("收方计算书", "挖、填、净方与逐三角形明细"), ("配准与误差报告", "基准偏置、方量标准差"),
             ("外业补测坐标表", "坡肩、坡脚与沟底点位"), ("CAD/BIM图件", "DXF、CASS DAT、LandXML")]
     for (t, b), y in zip(outs, cy):
-        card(106, y, 38, 14, t, b)
+        card(106, y, 38, 12, t, b)
 
     def link(x0, y0, x1, y1):
         ax.annotate("", (x1, y1), (x0, y0), arrowprops=dict(
             arrowstyle="-|>,head_width=0.14,head_length=0.26", color="#7C8A8F", lw=0.8, shrinkA=0, shrinkB=0,
             connectionstyle="arc3,rad=0"))
-    c = [y + 7 for y in cy]
-    m = [y + 9.5 for y in my]
+    c = [y + 6 for y in cy]
+    m = [y + 8.4 for y in my]
     for a, b in ((c[0], m[0] + 5), (c[1], m[0] - 1), (c[2], m[1]), (c[3], m[0] - 6), (c[1], m[2] + 4)):
         link(40.4, a, 51.6, b)
     for a, b in ((m[0], c[0]), (m[1], c[1]), (m[2], c[2]), (m[0] - 5, c[3] + 3)):
@@ -118,7 +118,9 @@ def fig2() -> None:
     k = full.width / 3200
     a = a.crop([int(v * k) for v in (372, 360, 2350, 1518)])
     b = b.crop([int(v * k) for v in (372, 430, 2350, 1518)])
-    H = 14.6 * full.height / full.width + 0.7 + 7.2 * a.height / a.width + 0.75
+    W, w = 12.25, 6.0  # 整幅宽、下排单幅宽（cm），居中排
+    x0 = (14.6 - W) / 2
+    H = W * full.height / full.width + 0.7 + w * a.height / a.width + 0.75
     fig = plt.figure(figsize=(WIDTH, H * CM))
 
     def put(im, x, y, w, cap):
@@ -129,13 +131,13 @@ def fig2() -> None:
         for s in ax.spines.values():
             s.set(color="#B8C3C6", linewidth=0.6)
         fig.text((x + w / 2) / 14.6, (y - 0.33) / H, cap, ha="center", va="center", fontsize=7.8)
-    hb = 7.2 * a.height / a.width
-    put(full, 0, hb + 1.4, 14.6, "(a) 工况1B二维算量界面")
-    put(a, 0, 0.65, 7.2, "(b) 工况1A挖填分区与零线")
+    hb = w * a.height / a.width
+    put(full, x0, hb + 1.4, W, "(a) 工况1B二维算量界面")
+    put(a, x0, 0.65, w, "(b) 工况1A挖填分区与零线")
     b = b.resize((a.width, int(b.height * a.width / b.width))).crop((0, 0, a.width, min(a.height, b.height)))
     pad = Image.new("RGB", a.size, b.getpixel((5, b.height - 5)))
     pad.paste(b, (0, 0))
-    put(pad, 7.4, 0.65, 7.2, "(c) 工况1B三维挖填视图")
+    put(pad, x0 + W - w, 0.65, w, "(c) 工况1B三维挖填视图")
     save(fig, "fig2_rework_ui.png")
 
 
@@ -153,13 +155,13 @@ def fig3(bm: dict) -> None:
     o = np.asarray(bm["metadata"]["origin_en"], float)
     ra, rb = (np.asarray(bm["references"][c]["ring_en"], float) - o for c in "AB")
     pa, pb = Polygon(ra), Polygon(rb)
-    H = 17.3
+    H = 14.4
     fig = plt.figure(figsize=(WIDTH, H * CM))
 
     def axes(x, y, w, hh):
         return fig.add_axes([x / 14.6, y / H, w / 14.6, hh / H])
 
-    ax = axes(1.05, 11.1, 11.9, 5.65)
+    ax = axes(1.05, 9.15, 11.9, 4.76)
     ext = [xs[0] - o[0], xs[-1] - o[0], ys[0] - o[1], ys[-1] - o[1]]
     ax.imshow(hillshade(z21), cmap="gray", origin="lower", extent=ext, vmin=0.1, vmax=1.0)
     cmap = LinearSegmentedColormap.from_list("ew", ["#1D4E79", "#7FB0D3", "#F7F7F5", "#E39A86", "#9E3420"])
@@ -172,19 +174,19 @@ def fig3(bm: dict) -> None:
         ax.text(520, y, t, ha="center", va="center", fontsize=8, fontweight="bold")
     ax.annotate("跨线通道凹口", (362, 112), (250, 250), ha="center", fontsize=7.2,
                 arrowprops=dict(arrowstyle="-", lw=0.7, color=INK))
-    ax.add_patch(patches.Rectangle((395, 60), 160, 88, fill=False, ec=INK, lw=0.8))
+    ax.add_patch(patches.Rectangle((395, 76), 160, 72, fill=False, ec=INK, lw=0.8))
     ax.text(475, 156, "图(c)(d)", ha="center", va="bottom", fontsize=6.8,
             bbox=dict(fc="white", ec="none", pad=0.8, alpha=0.8))
-    ax.set(xlim=(-25, 800), ylim=(-75, 316), aspect="equal", xlabel="Δ$E$ / m", ylabel="Δ$N$ / m")
+    ax.set(xlim=(-25, 800), ylim=(-42, 288), aspect="equal", xlabel="Δ$E$ / m", ylabel="Δ$N$ / m")
     ax.set_title("(a) 2019—2021年高差与收方边界")
     ax.legend(loc="lower left", ncol=3, handlelength=1.6, columnspacing=1.2, frameon=True, framealpha=0.9, edgecolor="none")
-    cax = axes(13.2, 11.45, 0.25, 4.9)
+    cax = axes(13.2, 9.35, 0.25, 4.1)
     cb = fig.colorbar(im, cax=cax, ticks=[-10, -5, 0, 4, 8])
     cb.outline.set_visible(False)
     cax.set_title("$h$ / m", fontsize=7, fontweight="normal", loc="center")
     cax.tick_params(length=2)
 
-    ax = axes(1.05, 6.6, 13.3, 3.1)
+    ax = axes(1.05, 5.74, 13.3, 2.08)
     j = int(np.argmin(np.abs(xs - 254320)))
     y = ys - o[1]
     s = (y >= 0) & (y <= 262)
@@ -203,11 +205,11 @@ def fig3(bm: dict) -> None:
     mg = bm["case_1b_mesh_geom"]
     P, hv, T = np.asarray(mg["coords_local"], float), np.asarray(mg["h_b"], float), np.asarray(mg["valid_tris"], int)
     zs = np.asarray(mg["zero_segs"], float)
-    wx0, wx1, wy0, wy1 = 395, 555, 60, 148
+    wx0, wx1, wy0, wy1 = 395, 555, 76, 148
     titles = ("(c) 约束TIN：沿零线剖分混合三角形", "(d) 10 m方格网：整格取四角均高")
     from run_cahsr_unified_rework import idw_eval
     for i, t in enumerate(titles):
-        ax = axes(1.05 + i * 7.1, 1.5, 6.2, 6.2 * (wy1 - wy0) / (wx1 - wx0))
+        ax = axes(1.05 + i * 7.1, 1.44, 6.2, 6.2 * (wy1 - wy0) / (wx1 - wx0))
         if i == 0:
             col = [CUT if (hv[t3] >= 0).all() else FILL if (hv[t3] <= 0).all() else "#F2C14E" for t3 in T]
             ax.add_collection(PolyCollection(P[T], facecolors=col, edgecolors="white", linewidths=0.35, alpha=0.62))
@@ -239,8 +241,8 @@ def fig3(bm: dict) -> None:
 
 def fig4(bm: dict, rw: dict, fair: dict) -> None:
     """分区误差与布点收敛"""
-    fig, (a1, a2) = plt.subplots(2, 1, figsize=(WIDTH, 13.6 * CM), height_ratios=[1, 1.35])
-    fig.subplots_adjust(left=0.075, right=0.985, top=0.955, bottom=0.075, hspace=0.44)
+    fig, (a1, a2) = plt.subplots(2, 1, figsize=(WIDTH, 10.8 * CM), height_ratios=[1, 1.4])
+    fig.subplots_adjust(left=0.075, right=0.985, top=0.95, bottom=0.093, hspace=0.5)
     zs, A = rw["geomorphic_zones"]["case_1B_zones"], bm["static_shared"]["A"]
     names = ["平缓路堤顶与坑底\n（1B，方量占50.3%）", "陡坡与台阶\n（1B，方量占42.5%）",
              "零线与凹边界带\n（1B，方量占7.1%）", "窄排水边沟挖方\n（1A，沟宽3～6 m）"]
@@ -254,7 +256,7 @@ def fig4(bm: dict, rw: dict, fair: dict) -> None:
         for xx, vv in zip(x, v):
             a1.text(xx, vv + 1, f"{vv:.1f}", ha="center", fontsize=6.5, color=INK)
     a1.set_xticks(range(4), names)
-    a1.set(ylabel="体积相对误差 / %", ylim=(0, 94))
+    a1.set(ylabel="体积相对误差 / %", ylim=(0, 106))
     a1.set_title("(a) 分区误差")
     clean(a1)
     a1.legend(ncol=5, loc="upper left", columnspacing=1.1, handlelength=1.0)
@@ -319,9 +321,9 @@ def fig6(bm: dict) -> None:
     med = np.median(dz)
     dz = dz[np.abs(dz - med) < 200]
     med = bm["metadata"]["datum_coregistration"]["median_bias_mm"]
-    H = 11.6
+    H = 10.0
     fig = plt.figure(figsize=(WIDTH, H * CM))
-    a1 = fig.add_axes([0.235, 0.60, 0.745, 0.345])
+    a1 = fig.add_axes([0.235, 0.61, 0.745, 0.33])
     reg = {(r["kind"], r["mm"], r["length"]): r for r in bm["rtk_case_1B"]["regimes"]}
     base = reg[("iid", 4, 0)]["mean"][2]
     rows = [("10 mm独立噪声", reg[("iid", 10, 0)]["sd"][2], TIN)]
@@ -337,15 +339,16 @@ def fig6(bm: dict) -> None:
     clean(a1, "x")
     a1.spines["left"].set_visible(False)
     a1.tick_params(axis="y", length=0)
-    a2 = fig.add_axes([0.095, 0.095, 0.385, 0.335])
+    a2 = fig.add_axes([0.095, 0.115, 0.385, 0.315])
     a2.hist(dz, bins=80, color="#B9D8D5", density=True)
     a2.axvline(med, color=ORANGE, lw=1.5)
     a2.axvline(0, color=INK, lw=0.8, ls="--")
+    a2.set_ylim(0, a2.get_ylim()[1] * 1.08)
     a2.text(med - 6, a2.get_ylim()[1] * 0.97, f"中位数 −{abs(med):.2f} mm", ha="right", va="top", fontsize=7)
     a2.set(xlabel="稳定区 $z_{2021}-z_{2019}$ / mm", ylabel="概率密度", xlim=(-285, 125))
     a2.set_title("(b) 稳定区高差分布")
     clean(a2)
-    a3 = fig.add_axes([0.565, 0.095, 0.415, 0.335])
+    a3 = fig.add_axes([0.565, 0.115, 0.415, 0.315])
     tr, tol = bm["thinning_cahsr_200k"]["trials"], (0.08, 0.15, 0.30)
     for off, m, c, lb in ((-0.19, "adaptive", TIN, "容差抽稀"), (0.19, "grid", GRID_RAMP["10m"], "等点数规则抽稀")):
         v = [np.mean([t[m]["max_residual_m"] for t in tr if abs(t["tolerance"] - k) < 1e-6]) for k in tol]
