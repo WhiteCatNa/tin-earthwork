@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""生成汇报演示《高铁两期土方约束TIN软件应用与精度分析》（17 页，16:9）。
+"""生成汇报演示《高铁两期土方约束TIN软件应用与精度分析》（16:9）。
 
-- 图表均为 PowerPoint 原生图表，可在软件内直接改数；颜色、字体取自主题，可整体更换。
-- 数字读自 docs/paper_cahsr/ 下的归档试验结果，与论文一致。
-- 三维地形图由 tools/render_cahsr_terrain.py 生成，界面截图由 cpp/tools/ui_snapshot.cpp 生成。
+- 图表、表格、断面图均为 PowerPoint 原生对象，可直接改数、改线；数字读自 docs/paper_cahsr/ 的归档试验结果。
+- 沙盘图由 tools/render_cahsr_model.py 渲染，平面图由 tools/plot_cahsr_deck_maps.py 绘制，
+  界面截图由 cpp/tools/ui_snapshot.cpp 生成。
+- 颜色只用来区分数据：红=挖方，蓝=填方，绿=约束TIN，灰=方格网，橙=高程基准。
 """
 from __future__ import annotations
 
@@ -31,17 +32,15 @@ CAHSR = ROOT / "docs" / "paper_cahsr"
 ASSET = CAHSR / "ppt_assets"
 OUT = ROOT / "docs" / "paper" / "高铁两期土方约束TIN软件应用与精度分析_汇报演示.pptx"
 
-FONT = "Microsoft YaHei"
+FONT, LATIN = "Microsoft YaHei", "Arial"
 THEME = {
-    "dk1": "17262A", "lt1": "FFFFFF", "dk2": "10282C", "lt2": "EEF3F3",
-    "accent1": "00897B", "accent2": "D9730D", "accent3": "C8553D", "accent4": "2F6FA3",
-    "accent5": "5C6B70", "accent6": "C9D1D4", "hlink": "00897B", "folHlink": "5C6B70",
+    "dk1": "1B1B1B", "lt1": "FFFFFF", "dk2": "3A3F42", "lt2": "F0F0EE",
+    "accent1": "00796B", "accent2": "D9730D", "accent3": "B0432B", "accent4": "2F6796",
+    "accent5": "5F6468", "accent6": "C6CACC", "hlink": "00796B", "folHlink": "5F6468",
 }
 INK, WHITE, DARK, PALE = TC.TEXT_1, TC.BACKGROUND_1, TC.TEXT_2, TC.BACKGROUND_2
 TEAL, ORANGE, RED, BLUE, MUTED, GREY = TC.ACCENT_1, TC.ACCENT_2, TC.ACCENT_3, TC.ACCENT_4, TC.ACCENT_5, TC.ACCENT_6
-GRID = {2: GREY, 5: RGBColor(0x9A, 0xA7, 0xAC), 10: RGBColor(0x66, 0x75, 0x7B), 20: RGBColor(0x36, 0x45, 0x4B)}
-AMBER = RGBColor(0xF2, 0xA3, 0x3A)
-MIST = RGBColor(0xC7, 0xD8, 0xD8)
+GRID = {2: RGBColor(0xCF, 0xD2, 0xD4), 5: RGBColor(0xA9, 0xAE, 0xB1), 10: RGBColor(0x7C, 0x82, 0x86), 20: RGBColor(0x4A, 0x4F, 0x53)}
 
 
 # ---------------------------------------------------------------- 模板
@@ -70,7 +69,7 @@ def new_deck() -> Any:
     for tag in ("majorFont", "minorFont"):
         f = t.find(f".//{A}{tag}")
         for k in ("latin", "ea", "cs"):
-            f.find(f"{A}{k}").set("typeface", FONT if k != "cs" else "")
+            f.find(f"{A}{k}").set("typeface", {"latin": LATIN, "ea": FONT, "cs": ""}[k])
         for extra in f.findall(f"{A}font"):
             f.remove(extra)
     theme_part._blob = etree.tostring(t, xml_declaration=True, encoding="UTF-8", standalone=True)
@@ -85,14 +84,14 @@ def new_deck() -> Any:
     title_style = master._element.find(qn("p:txStyles")).find(qn("p:titleStyle")).find(qn("a:lvl1pPr"))
     title_style.set("algn", "l")
     rpr = title_style.find(qn("a:defRPr"))
-    rpr.set("sz", "3200")
+    rpr.set("sz", "2800")
     rpr.set("b", "1")
     for holder in [master] + list(master.slide_layouts):
         for sh in list(holder.placeholders):
             kind = sh.placeholder_format.type
             name = str(kind)
             if "TITLE" in name:
-                sh.left, sh.top, sh.width, sh.height = Inches(0.6), Inches(0.42), Inches(12.13), Inches(0.8)
+                sh.left, sh.top, sh.width, sh.height = Inches(0.6), Inches(0.4), Inches(12.13), Inches(0.7)
                 bp = sh.text_frame._txBody.find(qn("a:bodyPr"))
                 for k in ("lIns", "rIns", "tIns", "bIns"):
                     bp.set(k, "0")
@@ -107,24 +106,20 @@ def new_deck() -> Any:
 
 
 class Page:
-    """一页幻灯片及其自动播放的进入效果。"""
+    """一页幻灯片。full=True 时先铺满整页图片，标题压在图片空白处。"""
 
-    def __init__(self, prs: Any, title: Optional[str], notes: str, source: str = "", dark: bool = False) -> None:
+    def __init__(self, prs: Any, title: Optional[str], notes: str, source: str = "", full: Optional[Tuple[Path, str]] = None) -> None:
         self.s = prs.slides.add_slide(prs.slide_layouts[0 if title else 1])
-        self.steps: List[List[Tuple[Any, str]]] = []
-        if dark:
-            self.s.background.fill.solid()
-            set_color(self.s.background.fill.fore_color, DARK)
+        if full:
+            pic = self.picture(full[0], 0, 0, 13.333, 7.5, full[1])
+            tree = self.s.shapes._spTree
+            tree.remove(pic._element)
+            tree.insert(2, pic._element)
         if title:
             self.s.shapes.title.text_frame.text = title
-        if not dark:
-            lay_num = next((p for p in self.s.slide_layout.placeholders if "SLIDE_NUMBER" in str(p.placeholder_format.type)), None)
-            if lay_num is not None:
-                self.s.shapes._spTree.append(copy.deepcopy(lay_num._element))
-                num = self.s.shapes[-1]
-                num.text_frame.paragraphs[0].alignment = PP_ALIGN.RIGHT
+        self.numbered, self.full = bool(title), bool(full)
         if source:
-            self.text(0.6, 6.98, 10.8, 0.28, source, 10.5, MUTED, name="数据来源")
+            self.text(0.6, 6.98, 10.8, 0.28, source, 11, INK if full else MUTED, name="说明")
         self.s.notes_slide.notes_text_frame.text = notes
 
     # ---- 基本元素
@@ -184,9 +179,6 @@ class Page:
                 sh.line.dash_style = MSO_LINE.DASH
         return sh
 
-    def card(self, x, y, w, h, fill=PALE, name="底板"):
-        return self.shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, w, h, fill, name=name, radius=0.12 / min(w, h))
-
     def poly(self, pts, fill=None, line=None, *, lw=1.5, closed=True, name="图形", alpha=None, dash=False):
         fb = self.s.shapes.build_freeform(Inches(pts[0][0]), Inches(pts[0][1]), scale=1.0)
         fb.add_line_segments([(Inches(a), Inches(b)) for a, b in pts[1:]], close=closed)
@@ -195,6 +187,9 @@ class Page:
     def line(self, x1, y1, x2, y2, color=INK, lw=1.5, *, dash=False, arrow=False, both=False, name="线"):
         c = self.s.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x1), Inches(y1), Inches(x2), Inches(y2))
         c.name = name
+        st = c._element.find(qn("p:style"))
+        if st is not None:
+            c._element.remove(st)
         set_color(c.line.color, color)
         c.line.width = Pt(lw)
         if dash:
@@ -208,11 +203,6 @@ class Page:
 
     def dot(self, x, y, r=0.07, color=INK, name="点"):
         return self.shape(MSO_SHAPE.OVAL, x - r, y - r, 2 * r, 2 * r, color, name=name)
-
-    def badge(self, x, y, d, label, fill=TEAL, size=18):
-        b = self.shape(MSO_SHAPE.OVAL, x, y, d, d, fill, name=f"序号{label}")
-        self._fill_text(b.text_frame, label, size, WHITE, True, "c", "m")
-        return b
 
     def picture(self, path: Path, x, y, w, h, alt: str, rounded=False):
         pic = self.s.shapes.add_picture(str(path), Inches(x), Inches(y), Inches(w), Inches(h))
@@ -244,7 +234,7 @@ class Page:
             tf = ch.chart_title.text_frame
             tf.text = title
             f = tf.paragraphs[0].runs[0].font
-            f.size, f.bold = Pt(14), True
+            f.size, f.bold = Pt(16), True
             set_color(f.color, INK)
             ch.chart_title.include_in_layout = False
         ch.has_legend = legend and len(series) > 1
@@ -281,6 +271,9 @@ class Page:
         ca.tick_labels.font.size = Pt(size)
         set_color(ca.tick_labels.font.color, INK)
         ca.tick_label_position = XL_TICK_LABEL_POSITION.LOW
+        bp = ca._element.find(qn("c:txPr")).find(qn("a:bodyPr"))
+        bp.set("rot", "0")
+        bp.set("vert", "horz")
         plot = ch.plots[0]
         is_line = kind in (XL_CHART_TYPE.LINE_MARKERS, XL_CHART_TYPE.LINE)
         if not is_line:
@@ -315,58 +308,68 @@ class Page:
                 dl.position = XL_LABEL_POSITION.ABOVE if is_line else XL_LABEL_POSITION.OUTSIDE_END
         return gf
 
-    # ---- 动画：进入本页后依次自动播放，不占用点击
-    def play(self, *step: Tuple[Any, str]) -> None:
-        self.steps.append(list(step))
+    # ---- 表格：只留横线，不填底色
+    def table(self, x, y, widths, rows, *, row_h=0.5, size=16, head=14, align=None, bold_rows=(), colors=None, name="表格"):
+        nr, nc = len(rows), len(rows[0])
+        gf = self.s.shapes.add_table(nr, nc, Inches(x), Inches(y), Inches(sum(widths)), Inches(sum(row_h) if isinstance(row_h, list) else row_h * nr))
+        gf.name = name
+        tbl = gf.table
+        tp = tbl._tbl.tblPr
+        for k in ("firstRow", "bandRow"):
+            tp.set(k, "0")
+        sid = tp.find(qn("a:tableStyleId"))
+        if sid is not None:
+            sid.text = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"  # 无样式、无网格
+        for c, w in enumerate(widths):
+            tbl.columns[c].width = Inches(w)
+        for r, row in enumerate(rows):
+            tbl.rows[r].height = Inches(row_h[r] if isinstance(row_h, list) else row_h)
+            for c, val in enumerate(row):
+                cell = tbl.cell(r, c)
+                hd = r == 0
+                col = (colors or {}).get((r, c), MUTED if hd else INK)
+                self._fill_text(cell.text_frame, val, head if hd else size, col, (r in bold_rows) or (r, c) in (colors or {}), (align or "l" * nc)[c], "m", 1.1)
+                cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+                cell.margin_left = 0 if c == 0 else Inches(0.08)
+                cell.margin_right = Inches(0.08)
+                cell.margin_top = cell.margin_bottom = Inches(0.04)
+                pr = cell._tc.get_or_add_tcPr()
+                for side in ("lnL", "lnR", "lnT", "lnB"):
+                    ln = etree.SubElement(pr, qn(f"a:{side}"))
+                    heavy = (side == "lnT" and r == 0) or (side == "lnB" and r == nr - 1)
+                    if side in ("lnL", "lnR"):
+                        ln.set("w", "0")
+                        etree.SubElement(ln, qn("a:noFill"))
+                    else:
+                        ln.set("w", "15875" if heavy else "6350")
+                        sf = etree.SubElement(ln, qn("a:solidFill"))
+                        etree.SubElement(sf, qn("a:schemeClr")).set("val", "tx1" if heavy or (hd and side == "lnB") or (r == 1 and side == "lnT") else "accent6")
+                etree.SubElement(pr, qn("a:noFill"))
+        return gf
+
+    # ---- 引出标注：从图上一点拉直线到文字
+    def callout(self, px, py, tx, ty, head, body="", *, w=3.2, color=INK, size=18, below=False):
+        self.dot(px, py, 0.05, color, name="标注点")
+        self.line(px, py, px if tx is None else tx, ty, color, 1.25, name="标注线")
+        x = px if tx is None else tx
+        n = 1 if not body else 1 + (body.count("\n") + 1)
+        h = 0.4 + 0.3 * (n - 1)
+        self.text(x + 0.1, ty if below else ty - 0.02, w, h, [[(head, {"bold": True, "size": size + 2})]] + ([] if not body else body.split("\n")), 16, INK, name=f"标注 {head}", line=1.05)
 
     def finish(self) -> None:
-        sld = self.s._element
+        num = next((q for q in self.s.slide_layout.placeholders if "SLIDE_NUMBER" in str(q.placeholder_format.type)), None)
+        if num is not None and self.numbered:
+            self.s.shapes._spTree.append(copy.deepcopy(num._element))
+            self.s.shapes[-1].text_frame.paragraphs[0].alignment = PP_ALIGN.RIGHT
+            if self.full:  # 压在图片上时用深色
+                for rp in self.s.shapes[-1]._element.iter(qn("a:rPr")):
+                    for old in rp.findall(qn("a:solidFill")):
+                        rp.remove(old)
+                    f = etree.Element(qn("a:solidFill"))
+                    etree.SubElement(f, qn("a:schemeClr")).set("val", "tx1")
+                    rp.insert(0, f)
         P = "http://schemas.openxmlformats.org/presentationml/2006/main"
-        timing = ""
-        if self.steps:
-            ids = iter(range(3, 9999))
-            outer, body, bld = next(ids), "", ""
-            for k, step in enumerate(self.steps):
-                inner = ""
-                sid = next(ids)
-                for j, (sh, eff) in enumerate(step):
-                    e, a, b = next(ids), next(ids), next(ids)
-                    preset, sub, filt, dur = {"wipe": (22, 8, "wipe(left)", 700), "up": (22, 4, "wipe(down)", 600), "fade": (10, 0, "fade", 450)}[eff]
-                    spid = sh.shape_id
-                    tag = etree.QName(sh._element).localname
-                    grp = ' grpId="0"' if tag in ("sp", "graphicFrame") else ""
-                    if tag == "sp":
-                        bld += f'<p:bldP spid="{spid}" grpId="0"{" animBg=" + chr(34) + "1" + chr(34) if sh.shape_type != 17 else ""}/>'
-                    elif tag == "graphicFrame":
-                        bld += f'<p:bldGraphic spid="{spid}" grpId="0"><p:bldAsOne/></p:bldGraphic>'
-                    node = "afterEffect" if j == 0 else "withEffect"
-                    tgt = f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
-                    inner += (
-                        f'<p:par><p:cTn id="{e}" presetID="{preset}" presetClass="entr" presetSubtype="{sub}" fill="hold"{grp} nodeType="{node}">'
-                        f'<p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
-                        f'<p:set><p:cBhvr><p:cTn id="{a}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>{tgt}'
-                        f'<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>'
-                        f'<p:animEffect transition="in" filter="{filt}"><p:cBhvr><p:cTn id="{b}" dur="{dur}"/>{tgt}</p:cBhvr></p:animEffect>'
-                        f'</p:childTnLst></p:cTn></p:par>'
-                    )
-                body += (
-                    f'<p:par><p:cTn id="{sid}" fill="hold"><p:stCondLst><p:cond delay="{k * 550}"/></p:stCondLst>'
-                    f'<p:childTnLst>{inner}</p:childTnLst></p:cTn></p:par>'
-                )
-            timing = (
-                f'<p:timing xmlns:p="{P}"><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>'
-                f'<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>'
-                f'<p:par><p:cTn id="{outer}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond></p:stCondLst>'
-                f'<p:childTnLst>{body}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn>'
-                f'<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
-                f'<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>'
-                f'</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst><p:bldLst>{bld}</p:bldLst></p:timing>'
-            ).replace("<p:bldLst></p:bldLst>", "")
-        after = sld.find(qn("p:clrMapOvr"))
-        trans = etree.fromstring(f'<p:transition xmlns:p="{P}" spd="med"><p:fade/></p:transition>')
-        after.addnext(trans)
-        if timing:
-            trans.addnext(etree.fromstring(timing))
+        self.s._element.find(qn("p:clrMapOvr")).addnext(etree.fromstring(f'<p:transition xmlns:p="{P}" spd="med"><p:fade/></p:transition>'))
 
 
 # ---------------------------------------------------------------- 数据与平面图
@@ -376,49 +379,46 @@ def load_all() -> Dict[str, Any]:
             "fair": j("cahsr_sampling_fairness.json")["strategies"], "kern": j("cahsr_kernel_recheck.json")}
 
 
-def plan_map(bm: Dict[str, Any]) -> np.ndarray:
-    """绘制高差平面图，并返回稳定区两期高差（mm）供直方图使用。"""
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
-    import sys
-    sys.path.insert(0, str(ROOT / "tools"))
-    from generate_cahsr_rework_figures import hillshade
-
-    d = np.load(CAHSR / "public_data" / "cahsr_american_ave_2019_2021.npz")
-    o = np.asarray(bm["metadata"]["origin_en"], float)
-    x, y = d["xs"] - o[0], d["ys"] - o[1]
-    rings = {c: np.asarray(bm["references"][c]["ring_en"], float) - o for c in "AB"}
-    fig = plt.figure(figsize=(8.0, 4.4), dpi=300)
-    ax = fig.add_axes([0, 0, 1, 1])
-    ext = [x[0], x[-1], y[0], y[-1]]
-    ax.imshow(0.55 + 0.45 * hillshade(d["z2021"].astype(float)), cmap="gray", origin="lower", extent=ext, vmin=0, vmax=1)
-    h = d["h_cut_pos"].astype(float)
-    cm = LinearSegmentedColormap.from_list("cf", ["#1F5C8C", "#7FAFD0", "#FFFFFF", "#E59C8B", "#B23C25"])
-    rgba = cm(TwoSlopeNorm(0, -9, 7)(h))
-    rgba[..., 3] = np.clip(np.abs(h) / 1.2, 0, 1) * 0.88
-    ax.imshow(rgba, origin="lower", extent=ext)
-    for c, col, lw in (("B", "#17262A", 2.2), ("A", "#D9730D", 2.6)):
-        r = np.vstack([rings[c], rings[c][:1]])
-        ax.plot(r[:, 0], r[:, 1], color=col, lw=lw)
-    ax.set_xlim(-25, 805)
-    ax.set_ylim(-100, -100 + 830 * 4.4 / 8.0)
-    ax.axis("off")
-    ASSET.mkdir(exist_ok=True)
-    fig.savefig(ASSET / "plan_map.png")
-    plt.close(fig)
-
+def stable_dz(d: Any) -> np.ndarray:
+    """稳定区两期高差（mm），供直方图使用。"""
     # 稳定区：施工范围外接矩形以外的像元（与论文图6b一致）
     X, Y = np.meshgrid(d["xs"].astype(float), d["ys"].astype(float))
     out = ~((X >= 253780) & (X <= 254610) & (Y >= 4060970) & (Y <= 4061390))
     return ((d["z2021"].astype(float) - d["z2019"].astype(float))[out]) * 1000
 
 
+YELLOW = RGBColor(0xE8, 0xB6, 0x3A)
+
+
+def site_labels(p: Page, m: Dict[str, Tuple[float, float]]) -> None:
+    """竣工沙盘上的地物标注；m 为各地物在页面上的位置（英寸）。"""
+    for key, top, head, body, w in (("西引道", 6.0, "西引道", "两侧有边沟", 2.4), ("跨线缺口", 2.05, "跨线缺口", "宽46 m，桥跨位置", 2.6),
+                                    ("取土坑", 2.05, "取土坑", "最大挖深8.06 m", 2.6), ("东引道", 6.0, "东引道", "最大填高10.60 m", 2.6)):
+        x, y = m[key]
+        p.callout(x, y, None, top, head, body, w=w)
+
+
+def errors(p: Page, m: Dict[str, Tuple[float, float]]) -> None:
+    """缺口近景上的四处易错位置。"""
+    x, y = m["跨线缺口"]
+    p.callout(x, y, None, 1.32, "缺口", "三角网直接跨过去，\n把没动的地也算进来", w=3.3)
+    x, y = m["坡脚零线"]
+    p.callout(x, y, None, 1.32, "坡脚", "格子里有挖有填，\n取平均就抵消了", w=3.0)
+    x, y = m["农田"]
+    p.callout(x, y, None, 5.55, "没动过的地", "两期高程起算面不一致，\n整片都会多算或少算", w=3.4)
+    p.text(9.75, 1.3, 3.4, 1.1, [[("坐标太大", {"bold": True, "size": 20})], "整数部分就有六七位，", "快要共线的点容易判错方向"], 16, INK, line=1.05, name="标注 坐标太大")
+
+
+PLAN = (-31.5, 808.5, -67.75, 404.75)  # 正射底图范围（工点局部坐标，m）
+
+
 def build() -> None:
     D = load_all()
-    bm, rw, fair, kern = D["bm"], D["rw"], D["fair"], D["kern"]
-    dz = plan_map(bm)
+    bm, rw, fair = D["bm"], D["rw"], D["fair"]
+    npz = np.load(CAHSR / "public_data" / "cahsr_american_ave_2019_2021.npz")
+    O = np.asarray(bm["metadata"]["origin_en"], float)
+    rings = {c: np.asarray(bm["references"][c]["ring_en"], float) - O for c in "AB"}
+    marks = lambda n: {k: (u * 13.333, v * 7.5) for k, (u, v) in json.loads((ASSET / f"{n}.json").read_text(encoding="utf-8")).items()}
     prs = new_deck()
     pages: List[Page] = []
 
@@ -426,296 +426,283 @@ def build() -> None:
         pages.append(Page(prs, *a, **k))
         return pages[-1]
 
-    SRC = "数据：USGS 3DEP 1 m裸地DEM（2019年、2021年），加州高铁美利坚大道立交"
-
-    # 1 封面 ------------------------------------------------------------
-    p = page(None, "各位专家好。本次汇报的题目是《高铁两期土方约束TIN软件应用与精度分析》。背景是用真实两期激光雷达地形渲染的加州高铁美利坚大道立交：青色是填方，橙色是挖方，网格就是软件生成的约束三角网。", dark=True)
-    p.picture(ASSET / "hero.png", 0, 0, 13.333, 7.5, "加州高铁美利坚大道立交2021年地形与约束三角网三维图")
-    p.text(0.7, 5.0, 12.0, 0.8, "高铁两期土方约束TIN软件应用与精度分析", 38, WHITE, bold=True, anchor="m", name="标题")
-    p.text(0.7, 5.82, 12.0, 0.4, "以美国加州高铁美利坚大道立交2019年、2021年两期激光雷达地形为例", 18, MIST, name="副标题")
-    p.text(0.7, 6.55, 9.0, 0.4, [[("蒋志伟", {"bold": True}), ("  助理工程师        ", {"color": MIST}), ("李邵岩", {"bold": True}), ("  助理工程师", {"color": MIST})]], 16, WHITE, name="作者")
-    p.text(9.0, 6.55, 3.73, 0.4, "安徽铁建工程有限公司", 16, WHITE, align="r", name="单位")
-
-    # 2 结论 ------------------------------------------------------------
-    p = page("两期土方要算准：先配准，再布点，后剖分", "先说结论。第一，两期高程基准差了8厘米，不改正，净方多计6880方。第二，测点足够多时，沿坡折线布点可以少布约三成内部测点。第三，算量时沿零线剖分三角形，零线与边界带误差为7.5%，同一批测点下方格网在17%以上。后面逐项说明依据。", SRC)
-    cols = [
-        ("1", "先配准", "6880", " m³", "不改正基准，净方多计的量", "两期高程基准相差−80.86 mm，\n多计量占净方的33.2%", ORANGE),
-        ("2", "再布点", "约3", " 成", "可少布的内部测点", "800～1600点时，\n达到与均匀布点相同的精度", TEAL),
-        ("3", "后剖分", "7.5", " %", "零线与边界带的TIN误差", "同一批测点下，\n2～20 m方格网为17%～74%", TEAL),
-    ]
-    for i, (n, head, big, unit, cap, det, c) in enumerate(cols):
-        x = 0.6 + i * 4.143
-        bg = p.card(x, 1.6, 3.843, 4.95)
-        p.badge(x + 0.35, 1.95, 0.5, n, c)
-        p.text(x + 1.0, 1.95, 2.6, 0.5, head, 22, INK, bold=True, anchor="m")
-        b = p.text(x + 0.35, 2.85, 3.3, 1.1, [[(big, {"size": 60, "bold": True, "color": c}), (unit, {"size": 22, "color": c, "bold": True})]], anchor="m", name="关键数字")
-        p.text(x + 0.35, 4.2, 3.2, 0.7, cap, 17, INK, bold=True)
-        p.text(x + 0.35, 5.15, 3.2, 1.0, det.split("\n"), 14, MUTED, line=1.25)
-        p.play((b, "fade"))
-
-    # 3 误差来源 --------------------------------------------------------
-    p = page("复杂工点的土方误差有四个来源", "等宽平缓的路基段，方格网和断面法够用。但变宽引道、边沟、跨线缺口这些地方，不同方法的结果常常对不上。原因归为四类：边界外多算、挖填互相抵消、两期高程基准不一致、大坐标把有效位数占掉。前三类影响方量，第四类影响构网是否可靠。")
-    heads = [("边界失真", "凹口外侧被跨接成三角形，\n方格网在斜边界出现锯齿"), ("跨零抵消", "同一单元有挖有填，\n按平均高差算会互相抵消"),
-             ("基准偏移", "两期起算面差 δ，\n净方就多出或少掉 A·δ"), ("大坐标舍入", "整数位占掉有效数字，\n近共线点可能判错方位")]
-    for i, (h, t) in enumerate(heads):
-        x = 0.6 + i * 3.085
-        p.card(x, 1.6, 2.875, 3.1)
-        p.text(x, 5.0, 2.875, 0.45, h, 22, INK, bold=True)
-        p.text(x, 5.55, 2.875, 1.1, t.split("\n"), 15, MUTED, line=1.25)
-    # a 凹边界
-    X, Y = 0.95, 2.12
-    U = lambda q: [(X + a * 2.15, Y + b * 2.05) for a, b in q]
-    p.poly(U([(0, .15), (1, 0), (1, .34), (.5, .42), (.5, .62), (1, .7), (1, 1), (0, .85)]), TEAL, None, name="收方边界", alpha=35)
-    p.poly(U([(0, .15), (1, 0), (1, .34), (.5, .42), (.5, .62), (1, .7), (1, 1), (0, .85)]), None, TEAL, lw=2, name="收方边界线")
-    a1 = p.poly(U([(1, .34), (.5, .42), (.5, .62), (1, .7)]), ORANGE, ORANGE, name="多算区域", alpha=45, dash=True)
-    a2 = p.text(X + 1.12, Y + 0.93, 0.98, 0.3, "多算", 14, INK, bold=True, align="c", anchor="m")
-    p.play((a1, "wipe"), (a2, "fade"))
-    # b 跨零
-    X = 0.6 + 3.085
-    zx, zy = X + 0.3, 3.12
-    p.poly([(zx, zy), (zx + 1.05, zy), (zx, zy - 0.95)], RED, None, name="挖")
-    p.poly([(zx + 1.05, zy), (zx + 2.27, zy), (zx + 2.27, zy + 1.05)], BLUE, None, name="填")
-    p.line(zx - 0.1, zy, zx + 2.37, zy, INK, 1.25, dash=True, name="零线")
-    p.text(zx + 0.08, zy - 0.4, 0.4, 0.3, "挖", 14, WHITE, bold=True, anchor="m")
-    p.text(zx + 1.8, zy + 0.1, 0.4, 0.3, "填", 14, WHITE, bold=True, anchor="m")
-    p.text(zx + 1.2, zy - 0.42, 1.1, 0.3, "零线", 12, MUTED, anchor="m")
-    # c 基准
-    X = 0.6 + 2 * 3.085 + 0.3
-    prof = [(0, .55), (.45, .5), (.85, .1), (1.4, .1), (1.8, .5), (2.27, .55)]
-    p.poly([(X + a, 2.52 + b) for a, b in prof], None, MUTED, lw=2, closed=False, name="一期地形", dash=True)
-    p.poly([(X + a, 3.12 + b) for a, b in prof], None, ORANGE, lw=2.5, closed=False, name="二期地形")
-    p.line(X + 1.12, 2.67, X + 1.12, 3.17, INK, 1.5, both=True, name="偏移量")
-    p.text(X + 1.25, 2.73, 0.4, 0.36, "δ", 18, INK, bold=True, anchor="m")
-    # d 大坐标
-    X = 0.6 + 3 * 3.085
-    p.text(X, 2.25, 2.875, 0.6, [[("4061138", {"color": ORANGE}), (".500", {"color": TEAL})]], 26, bold=True, align="c", anchor="m", name="坐标示例")
-    p.text(X, 2.83, 2.875, 0.3, "北坐标（m）：整数部分已占7位", 12, MUTED, align="c", anchor="m")
-    p.line(X + 0.45, 4.0, X + 2.45, 3.5, GREY, 1.5, name="边")
-    for a, b, c in ((0.45, 4.0, INK), (2.45, 3.5, INK), (1.5, 3.7, ORANGE)):
-        p.dot(X + a, b, 0.08, c)
-    p.text(X + 1.15, 3.9, 1.7, 0.3, "在左侧还是右侧？", 12, MUTED, align="l", anchor="m")
-
-    # 4 工点 ------------------------------------------------------------
-    p = page("试验工点：加州高铁美利坚大道立交", "试验数据没有用人工构造的地形，而是选了一处真实高铁工点。它位于加州弗雷斯诺县，2020年11月通车，2019年和2021年两次机载激光雷达扫描正好在施工前后。左边是施工前，右边是竣工后，蓝色是新填的引道路堤，红色是取土坑和边沟。为便于观察，竖向夸大了2.5倍。", SRC + "；三维图竖向夸大2.5倍")
-    ims = []
-    for i, (f, t, alt) in enumerate([("site_2019.png", "2019年　施工前", "施工前三维地形"), ("site_2021.png", "2021年　竣工后", "竣工后三维地形，蓝色为填方，红色为挖方")]):
-        x = 0.6 + i * 6.165
-        ims.append(p.picture(ASSET / f, x, 1.95, 5.965, 3.355, alt))
-        p.text(x, 1.5, 3.0, 0.4, t, 18, INK, bold=True, anchor="m")
-    for k, (c, t) in enumerate(((BLUE, "填方"), (RED, "挖方"))):
-        p.shape(MSO_SHAPE.OVAL, 11.0 + k * 0.95, 1.62, 0.16, 0.16, c, name=f"图例{t}")
-        p.text(11.22 + k * 0.95, 1.5, 0.6, 0.4, t, 14, MUTED, anchor="m")
-    p.play((ims[1], "wipe"))
-    for i, (v, u, t) in enumerate([("1060 × 620", " m", "截取范围"), ("65.7", " 万", "1 m像元，无空洞"), ("10.60", " m", "最大填高"), ("8.06", " m", "最大挖深")]):
-        x = 0.6 + i * 3.085
-        p.text(x, 5.55, 2.9, 0.6, [[(v, {"size": 30, "bold": True, "color": TEAL}), (u, {"size": 16, "color": TEAL, "bold": True})]], anchor="m", name="工点参数")
-        p.text(x, 6.17, 2.9, 0.35, t, 14, MUTED)
-
-    # 5 工况 ------------------------------------------------------------
-    p = page("两个工况的收方边界都是凹形", "沿实际施工变形边界划了两个工况。工况1A是西侧引道，难点在于路堤变宽、两侧边沟只有3到6米宽。工况1B是全线，难点在于中间有46米宽的跨线缺口，北侧还紧挨着取土坑。1B挖填接近平衡，更能考验跨零计算。", SRC)
-    p.picture(ASSET / "plan_map.png", 0.6, 1.6, 8.0, 4.4, "两期高差平面图与两个工况的收方边界")
-    p.text(0.6, 6.15, 8.0, 0.4, [[("橙线", {"color": ORANGE, "bold": True}), ("　工况1A　　", {}), ("黑线", {"bold": True}), ("　工况1B　　", {}), ("红色", {"color": RED, "bold": True}), ("　挖方　　", {}), ("蓝色", {"color": BLUE, "bold": True}), ("　填方", {})]], 14, MUTED, name="图例")
-    for y, c, t, rows in ((1.6, ORANGE, "工况1A　西引道", [("面积", "25 192 m²"), ("测点", "600内部＋509边界"), ("难点", "变宽路堤，边沟宽3～6 m")]),
-                          (4.25, INK, "工况1B　全线与取土坑", [("面积", "85 075 m²"), ("测点", "1200内部＋1163边界"), ("难点", "46 m跨线缺口，挖填相邻")])):
-        p.card(8.95, y, 3.783, 2.3)
-        p.text(9.25, y + 0.22, 3.3, 0.4, t, 18, c, bold=True, anchor="m")
-        for k, (a, b) in enumerate(rows):
-            p.text(9.25, y + 0.8 + k * 0.45, 0.7, 0.35, a, 14, MUTED, anchor="m")
-            p.text(9.9, y + 0.8 + k * 0.45, 2.75, 0.35, b, 14, INK, anchor="m")
-
-    # 6 基准 ------------------------------------------------------------
-    med = bm["metadata"]["datum_coregistration"]["median_bias_mm"]
-    p = page("两期高程基准差了81 mm，要先改正", "算量前先查基准。在施工区外取了29.6万个没动过的像元，把两期高程相减。如果基准一致，分布应该以零为中心，实际中位数在−80.86毫米。我们用中位数作为改正量，它不受少量异常点影响。这里只把它当作基准差处理，没有区分地面沉降和测量系统差。", SRC + "；施工区外稳定像元")
-    p.text(0.6, 1.75, 4.2, 1.1, [[("−80.86", {"size": 54, "bold": True, "color": ORANGE}), (" mm", {"size": 22, "bold": True, "color": ORANGE})]], anchor="m", name="关键数字")
-    p.text(0.6, 2.9, 4.0, 0.4, "稳定区高差的中位数", 18, INK, bold=True)
-    p.text(0.6, 3.75, 4.0, 2.4, ["施工区外取295 857个未扰动像元", "基准一致时，中位数应接近零", "竣工高程加回80.86 mm后，再计算两期高差"], 16, INK, line=1.2, after=12)
-    lo, hi, step = -260, 100, 10
-    cnt, _ = np.histogram(dz, bins=np.arange(lo, hi + step, step))
-    share = cnt / len(dz) * 100
-    mids = np.arange(lo, hi, step)
-    cats = [str(int(m)).replace("-", "−") if m % 50 == 0 else " " for m in mids]
-    colr = [ORANGE if m <= med < m + step else RGBColor(0x9F, 0xCB, 0xC7) for m in mids]
-    gf = p.chart(XL_CHART_TYPE.COLUMN_CLUSTERED, 5.1, 1.55, 7.63, 4.85, cats, [("像元占比（%）", [round(float(v), 2) for v in share])],
-                 colors=[colr], labels=False, gap=8, name="稳定区高差分布直方图", title="稳定区2021年与2019年高程之差（mm）的分布", vmax=math.ceil(max(share)) + 1)
-    p.play((gf, "up"))
-
-    # 7 软件 ------------------------------------------------------------
-    p = page("软件四步完成一次两期收方", "软件由C++计算内核、桌面端和命令行端组成，共用一个内核。右边是工况1B的实际运行界面。操作分四步：载入两期测点和边界，构网并剖分零线，用方格网或断面在同一张图上复核，最后导出图纸和明细。工况1B全流程14.7毫秒，其中零线积分只占0.2毫秒。", "界面：tin-earthwork桌面端计算工况1B；用时在Apple M4上测得")
-    for i, (h, t) in enumerate([("载入", "两期测点和收方边界，检查重号、越界和自交"), ("剖分", "约束构网，沿零线切开跨零三角形"), ("复核", "叠加方格网、断面和三维视图互相核对"), ("导出", "DXF图、点表和逐三角形明细")]):
-        y = 1.6 + i * 1.22
-        p.badge(0.6, y + 0.05, 0.5, str(i + 1))
-        p.text(1.3, y, 2.9, 0.4, h, 20, INK, bold=True, anchor="m")
-        p.text(1.3, y + 0.43, 2.95, 0.7, t, 14, MUTED, line=1.1)
-    pic = p.picture(CAHSR / "ui_cahsr_2d.png", 4.6, 1.6, 8.133, 4.575, "桌面端计算工况1B的界面截图", rounded=True)
-    pic.line.width = Pt(0.75)
-    set_color(pic.line.color, GREY)
-    p.text(4.6, 6.3, 8.133, 0.4, [[("2363", {"bold": True, "color": TEAL}), (" 个测点　　", {}), ("3563", {"bold": True, "color": TEAL}), (" 个三角形　　", {}), ("510", {"bold": True, "color": TEAL}), (" 个跨零　　全流程 ", {}), ("14.7 ms", {"bold": True, "color": TEAL})]], 16, INK, anchor="m", name="运行指标")
-    p.play((pic, "fade"))
-
-    # 8 剖分 ------------------------------------------------------------
-    p = page("沿零线切开三角形，挖填不再抵消", "用一个例子说明。三角形平面面积100平方米，三个顶点一个挖2米、两个各填1米。平均高差正好是零，按平均高差算，挖填都是零。沿零线切开后，挖方29.6方，填方29.6方。净方没变，但挖方和填方都算出来了。公式是解析的，不需要加密网格。", "示例：三角形平面面积A = 100 m²，顶点高差 +2 m、−1 m、−1 m（挖为正）")
-
-    def tri(x0, split):
-        T, L, R = (x0 + 2.1, 1.95), (x0, 4.75), (x0 + 4.2, 4.75)
-        if split:
-            f = 2 / 3
-            m1 = (T[0] + (L[0] - T[0]) * f, T[1] + (L[1] - T[1]) * f)
-            m2 = (T[0] + (R[0] - T[0]) * f, T[1] + (R[1] - T[1]) * f)
-            sh = [p.poly([T, m1, m2], RED, None, name="挖方部分"), p.poly([m1, L, R, m2], BLUE, None, name="填方部分"),
-                  p.line(*m1, *m2, WHITE, 3, name="零线")]
-            p.text(T[0] - 0.7, 3.05, 1.4, 0.4, "挖", 20, WHITE, bold=True, align="c", anchor="m")
-            p.text(T[0] - 0.7, 4.1, 1.4, 0.4, "填", 20, WHITE, bold=True, align="c", anchor="m")
-            p.text(m2[0] + 0.12, m2[1] - 0.2, 0.7, 0.4, "零线", 14, MUTED, anchor="m")
-        else:
-            sh = [p.poly([T, L, R], GREY, None, name="整体计算")]
-            p.text(T[0] - 0.9, 3.65, 1.8, 0.4, "平均高差 0", 16, INK, bold=True, align="c", anchor="m")
-        p.text(T[0] + 0.15, T[1] - 0.2, 0.9, 0.35, "+2 m", 14, INK, bold=True, anchor="m")
-        p.text(L[0] - 0.1, 4.83, 0.9, 0.35, "−1 m", 14, INK, bold=True, anchor="m")
-        p.text(R[0] - 0.8, 4.83, 0.9, 0.35, "−1 m", 14, INK, bold=True, align="r", anchor="m")
-        return sh
-
-    tri(1.35, False)
-    s2 = tri(7.78, True)
-    p.text(0.6, 1.45, 3.0, 0.4, "按平均高差计算", 18, MUTED, bold=True, anchor="m")
-    p.text(7.03, 1.45, 3.0, 0.4, "沿零线剖分", 18, TEAL, bold=True, anchor="m")
-    p.text(1.35, 5.3, 4.2, 0.55, [[("挖 0　　填 0", {"bold": True})]], 24, MUTED, align="c", anchor="m", name="结果")
-    r2 = p.text(7.33, 5.3, 5.1, 0.55, [[("挖 29.6", {"color": RED}), ("　　", {}), ("填 29.6", {"color": BLUE}), ("  m³", {"size": 16, "color": MUTED})]], 24, bold=True, align="c", anchor="m", name="结果")
-    p.text(0.6, 6.15, 12.13, 0.5, "一挖两填时　V挖 = A·p³ / [ 3(p+q)(p+r) ]，　V填 = V挖 − A(p−q−r)/3　　p、q、r为顶点高差的绝对值", 15, INK, align="c", anchor="m", name="公式")
-    p.play((s2[0], "fade"), (s2[1], "fade"), (r2, "fade"))
-
-    # 9 整体精度 --------------------------------------------------------
+    DATA = "数据：USGS 3DEP 1 m裸地地形，2019年、2021年"
     sA, sB = bm["static_shared"]["A"], bm["static_shared"]["B"]
-    M = [("约束TIN", "split", TEAL)] + [(f"{g} m方格网", f"indep_grid_{g}m", GRID[g]) for g in (2, 5, 10, 20)]
-    r2f = lambda v: round(abs(float(v)), 2)
-    p = page("同一批测点下，TIN误差低于方格网", "这是整体精度。所有方法用完全相同的测点，方格网直接由测点插值，不借用三角网面。左图是工况1B，TIN的挖方误差2.03%，填方1.45%，都是最低的。右图是工况1A的挖方，几乎全部来自窄边沟，差别最大：TIN是10.3%，20米方格网到了66.9%。同时要说明，如果边界没有实测高程，2到5米方格网的总量精度与TIN相当。", "参照值：两期DEM在边界内按0.10 m步长求积；工况1B净方误差以挖填总量为分母")
-    g1 = p.chart(XL_CHART_TYPE.COLUMN_CLUSTERED, 0.6, 1.5, 7.5, 4.35, ["挖方", "填方", "净方"], [(n, [r2f(v) for v in sB[k]["error_pct"]]) for n, k, _ in M],
-                 colors=[c for *_, c in M], title="工况1B全线　相对误差（%）", name="工况1B误差柱状图", gap=45, vmax=14.5)
-    g2 = p.chart(XL_CHART_TYPE.BAR_CLUSTERED, 8.5, 1.5, 4.233, 4.35, [n for n, *_ in M], [("挖方误差", [r2f(sA[k]["error_pct"][0]) for _, k, _ in M])],
-                 colors=[[c for *_, c in M]], title="工况1A边沟挖方　相对误差（%）", name="工况1A挖方误差条形图", gap=45, vmax=78)
-    g2.chart.category_axis.reverse_order = True
-    p.card(0.6, 6.05, 12.133, 0.7)
-    p.text(0.9, 6.05, 11.6, 0.7, [[("适用条件　", {"bold": True, "color": ORANGE}), ("若边界没有实测高程，2～5 m方格网的总量精度与TIN相当，TIN的优势主要在局部", {})]], 15, INK, anchor="m")
-    p.play((g1, "up"))
-    p.play((g2, "wipe"))
+    cut_ref = bm["references"]["B"]["reference_010"][0]
+    num = lambda v: f"{v:,.0f}".replace(",", " ") if abs(v) >= 10000 else f"{v:.0f}"
 
-    # 10 分区 -----------------------------------------------------------
-    zones = rw["geomorphic_zones"]["case_1B_zones"]
-    p = page("差距集中在零线与边界带", "再看误差出在哪里。把工况1B分成三个区。平缓主体区占了一半方量，TIN和2米方格网差别很小，1.8%对2.2%。真正拉开差距的是零线与边界带：方量只占7%，面积占到四成，TIN误差7.5%，2到10米方格网在17%到19%之间，加密格距也降不下来。所以平缓地段用方格网没问题，过渡地段要用约束TIN。", "工况1B；分区误差 = 挖、填方绝对误差之和 ÷ 该区挖填总量")
-    ser = [("约束TIN", [round(z["tin"]["err_pct"], 1) for z in zones])] + [(f"{g} m方格网", [round(z["grids"][f"grid_{g}m"]["err_pct"], 1) for z in zones]) for g in (2, 5, 10, 20)]
-    gf = p.chart(XL_CHART_TYPE.COLUMN_CLUSTERED, 0.6, 1.5, 8.6, 5.2, ["平缓主体区", "陡坡台阶区", "零线与边界带"], ser, colors=[TEAL] + [GRID[g] for g in (2, 5, 10, 20)],
-                 name="分区误差柱状图", title="分区相对误差（%）", gap=45, vmax=80)
-    p.card(9.5, 1.6, 3.233, 4.95)
-    p.text(9.8, 1.85, 2.7, 0.4, "零线与边界带", 18, INK, bold=True, anchor="m")
-    for k, (v, t) in enumerate([("39.9%", "占收方面积"), ("7.1%", "占挖填总量")]):
-        p.text(9.8, 2.5 + k * 1.15, 2.7, 0.6, v, 32, ORANGE, bold=True, anchor="m", name="占比")
-        p.text(9.8, 3.1 + k * 1.15, 2.7, 0.35, t, 14, MUTED)
-    p.text(9.8, 4.95, 2.7, 1.4, "格距由10 m加密到2 m，误差仍在17%以上，根源不在格距", 15, INK, line=1.25)
-    p.play((gf, "up"))
+    # 封面 --------------------------------------------------------------
+    p = page(None, "各位专家好，我汇报的题目是《高铁两期土方约束TIN软件应用与精度分析》。屏幕上是这次试验用的工点，加州高铁美利坚大道立交，用公开的激光雷达地形做成的沙盘。蓝色是填起来的引道，红色是挖下去的取土坑和边沟。为了看得清楚，高度放大了2.5倍。",
+             full=(ASSET / "cover.jpg", "加州高铁美利坚大道立交竣工地形沙盘，蓝色为填方，红色为挖方"))
+    p.text(0.7, 0.75, 11.5, 1.6, ["高铁两期土方约束TIN软件", "应用与精度分析"], 42, INK, bold=True, line=1.08, name="标题")
+    p.text(0.72, 2.55, 9.0, 0.75, ["蒋志伟　李邵岩　助理工程师", "安徽铁建工程有限公司"], 18, INK, line=1.25, name="作者单位")
 
-    # 11 布点 -----------------------------------------------------------
-    p = page("先均匀、再沿坡折线，可少布约三成测点", "测点怎么布也有讲究。实线是沿坡折线布点，55%的点均匀控制，45%沿坡肩、坡脚和沟底。800个点时，TIN误差从2.48%降到1.78%；换算下来，达到同样精度可以少布27%到31%的内部测点。但是只有200个点时，坡折线把面上的控制点占掉了，误差反而更大。所以顺序是先均匀控面，再沿坡折线加密。每组试验做了5次取平均。", "工况1B；5组随机测点均值；边界点均为1163个；坡折线由竣工地形坡度变化识别；纵轴为对数坐标")
-    ns = [str(r["n"]) for r in fair["uniform"]]
-    pick = lambda s, k: [round(r["mean"][k], 2) for r in fair[s]]
-    gf = p.chart(XL_CHART_TYPE.LINE_MARKERS, 0.6, 1.5, 7.9, 5.2, ns, [("5 m方格网，均匀", pick("uniform", "grid_5m")), ("5 m方格网，坡折线", pick("breakline", "grid_5m")), ("TIN，均匀", pick("uniform", "tin")), ("TIN，坡折线", pick("breakline", "tin"))],
-                 colors=[(GRID[10], True), (GRID[10], False), (TEAL, True), (TEAL, False)], log=True, vmin=0.1, vmax=100, val_axis=True, fmt="0.0#", label_only=[3], name="布点方式收敛折线图", title="挖填平均误差（%）随内部测点数的变化")
-    dl = gf.chart.plots[0].series[3].data_labels
-    dl.position = XL_LABEL_POSITION.BELOW
-    for idx in (1, 0):  # 前两档曲线靠得近，不标数
-        el = etree.fromstring(f'<c:dLbl xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:idx val="{idx}"/><c:delete val="1"/></c:dLbl>')
-        dl._element.insert(0, el)
-    for k, (c, h, a, b, t) in enumerate([(TEAL, "800个内部测点", "2.48%", "1.78%", "坡折线布点有效"), (ORANGE, "200个内部测点", "6.56%", "8.15%", "面上控制不足，误差反而增大")]):
-        y = 1.6 + k * 2.55
-        p.card(8.9, y, 3.833, 2.35)
-        p.text(9.2, y + 0.2, 3.3, 0.35, h, 16, INK, bold=True, anchor="m")
-        p.text(9.2, y + 0.75, 3.4, 0.65, [[(a, {"color": MUTED, "size": 22}), ("  →  ", {"color": MUTED, "size": 20}), (b, {"color": c, "size": 32, "bold": True})]], anchor="m", name="误差变化")
-        p.text(9.2, y + 1.65, 3.3, 0.4, t, 14, MUTED, anchor="m")
-    p.play((gf, "wipe"))
-
-    # 12 误差传递 -------------------------------------------------------
-    reg = {(r["kind"], r["mm"], r.get("length", 0)): r for r in bm["rtk_case_1B"]["regimes"]}
-    base = reg[("iid", 4, 0)]["mean"][2]
-    p = page("观测噪声会抵消，基准偏移不会", "这一页解释为什么先配准。单点误差同样是10毫米：各点独立时，两千多个点互相抵消，净方标准差只有24方；误差在100米范围内相关时，升到451方；如果是整体偏10毫米，就是851方，一点都抵消不掉。本工点实测偏了81毫米，对应6880方。所以多测点解决不了基准问题，只能靠联测稳定点。", "工况1B；随机误差各模拟300次，取净方标准差；基准偏移为确定性偏差")
-    rows = [("10 mm 独立噪声", reg[("iid", 10, 0)]["sd"][2], TEAL)] + [(f"10 mm 相关噪声（{L} m）", reg[("correlated", 10, L)]["sd"][2], TEAL) for L in (20, 50, 100)]
-    rows += [("10 mm 整体偏移", reg[("datum", 10, 0)]["mean"][2] - base, ORANGE), ("80.86 mm 本工点偏移", reg[("datum_real_uncorrected", 80.86, 0)]["mean"][2] - base, ORANGE)]
-    gf = p.chart(XL_CHART_TYPE.BAR_CLUSTERED, 0.6, 1.5, 8.5, 5.2, [r[0] for r in rows], [("净方影响", [round(r[1]) for r in rows])], colors=[[r[2] for r in rows]], fmt="0", gap=45, vmax=7800,
-                 name="误差对净方影响条形图", title="对净方的影响（m³）")
+    # 问题 --------------------------------------------------------------
+    p = page("同一批测点，20 m方格网少算了1.9万方挖方",
+             "先看一个结果。这个工点用同样的2363个测点，分别用TIN和不同格距的方格网算挖方。参照值是14.6万方。TIN少算不到3千方，20米方格网少算了将近1.9万方。测量没有问题，点也是同一批，差别全在算法上。下面就讲差在哪里、怎么避免。",
+             "工况1B。参照值由两期1 m地形在收方边界内按0.10 m步长求积得到")
+    p.text(0.6, 1.75, 3.6, 0.4, "挖方参照值", 18, MUTED, name="说明")
+    p.text(0.6, 2.15, 3.8, 0.8, [[(num(cut_ref), {"size": 40, "bold": True}), (" m³", {"size": 20})]], name="参照值")
+    p.text(0.6, 3.35, 3.5, 2.2, ["2363个测点完全相同。", "方格网的角点高程，", "也只用这批测点插值。"], 18, INK, line=1.3)
+    short = [(n, cut_ref - sB[k]["volume"][0], c) for n, k, c in
+             [("软件（约束TIN）", "split", TEAL)] + [(f"{g} m方格网", f"indep_grid_{g}m", GRID[10]) for g in (2, 5, 10, 20)]]
+    gf = p.chart(XL_CHART_TYPE.BAR_CLUSTERED, 4.7, 1.45, 8.1, 5.2, [a for a, *_ in short], [("少算的挖方", [round(b) for _, b, _ in short])], colors=[[c for *_, c in short]],
+                 fmt="#\\ ##0", gap=55, vmax=21500, size=18, title="比参照值少算的挖方（m³）", name="各算法少算的挖方")
     gf.chart.category_axis.reverse_order = True
-    p.card(9.5, 1.6, 3.233, 4.95)
-    p.text(9.8, 1.95, 2.7, 0.9, [[("287", {"size": 48, "bold": True, "color": ORANGE}), (" 倍", {"size": 20, "bold": True, "color": ORANGE})]], anchor="m", name="关键数字")
-    p.text(9.8, 2.95, 2.7, 1.1, "本工点基准偏移的影响，相当于10 mm独立噪声的倍数", 15, INK, line=1.25)
-    p.text(9.8, 4.55, 2.7, 1.7, ["占净方的33.2%", "占挖填总量的2.5%", "增加测点无法消除"], 15, MUTED, after=8)
-    p.play((gf, "wipe"))
 
-    # 13 性能 -----------------------------------------------------------
-    tri_r = rw["cahsr_scaling"]["triangulation"]
-    p = page("60万点构网用时0.13秒", "性能方面，60万个点构网用时0.13秒，内存70兆，机载点云的内业处理够用。对照对象是Python里常用的Qhull，它是面向任意维数的通用程序，还包含Python调用开销，所以这个加速比只说明常用脚本方案与本内核的差别，不能推广到其他专用程序。可靠性方面，在工点坐标附近构造了1.2万组近共线点，没有出现误判。", "Apple M4，预热后3次计时取中位数；Qhull经SciPy调用；纵轴为对数坐标，横轴各档不等距")
-    show = [r for r in tri_r]
-    lab = lambda n: f"{n // 10000}万" if n >= 10000 else f"{n / 1000:g}千"
-    gf = p.chart(XL_CHART_TYPE.LINE_MARKERS, 0.6, 1.5, 7.4, 5.2, [lab(r["n"]) for r in show], [("SciPy/Qhull", [round(r["qhull_median_ms"], 2) for r in show]), ("本文内核", [round(r["cpp_median_ms"], 2) for r in show])],
-                 colors=[(GRID[10], False), (TEAL, False)], log=True, vmin=0.1, vmax=10000, val_axis=True, labels=False, name="构网用时折线图", title="构网用时（ms）随测点数的变化")
-    for k, (v, u, t) in enumerate([("44.6", " 倍", "60万点时Qhull与本文用时之比；x86服务器复测为59.0倍"), ("70", " MB", "60万点时的峰值内存，Qhull为1136 MB"), ("0", " 误判", "12 000组近共线点；未平移坐标的写法最高误判84.3%")]):
-        y = 1.6 + k * 1.7
-        p.card(8.4, y, 4.333, 1.5)
-        p.text(8.65, y, 1.9, 1.5, [[(v, {"size": 32, "bold": True, "color": TEAL}), (u, {"size": 14, "bold": True, "color": TEAL})]], anchor="m", name="指标")
-        p.text(10.6, y, 1.95, 1.5, t, 14, INK, anchor="m", line=1.1)
-    p.play((gf, "wipe"))
+    # 工点 --------------------------------------------------------------
+    m = marks("site_2019")
+    p = page("试验工点：加州高铁美利坚大道立交", "工点在加州弗雷斯诺县。美国地质调查局在2019年和2021年各扫过一次，正好一次在施工前，一次在竣工后。这是2019年的样子，中间有一条南北向的线路，两边是农田和料堆。", DATA + "；高度放大2.5倍",
+             full=(ASSET / "site_2019.jpg", "施工前地形沙盘"))
+    p.text(0.6, 1.08, 6.0, 0.45, "2019年，施工前", 20, INK, name="时间")
+    p = page("试验工点：加州高铁美利坚大道立交", "这是2021年，同一个角度。东西两侧填起了引道，从上面跨过中间的线路；北边挖了取土坑。填得最高的地方10.6米，挖得最深的地方8.06米。中间46米宽的缺口是桥跨，没有填土。这个工点2020年11月通车。", DATA + "；高度放大2.5倍",
+             full=(ASSET / "site_2021.jpg", "竣工后地形沙盘，蓝色为填方，红色为挖方"))
+    p.text(0.6, 1.08, 6.0, 0.45, "2021年，竣工后", 20, INK, name="时间")
+    site_labels(p, marks("site_2021"))
 
-    # 14 抽稀 -----------------------------------------------------------
+    # 平面 --------------------------------------------------------------
+    p = page("两个收方边界，都带凹口", "收方边界按实际挖填范围来划。工况1A只算西引道，难在两侧边沟只有3到6米宽。工况1B算全线，难在中间46米的缺口，而且北边的取土坑紧挨着引道坡脚，挖和填贴在一起。")
+    top, k = 1.3, 840 / 13.333
+    y_hi = PLAN[3] - 47
+    pic = p.picture(ASSET / "plan.jpg", 0, top, 13.333, 7.5 - top, "两期高差平面图")
+    H = 840 / 16 * 9
+    pic.crop_top, pic.crop_bottom = 47 / H, 1 - (47 + (7.5 - top) * k) / H
+    at = lambda x, y: ((x - PLAN[0]) / k, top + (y_hi - y) / k)
+    p.poly([at(*q) for q in rings["B"]], None, INK, lw=2.5, name="工况1B边界")
+    p.poly([at(*q) for q in rings["A"]], None, YELLOW, lw=2.5, name="工况1A边界")
+    a, b = at(20, 222)
+    p.text(a, b, 4.6, 1.0, [[("工况1A　西引道", {"bold": True, "size": 20})], "25 192 m²，1109个测点"], 16, INK, line=1.15, name="工况1A")
+    p.line(a, b - 0.1, a + 0.9, b - 0.1, YELLOW, 4, name="图例1A")
+    a, b = at(560, 300)
+    p.text(a, b, 4.2, 1.0, [[("工况1B　全线和取土坑", {"bold": True, "size": 20})], "85 075 m²，2363个测点"], 16, INK, line=1.15, name="工况1B")
+    p.line(a, b - 0.1, a + 0.9, b - 0.1, INK, 4, name="图例1B")
+
+    # 四处易错 ----------------------------------------------------------
+    p = page("算这种工点，有四个地方容易出错", "从缺口这边看过去，容易出错的地方有四处。第一是缺口，三角网不加边界约束，会直接跨过去，把没动的地也算进来。第二是坡脚，一个格子里又有挖又有填，取平均就抵消了。第三是大片没动过的地，如果两期高程起算面不一致，每平方米都会差一点，加起来就很多。第四在屏幕上看不出来：国家坐标有六七位整数，计算机存的位数有限，三个点快要共线的时候，可能判错方向，网就会乱。",
+             full=(ASSET / "gap.jpg", "从跨线缺口看两侧引道的沙盘近景"))
+    errors(p, marks("gap"))
+
+    # 基准 --------------------------------------------------------------
+    med = bm["metadata"]["datum_coregistration"]["median_bias_mm"]
+    dz = stable_dz(npz)
+    reg = {(r["kind"], r["mm"]): r["mean"][2] for r in bm["rtk_case_1B"]["regimes"] if r["kind"] in ("datum_real_uncorrected",) or (r["kind"], r["mm"]) == ("iid", 4)}
+    extra = reg[("datum_real_uncorrected", 80.86)] - reg[("iid", 4)]
+    p = page("没动过的地，两期高程差了81 mm", "算量之前先查基准。我们在施工区外取了29.6万个点，这些地方没有动过，两期高程相减应该在零附近。结果整体偏了81毫米。我们用中位数来改正，这样不受个别异常点影响。不改的话，全线净方要多计6880方，相当于净方的三分之一。这个差靠多测点抵消不了，只能每期都联测施工区外的稳定点。这81毫米里有多少是地面沉降、多少是测量系统差，这次没有分开。",
+             DATA + "；施工区外295 857个像元")
+    lo, hi, step = -250, 100, 10
+    cnt, _ = np.histogram(dz, bins=np.arange(lo, hi + step, step))
+    share, mids = cnt / len(dz) * 100, np.arange(lo, hi, step)
+    cats = [str(int(v)).replace("-", "−") for v in mids]
+    gf = p.chart(XL_CHART_TYPE.COLUMN_CLUSTERED, 4.3, 1.45, 8.6, 5.3, cats, [("像元占比（%）", [round(float(v), 2) for v in share])],
+            colors=[[ORANGE if v <= med < v + step else GRID[5] for v in mids]], labels=False, gap=6, size=16, name="稳定区高差分布", title="2021年减2019年的高程差（mm），每柱10 mm", vmax=math.ceil(max(share)) + 1)
+    # 固定绘图区位置，刻度数字单独标，各种软件打开都一致
+    gf.chart.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.NONE
+    pa = gf.chart._chartSpace.find(".//" + qn("c:plotArea"))
+    old = pa.find(qn("c:layout"))
+    if old is not None:
+        pa.remove(old)
+    C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+    pa.insert(0, etree.fromstring(f'<c:layout xmlns:c="{C}"><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/>'
+                                  '<c:x val="0.02"/><c:y val="0.13"/><c:w val="0.96"/><c:h val="0.75"/></c:manualLayout></c:layout>'))
+    x0, wd, yb = 4.3 + 8.6 * 0.02, 8.6 * 0.96, 1.45 + 5.3 * 0.88
+    for v in range(lo, hi + 1, 50):
+        x = x0 + wd * (v - lo) / (hi - lo)
+        p.line(x, yb, x, yb + 0.07, INK, 0.75, name="刻度")
+        p.text(x - 0.5, yb + 0.1, 1.0, 0.32, str(v).replace("-", "−"), 16, INK, align="c", name="刻度值")
+    p.text(0.6, 1.95, 3.6, 0.4, "中位数", 18, MUTED)
+    p.text(0.6, 2.35, 3.8, 0.8, [[("−80.86", {"size": 40, "bold": True, "color": ORANGE}), (" mm", {"size": 20, "color": ORANGE})]], name="中位数")
+    p.text(0.6, 3.4, 3.5, 0.8, ["两期基准一致的话，", "这个图应当以0为中心。"], 18, INK, line=1.25)
+    p.text(0.6, 4.65, 3.5, 0.4, "不改正，工况1B净方多计", 18, MUTED)
+    p.text(0.6, 5.05, 3.8, 0.8, [[(f"{extra:.0f}", {"size": 40, "bold": True, "color": ORANGE}), (" m³", {"size": 20, "color": ORANGE})]], name="多计净方")
+
+    # 软件：导入 ----------------------------------------------------------
+    ui = json.loads((ASSET / "ui_values.json").read_text(encoding="utf-8"))
+    SW = "tin-earthwork桌面端，工况1B"
+
+    def shot(p, name, x, y, w, ratio, alt):
+        pic = p.picture(ASSET / name, x, y, w, w * ratio, alt)
+        pic.line.width = Pt(0.75)
+        set_color(pic.line.color, GREY)
+        return y + w * ratio
+
+    p = page("导入两期测点，画好收方边界", "下面看软件怎么算这个工点。第一步，把两期测点导进来，施工前一期，竣工后一期。右边是测点表，点号、坐标、高程、高差都列出来，重复点、异常高程软件会先查一遍。第二步画收方边界，可以在图上手画，也可以从文件导入。这个工况一共2363个测点，边界66个拐点，凹进去的地方照实画，不用拉成矩形。", SW)
+    shot(p, "ui_load_map.png", 0.6, 1.4, 7.9, 578 / 989, "软件里导入的测点和收方边界")
+    shot(p, "ui_load_table.png", 8.8, 1.4, 3.93, 4.617 / 3.93, "软件里的测点表")
+    s_ = p.s.shapes[-1]
+    s_.crop_bottom = 1 - 4.617 / (3.93 * 685 / 401)
+    p.text(0.6, 6.2, 12.1, 0.5, "2363个测点，每点有两期高程。边界66个拐点，凹进去的地方照实画。", 18, INK, anchor="m")
+
+    # 软件：算量 ----------------------------------------------------------
+    p = page("点一次计算，构网和方量同时出来", "点一下计算，三角网和方量就都出来了。挖方14万3千方，填方12万4千方，净挖1万9千6百方。中间图上红的是挖，蓝的是填，橙色线是零线。右边下面是每个三角形的明细，点哪一行图上就定位到哪个三角形，对账的时候可以一个一个查。这个工况算一次不到一秒，改了边界马上可以重算。", SW)
+    shot(p, "ui_calc_full.png", 3.75, 1.35, 9.583, 9 / 16, "软件算完工况1B的界面")
+    vol = sB["split"]["volume"]
+    p.table(0.6, 1.35, [0.95, 1.95], [["", "m³"], ["挖方", num(vol[0])], ["填方", num(vol[1])], ["净方", num(vol[2])]], row_h=[0.45, 0.68, 0.68, 0.68], size=20, align="lr",
+            colors={(1, 1): RED, (2, 1): BLUE, (3, 1): INK}, name="软件算量结果")
+    p.text(0.6, 4.2, 2.9, 2.2, ["3563个三角形，", "其中509个跨零线。", "", "每个三角形的挖填方", "都能单独查。"], 18, INK, line=1.2)
+
+    # 软件：跨零三角形 -----------------------------------------------------
+    p = page("零线穿过的三角形，切开来算", "这是软件里选中的一个三角形，在东引道南边的坡脚。三个角，一个填了1.81米，另外两个挖了0.53米和1.09米。如果三个高差取平均，正负一抵，整块就只剩3.7方填方，挖方是零。软件沿零线把它切成两块，挖13.4方，填17.2方。全工况有509个这样的三角形，不切开的话，挖方和填方各要少算381方。", SW + "，编号2427的三角形，面积58.86 m²")
+    shot(p, "ui_tri_map.png", 0.6, 1.4, 7.2, 556 / 911, "软件中选中的跨零三角形")
+    pt = lambda u, v: (0.6 + 7.2 * u, 1.4 + 7.2 * 556 / 911 * v)
+    for (u, v), t, dx, dy, al in (((0.513, 0.197), "填1.81 m", 0.12, -0.42, "l"), ((0.391, 0.617), "挖0.53 m", -1.32, -0.2, "r"), ((0.596, 0.684), "挖1.09 m", 0.14, -0.12, "l")):
+        a, b = pt(u, v)
+        p.text(a + dx, b + dy, 1.2, 0.35, t, 16, INK, bold=True, align=al, anchor="m", name="顶点高差")
+    p.table(8.2, 1.4, [2.05, 1.2, 1.283], [["算法", "挖方", "填方"], [["三个高差", "取平均"], "0", "3.7 m³"], [["沿零线", "切开"], "13.4 m³", "17.2 m³"]], row_h=[0.45, 0.95, 0.95], size=18, align="lrr",
+            bold_rows=(2,), name="跨零三角形算法对比")
+    cut_gap = sB["split"]["volume"][0] - sB["unsplit"]["volume"][0]
+    p.text(8.2, 4.1, 4.55, 1.0, [[("V = A p³ ÷ [3 (p+q)(p+r)]", {"size": 20})], "p是单独一侧的高差，q、r是另外两个"], 16, INK, line=1.25, name="公式")
+    p.text(8.2, 5.2, 4.5, 0.9, ["全工况509个跨零三角形，", f"不切开，挖、填各少算{cut_gap:.0f} m³。"], 18, INK, line=1.2)
+
+    # 软件：核对 ----------------------------------------------------------
+    p = page("算完，在软件里换两种办法核对", "算完不能只信一个数。软件里可以换两种办法核对。一种是叠方格网，一种是切平行断面。断面法和TIN比，挖方差0.2%，填方差2%，两种算法对得上。方格网取5米时也很接近，取20米差了6.4%。要说明一下，软件里核对用的方格网，角点高程是从三角网上取的，边界也按实际裁，所以比工地上手算的方格网要准，它只用来查错。后面做精度对比，用的是按测点单独插值的传统方格网。", SW + "。核对用方格网的角点高程取自三角网，只用来查错；后面的精度对比另用测点插值的传统方格网")
+    b1 = shot(p, "ui_grid_map.png", 0.6, 1.85, 6.3, 275 / 860, "软件里叠加20米方格网")
+    p.text(0.6, 1.38, 6.0, 0.4, "叠20 m方格网", 18, INK, bold=True, anchor="m")
+    shot(p, "ui_sec_map.png", 0.6, b1 + 0.65, 6.3, 275 / 860, "软件里的平行断面位置")
+    p.text(0.6, b1 + 0.18, 6.0, 0.4, "切断面，间距20 m，共40条", 18, INK, bold=True, anchor="m")
+    rel = lambda v: f"{100 * (v / vol[0] - 1):+.1f}%".replace("-", "−")
+    rows = [["", "挖方（m³）", "填方（m³）", "挖方相差"], ["软件TIN", num(vol[0]), num(vol[1]), "—"]]
+    rows += [[t, num(ui[k][0]), num(ui[k][1]), rel(ui[k][0])] for t, k in (("平行断面，20 m", "sections20"), ("方格网，5 m", "grid5"), ("方格网，10 m", "grid10"), ("方格网，20 m", "grid20"))]
+    p.table(7.3, 1.38, [1.85, 1.25, 1.25, 1.083], rows, row_h=0.42, size=16, head=13, align="lrrr", bold_rows=(1,), name="软件内核对结果")
+    shot(p, "ui_sec_plot.png", 7.3, 4.05, 3.35, 334 / 401, "软件里的K0+520断面")
+    p.text(10.85, 4.1, 1.95, 2.4, [[("K0+520断面", {"bold": True})], "左边是东引道，", "右边是取土坑。", "填高7.08 m，", "挖深7.55 m。"], 16, INK, line=1.2, name="断面说明")
+
+    # 软件：导出 ----------------------------------------------------------
+    p = page("图纸和计算明细直接导出", "核对没问题，就可以导出。左边是平面图，挖填分区、零线、边界和断面位置都在上面，箭头是软件给的土方调配建议。右边是断面图，每条断面都标了挖填面积和段间方量。左下是明细表，3563个三角形一行一个，面积、高差、挖填方都有，监理要抽查哪个都能查到，刚才那个2427号也在里面。图纸可以在CAD里打开。", SW + "导出文件")
+    p.text(0.6, 1.35, 5.9, 0.4, "平面图", 18, INK, bold=True, anchor="m")
+    shot(p, "exp_plan.png", 0.6, 1.8, 5.95, 560 / 1688, "软件导出的平面图")
+    p.text(6.85, 1.35, 5.8, 0.4, "断面图", 18, INK, bold=True, anchor="m")
+    shot(p, "exp_sections.png", 6.85, 1.8, 5.883, 1400 / 2320, "软件导出的断面图")
+    p.text(0.6, 3.95, 5.9, 0.4, "逐三角形明细（共3563行）", 18, INK, bold=True, anchor="m")
+    det = [["编号", "面积 m²", "平均高差 m", "挖方 m³", "填方 m³", "类型"]] + [[r[0], f"{float(r[4]):.2f}", f"{float(r[5]):.2f}".replace("-", "−"), f"{float(r[6]):.2f}", f"{float(r[7]):.2f}", r[9].replace("（零填挖线分割）", "")] for r in ui["detail"]]
+    p.table(0.6, 4.4, [0.85, 0.95, 1.15, 1.0, 1.0, 1.0], det, row_h=0.38, size=16, head=13, align="lrrrrr", name="逐三角形明细")
+    p.text(6.85, 5.6, 5.9, 0.9, ["图纸DXF、SVG　明细CSV　报告TXT、HTML", "地形面LandXML、ASC、OBJ、STL、GLB"], 16, INK, line=1.3, name="导出格式")
+
+    # 性能 --------------------------------------------------------------
+    tri_r = {r["n"]: r for r in rw["cahsr_scaling"]["triangulation"]}
+    p = page("60万个点，构网0.13秒", "速度方面，60万个点构网用0.13秒，内存70兆，机载点云在普通电脑上就能处理。对比的是Python里常用的Qhull。它是通用程序，计时里还包含了Python调用的开销，所以这个倍数不能套到其他专业软件上。可靠性也查过：在工点坐标附近造了1.2万组快要共线的点，没有判错。",
+             "Apple M4，预热后计时3次取中位数；Qhull经SciPy调用，计时含Python开销")
+    lab = lambda n: f"{n // 10000}万" if n >= 10000 else f"{n}"
+    p.chart(XL_CHART_TYPE.LINE_MARKERS, 0.5, 1.4, 6.4, 5.4, [lab(n) for n in tri_r], [("SciPy/Qhull", [round(r["qhull_median_ms"], 2) for r in tri_r.values()]), ("软件", [round(r["cpp_median_ms"], 2) for r in tri_r.values()])],
+            colors=[(GRID[10], False), (TEAL, False)], log=True, vmin=0.1, vmax=10000, val_axis=True, labels=False, size=14, name="构网用时", title="构网用时（ms），纵轴为对数坐标")
+    f1 = lambda v: f"{v:.1f}" if v < 1000 else f"{v:.0f}"
+    rows = [["测点数", "软件用时", "Qhull用时", "软件内存", "Qhull内存"]] + [[lab(n), f1(r["cpp_median_ms"]) + " ms", f1(r["qhull_median_ms"]) + " ms", f"{r['cpp_rss_mb']:.0f} MB", f"{r['qhull_rss_mb']:.0f} MB"] for n, r in tri_r.items() if n in (10000, 100000, 300000, 600000)]
+    p.table(7.2, 1.55, [0.95, 1.13, 1.23, 1.09, 1.133], rows, row_h=0.62, size=16, head=13, align="lrrrr", bold_rows=(4,), name="构网性能表")
+    p.text(7.2, 5.05, 5.5, 1.4, ["工点坐标附近12 000组近共线点，没有误判。", "不平移坐标的写法，最高误判84.3%。"], 18, INK, line=1.2, after=6)
+
+    # 抽稀 --------------------------------------------------------------
     tr = bm["thinning_cahsr_200k"]["trials"]
-    mean = lambda m, k, t: float(np.mean([r[m][k] for r in tr if abs(r["tolerance"] - t) < 1e-6]))
-    tols = (0.08, 0.15, 0.30)
-    p = page("容差抽稀能保住坡肩和台阶", "点云太密时要抽稀。对比两种办法，保留的点数完全相同。按固定格距抽稀，会把坡肩和台阶上的点删掉，最大残差4到5米。按容差抽稀，残差基本控制在设定值附近。两种方法的总方量差别都不大，区别在局部形态。补充一点：容差0.08米时，复核残差平均0.087米，略超设定值，原因是规则像元四点共圆，重新构网时对角线取法不同。", "2021年DEM抽取20万点，3组均值；两种方法保留点数相同")
-    gf = p.chart(XL_CHART_TYPE.COLUMN_CLUSTERED, 5.4, 1.5, 7.33, 5.2, [f"容差{t:.2f} m（保留{mean('adaptive', 'retention_pct', t):.1f}%）" for t in tols],
-                 [("容差抽稀", [round(mean("adaptive", "max_residual_m", t), 2) for t in tols]), ("等点数格网抽稀", [round(mean("grid", "max_residual_m", t), 2) for t in tols])],
-                 colors=[TEAL, GRID[10]], fmt="0.00", name="抽稀最大残差柱状图", title="最大高程残差（m）", gap=70, vmax=6)
-    # 示意剖面
-    p.card(0.6, 1.6, 4.5, 3.0)
-    prof = [(0.0, 0.95), (0.9, 0.9), (1.55, 0.1), (2.6, 0.08), (3.25, 0.9), (3.9, 0.95)]
-    P0 = lambda q: [(0.9 + a, 2.05 + b) for a, b in q]
-    p.poly(P0(prof), None, TEAL, lw=2.5, closed=False, name="容差抽稀剖面")
-    for a, b in P0(prof):
-        p.dot(a, b, 0.06, TEAL)
-    gp = [(0.0, 0.95), (1.3, 0.41), (2.6, 0.08), (3.9, 0.95)]
-    p.poly([(a, b + 1.3) for a, b in P0(prof)], None, GREY, lw=1.5, closed=False, name="原始剖面", dash=True)
-    p.poly([(a, b + 1.3) for a, b in P0(gp)], None, GRID[10], lw=2.5, closed=False, name="格网抽稀剖面")
-    for a, b in P0(gp):
-        p.dot(a, b + 1.3, 0.06, GRID[10])
-    p.text(0.9, 1.75, 2.0, 0.3, "容差抽稀", 13, TEAL, bold=True, anchor="m")
-    p.text(0.9, 3.1, 1.2, 0.3, "格网抽稀", 13, MUTED, bold=True, anchor="m")
-    p.text(0.6, 4.85, 4.5, 1.8, ["坡肩、台阶处的点由残差决定去留", "固定格距会跳过坡肩，陡坡被削平", "两者的总方量偏差都在1.1%以内"], 15, INK, after=9, line=1.15)
-    p.play((gf, "up"))
+    mean = lambda q, w, t: float(np.mean([r[q][w] for r in tr if abs(r["tolerance"] - t) < 1e-6]))
+    nn = np.load(ASSET / "thin_surfaces.npz")["n"]
+    p = page("同样只留3%的点，按格距抽稀，路堤端头走了样", "点云太密要抽稀。三张图是东引道靠缺口这一头，都是用抽稀后的点重新构网画出来的。左边是原始的20万点。中间按容差抽，只留3%，坡肩坡脚还在，最大误差0.3米。右边按格距抽，留的点数一样，端头的坡面已经走样，最大误差5.3米。总方量两种办法差得都不多，1.1%以内，但要放样、要画断面，就得用中间这种。还有一点，容差设0.08米的时候，复核下来平均0.087米，会略微超一点。",
+             "2021年地形抽取20万点；最大误差为3组试验平均；高度放大2.5倍")
+    for i, (f, h, a, b, c) in enumerate([("full", "原始点云", f"{nn[0] - 4:,}".replace(",", " ") + "个点", "", INK), ("adaptive", "按容差0.30 m抽稀", f"{nn[1]}个点", f"最大误差{mean('adaptive', 'max_residual_m', .3):.2f} m", TEAL), ("grid", "按格距抽稀", f"{nn[2]}个点", f"最大误差{mean('grid', 'max_residual_m', .3):.2f} m", RED)]):
+        x = 0.25 + i * 4.3
+        p.picture(ASSET / f"thin_{f}.png", x, 1.15, 4.23, 4.23 * 0.8, h + "后的地形")
+        p.text(x + 0.35, 4.85, 3.8, 0.45, h, 20, INK, bold=True, anchor="m")
+        p.text(x + 0.35, 5.35, 3.8, 0.9, [a] + ([[(b, {"bold": True, "color": c})]] if b else []), 18, INK, line=1.15)
 
-    # 15 规程 -----------------------------------------------------------
-    p = page("现场按三步执行", "把试验结论落到现场，就是三步。第一步配准，每期都联测施工区外的稳定点，算量前先核对。第二步布点，先均匀控面，再沿坡肩、坡脚、沟底和桥台缺口加密，边界点要实测高程。第三步算量，用凹边界约束和零线剖分；平缓地段可以用2到5米方格网复核，零线附近、窄沟和斜边界不要用10米以上格距。")
-    for i, (h, l1, l2, why) in enumerate([
-        ("配准", "每期联测施工区外的稳定点", "算量前检核并改正两期高程偏移", "偏移81 mm，净方多计6880 m³"),
-        ("布点", "先均匀控面，再沿坡肩、坡脚、沟底加密", "收方边界和桥台缺口实测高程", "达到同等精度少布约三成内部测点"),
-        ("算量", "凹边界约束，沿零线剖分", "平缓地段可用2～5 m方格网复核", "过渡带TIN 7.5%，方格网超17%"),
-    ]):
-        y = 1.6 + i * 1.72
-        bg = p.card(0.6, y, 12.133, 1.5)
-        p.badge(0.95, y + 0.4, 0.7, str(i + 1), size=24)
-        t0 = p.text(1.95, y, 1.3, 1.5, h, 26, INK, bold=True, anchor="m")
-        p.text(3.45, y, 5.2, 1.5, [l1, l2], 17, INK, anchor="m", after=6)
-        p.text(9.1, y, 3.35, 1.5, [[("依据", {"size": 12, "color": MUTED})], [(why, {"color": TEAL, "bold": True})]], 15, anchor="m", after=3, name="依据")
+    # 对比：算法 ----------------------------------------------------------
+    p = page("同一段坡脚，两种算法怎么算", "下面讲软件结果和传统方格网的精度对比。先看两种算法差在哪里。这是东引道北坡脚130米长的一段，黑线是零线。左边是软件的三角网，黄色的三角形被零线穿过，切开来，挖归挖、填归填。右边是10米方格网，每个格子四个角的高差取平均，打斜线的格子四个角有挖有填，也只能整格算成挖或者填，挖和填就互相抵消了。边界也一样，格子压在边界上，要么整格算进来，要么整格不要。两种算法用的测点完全一样，方格网的角点高程也是由这些测点插值出来的。",
+             "工况1B东引道北坡脚，图幅130 m × 72 m；黑线为零线")
+    for i, (f, h, t, alt) in enumerate([("map_zero_tin.png", "软件：约束TIN", "零线穿过的三角形切开，挖、填分开计；\n边界上的三角形按边界裁", "约束三角网与零线"),
+                                        ("map_zero_grid.png", "传统：10 m方格网", "四个角高差取平均，整格算挖或算填；\n压在边界上的格子整取整舍", "10米方格网与零线")]):
+        x = 0.6 + i * 6.165
+        p.text(x, 1.4, 5.9, 0.45, h, 20, INK, bold=True, anchor="m")
+        p.picture(ASSET / f, x, 1.95, 5.965, 5.965 * 72 / 130, alt)
+        p.text(x, 5.95, 5.95, 0.8, t.split("\n"), 18, INK, line=1.15, name="算法说明")
+    for x, c, t in ((0.6, RED, "挖方"), (1.65, BLUE, "填方"), (2.7, YELLOW, "跨零线")):
+        p.shape(MSO_SHAPE.RECTANGLE, x, 5.48, 0.22, 0.22, c, name=f"图例{t}")
+        p.text(x + 0.31, 5.39, 1.6, 0.4, t, 16, INK, anchor="m")
+    p.text(6.765, 5.39, 5.9, 0.4, "白斜线：四个角有挖有填的格子", 16, INK, anchor="m")
 
-    # 16 局限 -----------------------------------------------------------
-    p = page("哪些结论可以直接用，哪些还要验证", "最后说明适用范围。做法可以直接用，具体数值不要照搬。我们只做了一处工点，测点是从DEM里抽取的，没有包含外业立尺误差。81毫米的偏移也没有分清多少是沉降、多少是测量系统差。下一步计划用国内在建工点的RTK实测数据再检验一次。")
-    for x, c, h, items in ((0.6, TEAL, "可以直接采用", ["先配准、再布点、后剖分的作业顺序", "平缓地段用2～5 m方格网复核", "零线、窄沟和斜边界处用约束TIN", "点云按容差抽稀，不按固定格距"]),
-                           (6.8, ORANGE, "还需进一步验证", ["误差数值来自一处工点，不宜照搬", "测点抽自DEM，未含外业立尺误差", "81 mm偏移未区分沉降与系统差", "下一步用国内在建工点RTK数据检验"])):
-        p.card(x, 1.6, 5.933, 4.95)
-        p.text(x + 0.4, 1.9, 5.1, 0.5, h, 22, c, bold=True, anchor="m")
-        for k, t in enumerate(items):
-            p.dot(x + 0.5, 3.02 + k * 0.82, 0.06, c)
-            p.text(x + 0.8, 2.72 + k * 0.82, 4.9, 0.6, t, 17, INK, anchor="m")
+    # 对比：方量 ----------------------------------------------------------
+    refB = bm["references"]["B"]["reference_010"]
+    p = page("工况1B：软件和方格网的方量对照", "这张表是全线的方量对照，单位都是方。第一行是参照值，用两期1米地形直接求积得到的。软件挖方少2975方，填方少1821方，净方少1154方。方格网从2米到20米，挖方都少6千方以上。最明显的是20米方格网，挖方少1万8千多方，净方只剩9243方，不到参照值的一半。要是拿它去结算或者安排弃土，差得就多了。",
+             "参照值由两期1 m地形在收方边界内按0.10 m步长求积得到；各算法用同一批2363个测点")
+    sg = lambda v: ("+" if v > 0 else "−") + num(abs(v))
+    rows = [["m³", "挖方", "与参照差", "填方", "与参照差", "净方", "与参照差"], ["参照值", *[x for v in refB for x in (num(v), "")]]]
+    for n, q in [("软件（约束TIN）", "split")] + [(f"{g} m方格网", f"indep_grid_{g}m") for g in (2, 5, 10, 20)]:
+        rows.append([n, *[x for v, r in zip(sB[q]["volume"], refB) for x in (num(v), sg(v - r))]])
+    p.table(0.6, 1.45, [2.733, 1.6, 1.5, 1.6, 1.5, 1.6, 1.6], rows, row_h=[0.5] + [0.68] * 6, size=20, head=16, align="lrrrrrr",
+            colors={**{(2, c): TEAL for c in range(7)}, **{(6, c): RED for c in (2, 4, 6)}}, name="方量对照表")
+    p.text(0.6, 6.2, 12.1, 0.5, "20 m方格网的净方不到参照值的一半。", 18, INK, anchor="m")
 
-    # 17 封底 -----------------------------------------------------------
-    p = page(None, "回到开头这句话：先配准，再布点，后剖分。汇报完毕，请各位专家批评指正。", dark=True)
-    p.picture(ASSET / "hero.png", 0, 0, 13.333, 7.5, "加州高铁美利坚大道立交三维地形")
-    p.text(0.7, 5.0, 12.0, 0.8, "先配准，再布点，后剖分", 38, WHITE, bold=True, anchor="m", name="标题")
-    p.text(0.7, 5.95, 12.0, 0.45, "汇报完毕，请批评指正", 20, MIST, name="致谢")
-    p.text(0.7, 6.55, 8.0, 0.4, "蒋志伟　李邵岩", 16, WHITE, bold=True, name="作者")
-    p.text(9.0, 6.55, 3.73, 0.4, "安徽铁建工程有限公司", 16, WHITE, align="r", name="单位")
+    # 对比：误差 ----------------------------------------------------------
+    M = [("软件（TIN）", "split", TEAL)] + [(f"{g} m方格网", f"indep_grid_{g}m", GRID[g]) for g in (2, 5, 10, 20)]
+    r2f = lambda v: round(abs(float(v)), 2)
+    p = page("测点相同，软件的误差比2～20 m方格网都小", "全部算下来，两个工况里TIN的误差都比方格网小。工况1A的挖方几乎都来自窄边沟，差别最明显：TIN是10.3%，20米方格网到了66.9%。TIN自己在窄沟里也有10%，说明沟底的点还不够。另外要说清楚：如果边界上没有实测高程，2到5米方格网和TIN就差不多了。",
+             "参照值由两期1 m地形求积得到；工况1B净方误差以挖填总量为分母")
+    p.chart(XL_CHART_TYPE.COLUMN_CLUSTERED, 0.5, 1.4, 7.7, 4.75, ["挖方", "填方", "净方"], [(n, [r2f(v) for v in sB[q]["error_pct"]]) for n, q, _ in M],
+            colors=[c for *_, c in M], title="工况1B全线，误差（%）", name="工况1B误差", gap=45, overlap=0, vmax=14.5, size=14)
+    g2 = p.chart(XL_CHART_TYPE.BAR_CLUSTERED, 8.5, 1.4, 4.4, 4.75, [n for n, *_ in M], [("挖方误差", [r2f(sA[q]["error_pct"][0]) for _, q, _ in M])],
+                 colors=[[c for *_, c in M]], title="工况1A边沟挖方，误差（%）", name="工况1A挖方误差", gap=45, vmax=80, size=14)
+    g2.chart.category_axis.reverse_order = True
+    p.text(0.6, 6.3, 12.1, 0.45, "收方边界没有实测高程时，2～5 m方格网的总量精度与软件相当。", 18, INK, anchor="m", name="适用条件")
+
+    # 对比：误差位置 -------------------------------------------------------
+    er = json.loads((ASSET / "map_err.json").read_text(encoding="utf-8"))
+    p = page("误差落在哪里：软件和10 m方格网", "总量里正负误差会抵消，所以再看每个地方差多少。我们把工点分成10米见方的小块，一块一块和参照值比，颜色越深差得越多。上面是软件，深色的地方很少，主要在桥台那两处，那里高差变得很陡，测点跟不上。下面是10米方格网，取土坑的坑沿、引道坡脚、桥台两侧都是深色。把每块的误差加起来，软件是1万方出头，方格网将近2万5千方，是软件的2.4倍。",
+             "工况1B。每块误差＝挖、填方与参照值之差的绝对值之和，除以块面积折成厚度")
+    eh = 7.9 * 226 / 794
+    for i, (k, h) in enumerate((("tin", "软件（约束TIN）"), ("grid", "10 m方格网"))):
+        y = 1.4 + i * 2.72
+        p.picture(ASSET / f"map_err_{k}.png", 0.6, y + 0.3, 7.9, eh, h + "误差分布图")
+        p.text(0.6, y, 4.0, 0.4, h, 18, INK, bold=True, anchor="m")
+    t_, g_ = er["tin"], er["grid"]
+    p.table(9.0, 1.45, [1.65, 1.0, 1.083], [["", "软件", "方格网"], [["各块误差", "合计（m³）"], num(t_[0]), num(g_[0])], [["误差超过", "0.3 m的块"], str(t_[1]), str(g_[1])], ["总块数", str(t_[2]), str(g_[2])]],
+            row_h=[0.45, 0.95, 0.95, 0.62], size=18, align="lrr", colors={(1, 1): TEAL, (2, 1): TEAL}, name="逐块误差统计")
+    for i, c in enumerate(("F3F1EC", "F0C39A", "D9730D", "8E2F12", "4A1408")):
+        p.shape(MSO_SHAPE.RECTANGLE, 9.0 + i * 0.746, 5.35, 0.746, 0.26, RGBColor.from_string(c), name="误差色标")
+    p.text(9.0, 5.0, 3.7, 0.3, "每块误差厚度", 14, MUTED, anchor="m")
+    p.text(9.0, 5.66, 1.2, 0.3, "0", 14, INK, anchor="m")
+    p.text(10.26, 5.66, 1.2, 0.3, "0.5 m", 14, INK, align="c", anchor="m")
+    p.text(11.33, 5.66, 1.4, 0.3, "1 m以上", 14, INK, align="r", anchor="m")
+
+    # 分区 --------------------------------------------------------------
+    zones = rw["geomorphic_zones"]["case_1B_zones"]
+    p = page("误差主要出在零线和边界附近", "再看误差出在哪里。橙色是零线和边界附近的地方，面积占四成，方量只有7%。平缓的地方，TIN和2米方格网差不多。橙色这一带，TIN误差7.5%，方格网从10米加密到2米，误差还在17%以上，格子再小也没用。所以平缓地段用方格网没问题，坡脚、边沟和边界附近要用TIN。",
+             "工况1B。分区误差＝挖、填方绝对误差之和÷该区挖填总量")
+    p.picture(ASSET / "map_zones.png", 0.6, 1.5, 5.9, 5.9 * 262 / 820, "工况1B三类分区平面图")
+    tot = sum(z["true_gross_m3"] for z in zones)
+    zrow = [["", "分区", "面积", "方量", "软件误差"]]
+    for z, t in zip(zones, ("平缓主体", "陡坡台阶", "零线和边界附近")):
+        zrow.append(["", t, f"{z['area_share_pct']:.1f}%", f"{100 * z['true_gross_m3'] / tot:.1f}%", f"{z['tin']['err_pct']:.1f}%"])
+    p.table(0.6, 3.75, [0.4, 2.2, 1.05, 1.05, 1.2], zrow, row_h=0.6, size=18, align="llrrr", name="分区占比表")
+    for r, c in enumerate((RGBColor(0x8F, 0xA3, 0xAD), RGBColor(0x56, 0x70, 0x7C), ORANGE)):
+        p.shape(MSO_SHAPE.RECTANGLE, 0.6, 3.75 + 0.6 * (r + 1) + 0.18, 0.24, 0.24, c, name="分区图例")
+    ser = [("软件（TIN）", [round(z["tin"]["err_pct"], 1) for z in zones])] + [(f"{g} m方格网", [round(z["grids"][f"grid_{g}m"]["err_pct"], 1) for z in zones]) for g in (2, 5, 10, 20)]
+    p.chart(XL_CHART_TYPE.COLUMN_CLUSTERED, 6.75, 1.4, 6.2, 5.4, ["平缓主体", "陡坡台阶", "零线和边界附近"], ser, colors=[TEAL] + [GRID[g] for g in (2, 5, 10, 20)],
+            name="分区误差", title="分区误差（%）", gap=25, overlap=0, vmax=80, size=14)
+
+    # 布点图 ------------------------------------------------------------
+    U = {r["n"]: r["mean"]["tin"] for r in fair["uniform"]}
+    B = {r["n"]: r["mean"]["tin"] for r in fair["breakline"]}
+    p = page("同样800个点，沿坡肩坡脚布，误差更小", "布点也有讲究。两张图都是800个内部测点。左边均匀布，误差2.48%。右边拿出45%的点沿坡肩、坡脚、沟底布，误差降到1.78%。换算一下，要达到同样精度，可以少布大约三成的内部测点。不过点要够，如果总共只有200个点，都放到坡折线上，平面上就控制不住了，误差反而从6.56%升到8.15%。所以先均匀布一遍，再沿坡肩坡脚加密。坡折线是从竣工地形的坡度变化里找出来的，外业走一遍坡肩坡脚就能做到。",
+             "工况1B东侧；误差为全工况挖、填方误差的平均值，随机布点5次取平均；边界测点均为1163个")
+    for i, (f, h, v, c) in enumerate([("map_pts_uniform.png", "均匀布点", U[800], INK), ("map_pts_breakline.png", "55%均匀，45%沿坡折线", B[800], TEAL)]):
+        x = 0.6 + i * 6.165
+        p.picture(ASSET / f, x, 1.4, 5.965, 5.965 * 236 / 394, h + "平面图")
+        p.text(x, 5.1, 3.9, 0.6, h, 20, INK, bold=True, anchor="m")
+        p.text(x + 3.2, 5.05, 2.765, 0.7, [[("误差 ", {"size": 18}), (f"{v:.2f}%", {"size": 32, "bold": True, "color": c})]], align="r", anchor="m", name="误差")
+    p.text(0.6, 5.95, 12.1, 0.5, "红点沿坡肩、坡脚、沟底布。达到同样精度可少布约三成测点；点太少（200个）时仍应先均匀布。", 18, INK, anchor="m")
+
+    # 现场 --------------------------------------------------------------
+    p = page("用到工地上，要做好这三件事", "落到工地上是三件事。每期测量都要联测施工区外没动过的点，算量之前先核对基准。布点先均匀布一遍，再沿坡肩、坡脚、沟底和桥台缺口加密，收方边界一定要实测。算量用带边界约束的TIN，沿零线切开；平缓地段用2到5米方格网核对就行，坡脚、窄沟、斜边界不要用10米以上的格子。")
+    rows = [["", "怎么做", "这次试验的依据"],
+            ["测基准", ["每期都联测施工区外没动过的点，", "算量前先核对、改正"], ["基准差81 mm，", "净方多计6880 m³"]],
+            ["布测点", ["先均匀布，再沿坡肩、坡脚、沟底加密；", "收方边界和桥台缺口要实测高程"], ["800点以上时，", "可少布约三成内部测点"]],
+            ["算方量", ["按凹边界约束，沿零线切开；", "平缓地段可用2～5 m方格网核对"], ["零线、边界附近误差：", "软件7.5%，方格网17%以上"]]]
+    p.table(0.6, 1.45, [1.9, 6.0, 4.233], rows, row_h=[0.5, 1.5, 1.5, 1.5], size=20, head=16, bold_rows=(), colors={(r, 0): INK for r in (1, 2, 3)}, name="现场做法表")
+
+    # 不足 --------------------------------------------------------------
+    p = page("还没有解决的问题", "最后说说不足。第一，只做了一个工点，做法可以参考，误差的具体数字不要直接套用。第二，测点是从激光雷达地形里抽出来的，没有包含现场立尺、对中这些误差。第三，81毫米里沉降和测量误差各占多少，没有分开。下一步想在国内在建的工点上，用RTK实测数据再做一遍。",
+             full=(ASSET / "end.jpg", "从东南方向看工点沙盘"))
+    p.text(0.6, 1.25, 11.5, 2.2, ["只做了一个工点，误差的具体数字不能直接套用。", "测点取自激光雷达地形，没有包含现场立尺误差。", "81 mm里沉降和测量误差各占多少，还没有分开。", "下一步在国内在建工点用RTK实测数据再做一遍。"], 20, INK, line=1.15, after=7)
+
+    # 封底 --------------------------------------------------------------
+    p = page(None, "我的汇报完了，请各位专家批评指正。", full=(ASSET / "cover.jpg", "加州高铁美利坚大道立交竣工地形沙盘"))
+    p.text(0.7, 0.75, 11.5, 0.9, "汇报完毕，请各位专家批评指正", 38, INK, bold=True, name="致谢")
+    p.text(0.72, 1.85, 9.0, 0.75, ["蒋志伟　李邵岩", "安徽铁建工程有限公司"], 18, INK, line=1.25, name="作者单位")
 
     for pg in pages:
         pg.finish()
