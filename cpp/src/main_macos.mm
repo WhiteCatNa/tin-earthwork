@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -59,6 +60,20 @@ std::string sanitize_macos_project_stem(const std::string& raw) {
     while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
     if (out.empty()) out = "tin_project";
     return out;
+}
+
+bool is_project_json_path(const std::string& path) {
+    std::string lower = path;
+    for (char& ch : lower) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+    const auto ends_with = [](const std::string& s, const char* suf) {
+        const std::size_t n = std::strlen(suf);
+        return s.size() >= n && s.compare(s.size() - n, n, suf) == 0;
+    };
+    return ends_with(lower, ".tinproj.json") || ends_with(lower, ".json");
 }
 
 } // namespace
@@ -376,7 +391,12 @@ std::string sanitize_macos_project_stem(const std::string& raw) {
         if (!_demoFile.empty()) {
             std::error_code ec;
             if (std::filesystem::exists(std::filesystem::path(_demoFile), ec) && !ec) {
-                if (_cassApp->load_points_from_path(_demoFile)) {
+                if (is_project_json_path(_demoFile)) {
+                    if (_cassApp->load_project_from_path(_demoFile)) {
+                        _cassApp->zoom_extents();
+                        _cassApp->set_inspector_tab(2);
+                    }
+                } else if (_cassApp->load_points_from_path(_demoFile)) {
                     double target_h = 50.0;
                     if (!(_cassApp->min_z() < target_h && target_h < _cassApp->max_z())) {
                         target_h = std::round(_cassApp->avg_z() * 100.0) / 100.0;
@@ -517,6 +537,33 @@ std::string sanitize_macos_project_stem(const std::string& raw) {
         [commandBuffer presentDrawable:drawable];
         [commandBuffer commit];
     }
+}
+
+- (BOOL)application:(NSApplication*)sender openFile:(NSString*)filename {
+    (void)sender;
+    if (!filename || filename.length == 0) return NO;
+    const char* utf8 = [filename UTF8String];
+    if (!utf8 || !*utf8) return NO;
+    const std::string path(utf8);
+    if (!_cassApp) {
+        _demoFile = path;
+        return YES;
+    }
+    if (is_project_json_path(path)) {
+        if (_cassApp->load_project_from_path(path)) {
+            _cassApp->zoom_extents();
+            _cassApp->set_inspector_tab(2);
+            [self syncThemeAndWindowState];
+            return YES;
+        }
+        return NO;
+    }
+    if (_cassApp->load_points_from_path(path)) {
+        _cassApp->zoom_extents();
+        [self syncThemeAndWindowState];
+        return YES;
+    }
+    return NO;
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {

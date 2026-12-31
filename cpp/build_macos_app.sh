@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="$ROOT_DIR/cpp/build"
+BUILD_DIR="${TIN_BUILD_DIR:-$ROOT_DIR/cpp/build}"
 APP_NAME="TIN土方工作站.app"
 DIST_DIR="$ROOT_DIR/dist"
 APP_DIR="$DIST_DIR/$APP_NAME"

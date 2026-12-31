@@ -152,6 +152,21 @@ public:
     void set_corr_length(double corr_m) {
         corr_length_m_ = (std::isfinite(corr_m) && corr_m >= 0.0) ? corr_m : 0.0;
     }
+    void set_recommend_count(int n) {
+        recommend_count_ = std::clamp(n, 3, 20);
+    }
+    void set_screen_menu_visible(bool visible) { show_screen_menu_ = visible; }
+    bool screen_menu_visible() const { return show_screen_menu_; }
+    void set_soil_factors(double loose, double compact) {
+        if (std::isfinite(loose) && loose >= 0.1) project_.settings.soil_factors.loose = loose;
+        if (std::isfinite(compact) && compact >= 0.1) project_.settings.soil_factors.compact = compact;
+    }
+    void set_haul_grid(int cols, int rows) {
+        haul_cols_ = std::clamp(cols, 2, 8);
+        haul_rows_ = std::clamp(rows, 2, 8);
+    }
+    void set_bishop_params(const BishopSlopeParams& p) { bishop_params_ = p; }
+    const BishopSlopeParams& bishop_params() const { return bishop_params_; }
     void select_section(int idx);
     void clear_console_log() { console_lines_.clear(); }
     void set_tool_mode(CadToolMode mode);
@@ -167,6 +182,7 @@ public:
     const GradeOptimizationResult* grade_opt_result() const { return grade_opt_result_ ? &(*grade_opt_result_) : nullptr; }
     const SiteHealthReport* health_report() const { return health_report_ ? &(*health_report_) : nullptr; }
     const UncertaintyReport* uncertainty_report() const { return uncertainty_report_ ? &(*uncertainty_report_) : nullptr; }
+    const JacobianUncertaintyReport* jacobian_report() const { return jacobian_report_ ? &(*jacobian_report_) : nullptr; }
     const SignificanceReport* significance_report() const { return significance_report_ ? &(*significance_report_) : nullptr; }
     const ThinningResult* thinning_result() const { return thinning_result_ ? &(*thinning_result_) : nullptr; }
     const DrainageReport* drainage_report() const { return drainage_report_ ? &(*drainage_report_) : nullptr; }

@@ -39,3 +39,14 @@ docs/award_shanghai_bureau/
 docs/achievement_report/
 docs/paper/
 docs/paper_aes/
+docs/*.mp4
+docs/paper_cahsr/tile_cache/
+docs/paper_cahsr/scratch/
+docs/paper_cahsr/figures_1mb/
+docs/paper_cahsr/figures_rework_1mb/
+docs/paper_cahsr/ppt_assets/
+docs/paper_cahsr/*.png
+docs/paper_cahsr/public_data/*.npz
+docs/paper_cahsr/bench_cahsr_cpp
+docs/paper_cahsr/verify_tinproj_live
+docs/paper_cahsr/verify_tinproj_run

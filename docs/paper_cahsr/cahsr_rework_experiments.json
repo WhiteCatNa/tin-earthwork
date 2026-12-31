@@ -1,0 +1,421 @@
+{
+  "site": "California High-Speed Rail (CAHSR) CP1 — East American Avenue Grade Separation (Fresno County, CA)",
+  "crs": "EPSG:26911 (NAD83 / UTM zone 11N, NAVD88 meters)",
+  "cahsr_predicates": [
+    {
+      "epsilon": 0.001,
+      "n_triples": 2000,
+      "methods": {
+        "expanded": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 0.902666
+        },
+        "naive": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 0.674082
+        },
+        "centroid": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 1.622918
+        },
+        "robust": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 2.025084
+        }
+      }
+    },
+    {
+      "epsilon": 1e-05,
+      "n_triples": 2000,
+      "methods": {
+        "expanded": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 0.983082
+        },
+        "naive": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 0.683834
+        },
+        "centroid": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 1.48625
+        },
+        "robust": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 1.92425
+        }
+      }
+    },
+    {
+      "epsilon": 1e-07,
+      "n_triples": 2000,
+      "methods": {
+        "expanded": {
+          "flips": 1022,
+          "pct": 51.1,
+          "ns": 1.199584
+        },
+        "naive": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 0.835334
+        },
+        "centroid": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 2.716832
+        },
+        "robust": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 1.990334
+        }
+      }
+    },
+    {
+      "epsilon": 1e-09,
+      "n_triples": 2000,
+      "methods": {
+        "expanded": {
+          "flips": 1571,
+          "pct": 78.55,
+          "ns": 0.9445
+        },
+        "naive": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 0.711666
+        },
+        "centroid": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 1.456666
+        },
+        "robust": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 1.764666
+        }
+      }
+    },
+    {
+      "epsilon": 1e-11,
+      "n_triples": 2000,
+      "methods": {
+        "expanded": {
+          "flips": 1560,
+          "pct": 78.0,
+          "ns": 0.938
+        },
+        "naive": {
+          "flips": 495,
+          "pct": 24.75,
+          "ns": 0.723584
+        },
+        "centroid": {
+          "flips": 114,
+          "pct": 5.7,
+          "ns": 1.528834
+        },
+        "robust": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 2.5205
+        }
+      }
+    },
+    {
+      "epsilon": 1e-13,
+      "n_triples": 2000,
+      "methods": {
+        "expanded": {
+          "flips": 1541,
+          "pct": 77.05,
+          "ns": 0.999918
+        },
+        "naive": {
+          "flips": 497,
+          "pct": 24.85,
+          "ns": 0.733584
+        },
+        "centroid": {
+          "flips": 108,
+          "pct": 5.4,
+          "ns": 1.4015
+        },
+        "robust": {
+          "flips": 0,
+          "pct": 0.0,
+          "ns": 3.025584
+        }
+      }
+    }
+  ],
+  "cahsr_scaling": {
+    "triangulation": [
+      {
+        "n": 1000,
+        "n_triangles": 1984,
+        "cpp_median_ms": 0.216042,
+        "cpp_iqr_ms": 0.03322950000000002,
+        "cpp_rss_mb": 1.65625,
+        "qhull_median_ms": 1.38625,
+        "qhull_iqr_ms": 0.1905619999999999,
+        "qhull_rss_mb": 56.0312,
+        "speedup": 6.416576406439488,
+        "ram_ratio": 33.830158490566035,
+        "area_diff_ppm": 4.670351042858811e-09
+      },
+      {
+        "n": 5000,
+        "n_triangles": 9975,
+        "cpp_median_ms": 0.991209,
+        "cpp_iqr_ms": 0.14870799999999995,
+        "cpp_rss_mb": 2.078125,
+        "qhull_median_ms": 9.098875,
+        "qhull_iqr_ms": 0.2438955000000007,
+        "qhull_rss_mb": 60.8125,
+        "speedup": 9.179572622928161,
+        "ram_ratio": 29.263157894736842,
+        "area_diff_ppm": 1.2462813531823456e-09
+      },
+      {
+        "n": 10000,
+        "n_triangles": 19976,
+        "cpp_median_ms": 1.816042,
+        "cpp_iqr_ms": 0.035667000000000115,
+        "cpp_rss_mb": 2.5625,
+        "qhull_median_ms": 20.378042,
+        "qhull_iqr_ms": 0.5076254999999996,
+        "qhull_rss_mb": 65.2656,
+        "speedup": 11.221129247010808,
+        "ram_ratio": 25.469502439024392,
+        "area_diff_ppm": 8.890830285510691e-10
+      },
+      {
+        "n": 50000,
+        "n_triangles": 99971,
+        "cpp_median_ms": 9.440291,
+        "cpp_iqr_ms": 0.16949999999999932,
+        "cpp_rss_mb": 5.9375,
+        "qhull_median_ms": 248.423458,
+        "qhull_iqr_ms": 26.893541499999998,
+        "qhull_rss_mb": 110.7344,
+        "speedup": 26.315233079149785,
+        "ram_ratio": 18.650004210526316,
+        "area_diff_ppm": 8.880432362587309e-09
+      },
+      {
+        "n": 100000,
+        "n_triangles": 199962,
+        "cpp_median_ms": 23.428375,
+        "cpp_iqr_ms": 0.6964170000000003,
+        "cpp_rss_mb": 12.265625,
+        "qhull_median_ms": 685.606125,
+        "qhull_iqr_ms": 26.784354500000063,
+        "qhull_rss_mb": 164.5,
+        "speedup": 29.263921420072883,
+        "ram_ratio": 13.411464968152867,
+        "area_diff_ppm": 1.7938034590633003e-08
+      },
+      {
+        "n": 300000,
+        "n_triangles": 599960,
+        "cpp_median_ms": 69.9875,
+        "cpp_iqr_ms": 8.71635400000001,
+        "cpp_rss_mb": 37.125,
+        "qhull_median_ms": 2235.738167,
+        "qhull_iqr_ms": 301.9717085000002,
+        "qhull_rss_mb": 458.2812,
+        "speedup": 31.944821103768533,
+        "ram_ratio": 12.344274747474747,
+        "area_diff_ppm": 1.5450642730097484e-08
+      },
+      {
+        "n": 600000,
+        "n_triangles": 1199957,
+        "cpp_median_ms": 132.695,
+        "cpp_iqr_ms": 11.278082999999995,
+        "cpp_rss_mb": 70.28125,
+        "qhull_median_ms": 5913.068833,
+        "qhull_iqr_ms": 312.256707999999,
+        "qhull_rss_mb": 1135.75,
+        "speedup": 44.561353728475076,
+        "ram_ratio": 16.160071142730104,
+        "area_diff_ppm": 3.3834847240478535e-06
+      }
+    ],
+    "parallel_600k": [
+      {
+        "threads": 1,
+        "median_ms": 35.948375,
+        "max_volume_drift_m3": 0.0
+      },
+      {
+        "threads": 2,
+        "median_ms": 37.626,
+        "max_volume_drift_m3": 0.0
+      },
+      {
+        "threads": 4,
+        "median_ms": 28.0525,
+        "max_volume_drift_m3": 0.0
+      },
+      {
+        "threads": 8,
+        "median_ms": 28.57775,
+        "max_volume_drift_m3": 0.0
+      }
+    ]
+  },
+  "geomorphic_zones": {
+    "case_1B_zones": [
+      {
+        "zone": "平缓路堤顶与坑底主体区",
+        "area_m2": 24868.25,
+        "area_share_pct": 29.233549828077702,
+        "true_cut_m3": 87156.43101026394,
+        "true_fill_m3": 49642.63665921931,
+        "true_gross_m3": 136799.06766948325,
+        "tin": {
+          "abs_vol_err_m3": 2490.77508430498,
+          "err_pct": 1.8207544296448557
+        },
+        "grids": {
+          "grid_2m": {
+            "abs_vol_err_m3": 3025.6838072577666,
+            "err_pct": 2.2117722428986464
+          },
+          "grid_5m": {
+            "abs_vol_err_m3": 4260.964570282114,
+            "err_pct": 3.1147614109307544
+          },
+          "grid_10m": {
+            "abs_vol_err_m3": 8293.10499516192,
+            "err_pct": 6.062252569731455
+          },
+          "grid_20m": {
+            "abs_vol_err_m3": 21534.139125317008,
+            "err_pct": 15.741437052294168
+          }
+        }
+      },
+      {
+        "zone": "高路堤陡坡与深坑台阶区",
+        "area_m2": 26223.75,
+        "area_share_pct": 30.826990331207572,
+        "true_cut_m3": 45739.72696171004,
+        "true_fill_m3": 69844.1215645108,
+        "true_gross_m3": 115583.84852622084,
+        "tin": {
+          "abs_vol_err_m3": 2237.9503418164386,
+          "err_pct": 1.9362137273952658
+        },
+        "grids": {
+          "grid_2m": {
+            "abs_vol_err_m3": 3233.205847644065,
+            "err_pct": 2.797281704035486
+          },
+          "grid_5m": {
+            "abs_vol_err_m3": 4227.005093542692,
+            "err_pct": 3.6570897642188926
+          },
+          "grid_10m": {
+            "abs_vol_err_m3": 6483.725670222149,
+            "err_pct": 5.609542987964517
+          },
+          "grid_20m": {
+            "abs_vol_err_m3": 13245.93817004581,
+            "err_pct": 11.460025201566891
+          }
+        }
+      },
+      {
+        "zone": "零线过渡、边沟与凹边界带",
+        "area_m2": 33975.5,
+        "area_share_pct": 39.939459840714726,
+        "true_cut_m3": 13353.770462169996,
+        "true_fill_m3": 6059.57983962399,
+        "true_gross_m3": 19413.350301793987,
+        "tin": {
+          "abs_vol_err_m3": 1456.848662849624,
+          "err_pct": 7.504364986990404
+        },
+        "grids": {
+          "grid_2m": {
+            "abs_vol_err_m3": 3610.0735626546475,
+            "err_pct": 18.595829707564906
+          },
+          "grid_5m": {
+            "abs_vol_err_m3": 3312.3275816095193,
+            "err_pct": 17.062112052361343
+          },
+          "grid_10m": {
+            "abs_vol_err_m3": 3774.0089211762697,
+            "err_pct": 19.440276214598125
+          },
+          "grid_20m": {
+            "abs_vol_err_m3": 14278.73968978509,
+            "err_pct": 73.55113603686219
+          }
+        }
+      }
+    ]
+  },
+  "feature_guided_convergence": [
+    {
+      "n": 200,
+      "h": 20.62461347751024,
+      "breakline_tin_err_pct": 4.469140196689785,
+      "uniform_tin_err_pct": 6.560415187283107,
+      "grid_5m_err_pct": 12.966568358365313,
+      "grid_10m_err_pct": 13.826642494482144,
+      "grid_20m_err_pct": 17.580652387665545
+    },
+    {
+      "n": 400,
+      "h": 14.583804049298953,
+      "breakline_tin_err_pct": 2.6712805873771512,
+      "uniform_tin_err_pct": 4.516805974577382,
+      "grid_5m_err_pct": 8.304651515247537,
+      "grid_10m_err_pct": 9.011440613381993,
+      "grid_20m_err_pct": 12.40357408285854
+    },
+    {
+      "n": 800,
+      "h": 10.31230673875512,
+      "breakline_tin_err_pct": 1.297837289048146,
+      "uniform_tin_err_pct": 2.4842383070320784,
+      "grid_5m_err_pct": 4.797018343341118,
+      "grid_10m_err_pct": 5.707034100274463,
+      "grid_20m_err_pct": 9.600242777165452
+    },
+    {
+      "n": 1600,
+      "h": 7.291902024649477,
+      "breakline_tin_err_pct": 0.5880235036384702,
+      "uniform_tin_err_pct": 1.2091283832069966,
+      "grid_5m_err_pct": 2.7572902842818645,
+      "grid_10m_err_pct": 3.8919928778752224,
+      "grid_20m_err_pct": 8.106980498246445
+    },
+    {
+      "n": 3200,
+      "h": 5.15615336937756,
+      "breakline_tin_err_pct": 0.23964913965854237,
+      "uniform_tin_err_pct": 0.6798631526042783,
+      "grid_5m_err_pct": 1.8971355499195972,
+      "grid_10m_err_pct": 3.1003149148818903,
+      "grid_20m_err_pct": 7.800452165705119
+    }
+  ],
+  "elapsed_seconds": 53.386318208999
+}
