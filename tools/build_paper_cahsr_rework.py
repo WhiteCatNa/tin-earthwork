@@ -356,7 +356,7 @@ def build_doc_data() -> Dict[str, Any]:
         {
             "type": "table", "id": "表4", "title": "构网用时与峰值内存",
             "headers": ["测点数", "本文\n（ms）", "Qhull\n（ms）", "加速比", "本文内存\n（MB）", "Qhull内存\n（MB）", "x86复测\n加速比"],
-            "rows": t4_rows, "col_ws": [1306, 1100, 1200, 1100, 1200, 1200, 1200], "size": 18, "note": "",
+            "rows": t4_rows, "col_ws": [1306, 1100, 1200, 1100, 1200, 1200, 1200], "size": 18, "left_cols": [], "note": "",
         },
 
         H2("4.5 高程基准与观测误差的影响"),
@@ -384,7 +384,7 @@ def build_doc_data() -> Dict[str, Any]:
         {
             "type": "table", "id": "表6", "title": "20万点抽稀结果（3组平均）",
             "headers": ["容差\n（m）", "抽稀方法", "保留率\n（%）", "挖方偏差\n（%）", "填方偏差\n（%）", "最大残差\n（m）"],
-            "rows": t6_rows, "col_ws": [1106, 2200, 1250, 1250, 1250, 1250], "size": 18, "left_cols": [0, 1], "rule_before": [2, 4],
+            "rows": t6_rows, "col_ws": [1106, 2200, 1250, 1250, 1250, 1250], "size": 18, "left_cols": [1], "rule_before": [2, 4],
             "note": "注：方量偏差相对于20万点全部参与计算的结果。",
         },
 
@@ -439,8 +439,8 @@ def protect_nobreak_docx(text: str) -> str:
     text = group_digits(text)
     for tok in _NOBREAK_TOKENS:
         if tok in text:
-            text = text.replace(tok, tok.replace(" ", "\u00a0").replace("-", "\u2060-\u2060"))
-    text = re.sub(r"(?<=\d)-(?=\d+\])", "\u2060-\u2060", text)
+            text = text.replace(tok, tok.replace(" ", "\u00a0"))
+    text = re.sub(r"(?<=\d)-(?=\d+\])", "\u2011", text)
     return re.sub(r"(?<=[\d⁰¹²³⁴⁵⁶⁷⁸⁹]) (?=(?:mm|cm|km|ms|GB|MB|m³|m²|m(?![A-Za-z])))", "\u00a0", text)
 
 
@@ -466,7 +466,7 @@ def make_runs(
 ) -> str:
     text = protect_nobreak_docx(text)
     pattern = (
-        r"(‹[^›]+›|h\u0302_IDW|h\u0304_c|h\u0302|h\u0304|\[\d+(?:[\-,—\u2060]+\d+)*\]|"
+        r"(‹[^›]+›|h\u0302_IDW|h\u0304_c|h\u0302|h\u0304|\[\d+(?:[\-,—\u2011]+\d+)*\]|"
         + SUB_RUN + "|" + SUP_RUN
         + r"|(?<![A-Za-z0-9_])(?:[A-Za-zΔγσεαwℝ∑Σ])\^\{[^}]+\}"
         + r"|(?<![A-Za-z0-9_])(?:det|[A-Za-zΔγσεαδΩwZEVBNLsqugITBRdκσ∑ΣC])\s*_\{[^}]+\}"
@@ -489,7 +489,19 @@ def make_runs(
             f'<w:color w:val="{c}"/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/>'
             f"{hl_xml}{v_xml}</w:rPr>"
         )
-        out.append(f'<w:r>{rpr}<w:t xml:space="preserve">{xml_esc(val)}</w:t></w:r>')
+        # 弯引号按中文全角显示；\u2011、\t 换成 Word 自带的不间断连字符和制表符
+        for part in re.split(r"([“”‘’]|\u2011|\t)", val):
+            if not part:
+                continue
+            if part in "“”‘’":
+                zh = rpr.replace(f'w:ascii="{font_en}" w:hAnsi="{font_en}"', f'w:hint="eastAsia" w:ascii="{font_zh}" w:hAnsi="{font_zh}"')
+                out.append(f"<w:r>{zh}<w:t>{part}</w:t></w:r>")
+            elif part == "\u2011":
+                out.append(f"<w:r>{rpr}<w:noBreakHyphen/></w:r>")
+            elif part == "\t":
+                out.append(f"<w:r>{rpr}<w:tab/></w:r>")
+            else:
+                out.append(f'<w:r>{rpr}<w:t xml:space="preserve">{xml_esc(part)}</w:t></w:r>')
 
     for index, tok in enumerate(tokens):
         if not tok:
@@ -520,17 +532,17 @@ def make_runs(
             emit(tok.translate(SUBSCRIPT), bold=base_bold, vert="subscript")
         elif ord(tok[0]) in SUPERSCRIPT:
             emit(tok.translate(SUPERSCRIPT), bold=base_bold, vert="superscript")
-        elif format_citations and re.fullmatch(r"\[\d+(?:[\-,—\u2060]+\d+)*\]", tok):
-            emit(tok, bold=base_bold, vert="superscript", sz=max(14, size_hp - 4))
+        elif format_citations and re.fullmatch(r"\[\d+(?:[\-,—\u2011]+\d+)*\]", tok):
+            emit(tok, bold=base_bold, vert="superscript")
         elif "^{" in tok and tok.endswith("}"):
             bp, sp = tok.split("^{", 1)
             emit(bp, bold=base_bold, italic=(bp not in ("ℝ", "∑", "Σ", "Ω")))
-            emit(sp[:-1].replace("-", "−"), bold=base_bold, vert="superscript", sz=max(14, size_hp - 4))
+            emit(sp[:-1].replace("-", "−"), bold=base_bold, vert="superscript")
         elif "_" in tok:
             bp, sp = tok.split("_", 1)
             bp = bp.strip()
             emit(bp, bold=base_bold, italic=(bp not in ("det", "ℝ", "∑", "Σ", "Ω")))
-            emit(sp.strip("{}").replace("-", "−"), bold=base_bold, vert="subscript", sz=max(14, size_hp - 4))
+            emit(sp.strip("{}").replace("-", "−"), bold=base_bold, vert="subscript")
         else:
             emit(tok, bold=base_bold)
     return "".join(out)
@@ -540,7 +552,7 @@ def make_para(
     runs_xml: str, *, align: str = "both", first_line_chars: int = 0, first_line_twips: int = 0,
     left_twips: int = 0, hanging_twips: int = 0, before_twips: int = 0, after_twips: int = 0,
     line: int = 360, line_rule: str = "auto", keep_next: bool = False, keep_lines: bool = False,
-    style: str = "", grid: bool = False,
+    style: str = "", grid: bool = False, mark_hp: int = 0,
 ) -> str:
     ppr = ["<w:pPr>"]
     if style:
@@ -564,7 +576,9 @@ def make_para(
             ind_attrs.append(f'w:firstLineChars="{first_line_chars}"')
     if ind_attrs:
         ppr.append(f'<w:ind {" ".join(ind_attrs)}/>')
-    ppr.append(f'<w:jc w:val="{align}"/></w:pPr>')
+    first_sz = re.search(r'<w:sz w:val="(\d+)"/>', runs_xml)
+    hp = mark_hp or (int(first_sz.group(1)) if first_sz else 24)
+    ppr.append(f'<w:jc w:val="{align}"/><w:rPr><w:sz w:val="{hp}"/><w:szCs w:val="{hp}"/></w:rPr></w:pPr>')
     return f"<w:p>{''.join(ppr)}{runs_xml}</w:p>"
 
 
@@ -647,8 +661,8 @@ def make_equation(eq_html: str, eq_num: str) -> str:
     w_pad, w_eq, w_num = 640, 7026, 640
     eq_paras = []
     for ln in eq_html.split("<br/>"):
-        node = ET.fromstring("<math>" + html.unescape(ln).replace("\u2002", "   ") + "</math>")
-        math_xml = '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">' + word_math(node, sz=22) + "</m:oMath>"
+        node = ET.fromstring("<math>" + html.unescape(ln).replace("\u2002", "\u2003") + "</math>")
+        math_xml = '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">' + word_math(node, sz=24) + "</m:oMath>"
         eq_paras.append(f'<w:p><w:pPr><w:snapToGrid w:val="0"/><w:spacing w:before="30" w:after="30" w:line="270" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>{math_xml}</w:p>')
     r_eq = "".join(eq_paras)
     r_num = make_runs(eq_num, font_zh="宋体", font_en="Times New Roman", size_hp=24)
@@ -656,7 +670,7 @@ def make_equation(eq_html: str, eq_num: str) -> str:
     <w:tbl>
       <w:tblPr>
         <w:tblW w:w="{w_pad + w_eq + w_num}" w:type="dxa"/><w:tblLayout w:type="fixed"/>
-                <w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/></w:tblCellMar>
+                <w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
       </w:tblPr>
       <w:tblGrid><w:gridCol w:w="{w_pad}"/><w:gridCol w:w="{w_eq}"/><w:gridCol w:w="{w_num}"/></w:tblGrid>
       <w:tr><w:trPr><w:cantSplit/></w:trPr>
@@ -678,13 +692,14 @@ def make_three_line_table(blk: Dict[str, Any]) -> str:
     left_cols = blk.get("left_cols", [0])
 
     def cell(text: str, width: int, *, span: int = 1, top: int = 0, bottom: int = 0, align: str = "center",
-             bold: bool = False, keep: bool = True, color: str = "000000") -> str:
+             bold: bool = False, keep: bool = True, color: str = "000000", vmerge: str = "") -> str:
         span_xml = f'<w:gridSpan w:val="{span}"/>' if span > 1 else ""
+        span_xml += {"start": '<w:vMerge w:val="restart"/>', "on": "<w:vMerge/>"}.get(vmerge, "")
         edges = ""
         for name, sz in (("top", top), ("left", 0), ("bottom", bottom), ("right", 0)):
             edges += f'<w:{name} w:val="single" w:sz="{sz}" w:space="0" w:color="{color}"/>' if sz else f'<w:{name} w:val="nil"/>'
         paras = "".join(
-            make_para(make_runs(ln, size_hp=sz_hp, base_bold=bold), align=align, line=240, keep_next=keep)
+            make_para(make_runs(ln, size_hp=sz_hp, base_bold=bold), align=align, line=240, keep_next=keep, mark_hp=sz_hp)
             for ln in text.split("\n")
         )
         return (
@@ -693,15 +708,19 @@ def make_three_line_table(blk: Dict[str, Any]) -> str:
         )
 
     trs: List[str] = []
+    merged = [headers[sum(n for _, n in groups[:i])] for i, (t, _) in enumerate(groups) if not t] if groups else []
     if groups:
         cells, k = [], 0
         for text, span in groups:
-            cells.append(cell(text, sum(col_ws[k:k + span]), span=span, top=12, bottom=4 if text else 0, bold=True))
+            cells.append(cell(text or headers[k], sum(col_ws[k:k + span]), span=span, top=12, bottom=4 if text else 6, bold=True, vmerge="" if text else "start"))
             k += span
         trs.append(f'<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>{"".join(cells)}</w:tr>')
     trs.append(
         '<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>'
-        + "".join(cell(h, w, top=0 if groups else 12, bottom=6, bold=True) for h, w in zip(headers, col_ws))
+        + "".join(
+            cell("" if h in merged else h, w, top=0 if groups else 12, bottom=6, bold=True, vmerge="on" if h in merged else "")
+            for h, w in zip(headers, col_ws)
+        )
         + "</w:tr>"
     )
     for r_i, row in enumerate(rows):
@@ -783,9 +802,9 @@ def export_standard_docx(doc: Dict[str, Any]) -> None:
     for blk in doc["sections"]:
         t = blk["type"]
         if t == "h1":
-            body.append(make_para(make_runs(blk["text"], font_zh="黑体", size_hp=28, base_bold=True), style="Heading1", align="left", before_twips=180, after_twips=60, keep_next=True))
+            body.append(make_para(make_runs(blk["text"], font_zh="黑体", font_en="黑体", size_hp=28), style="Heading1", align="left", before_twips=180, after_twips=60, keep_next=True))
         elif t == "h2":
-            body.append(make_para(make_runs(blk["text"], font_zh="黑体", size_hp=24, base_bold=True), style="Heading2", align="left", before_twips=120, after_twips=40, keep_next=True))
+            body.append(make_para(make_runs(blk["text"], font_zh="黑体", font_en="黑体", size_hp=24), style="Heading2", align="left", before_twips=120, after_twips=40, keep_next=True))
         elif t == "p":
             body.append(make_para(make_runs(blk["text"], font_zh="宋体", size_hp=24), align="both", first_line_twips=480, first_line_chars=200, grid=True))
         elif t == "eq":
@@ -808,9 +827,9 @@ def export_standard_docx(doc: Dict[str, Any]) -> None:
             docpr_id += 1
             body.append(make_para(make_runs(f"{blk['id']}  {blk['title']}", font_zh="楷体", size_hp=21), style="Caption", align="center", before_twips=20, after_twips=140, line=300))
 
-    body.append(make_para(make_runs("参考文献", font_zh="黑体", size_hp=28, base_bold=True), style="Heading1", align="left", before_twips=200, after_twips=80, keep_next=True))
+    body.append(make_para(make_runs("参考文献", font_zh="黑体", font_en="黑体", size_hp=28), style="Heading1", align="left", before_twips=200, after_twips=80, keep_next=True))
     for ref in doc["refs"]:
-        body.append(make_para(make_runs(ref, font_zh="楷体", size_hp=21, format_citations=False), align="both", left_twips=420, hanging_twips=420, after_twips=20, line=285, keep_lines=True))
+        body.append(make_para(make_runs(re.sub(r"^(\[\d+\])\s*", "\\1\t", ref), font_zh="楷体", size_hp=21, format_citations=False), align="left", left_twips=420, hanging_twips=420, after_twips=20, line=285, keep_lines=True))
 
     sect_pr = '<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1800" w:right="1800" w:header="851" w:footer="992" w:gutter="0"/><w:cols w:space="425"/><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>'
     document_xml = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{"".join(body)}{sect_pr}</w:body></w:document>'
@@ -824,20 +843,41 @@ def export_standard_docx(doc: Dict[str, Any]) -> None:
 
     named_styles = (
         pstyle("Title", "Title", "方正小标宋简体", 32)
-        + pstyle("Heading1", "heading 1", "黑体", 28, True, 0)
-        + pstyle("Heading2", "heading 2", "黑体", 24, True, 1)
+        + pstyle("Heading1", "heading 1", "黑体", 28, False, 0)
+        + pstyle("Heading2", "heading 2", "黑体", 24, False, 1)
         + pstyle("Caption", "caption", "楷体", 21)
     )
-    styles_xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="宋体" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>' + named_styles + '</w:styles>'
-    footer_xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="21"/><w:color w:val="222222"/></w:rPr><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>'
+    styles_xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="宋体" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:widowControl w:val="0"/></w:pPr></w:style>' + named_styles + '</w:styles>'
+    rp = '<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>'
+    footer_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f'<w:p><w:pPr><w:snapToGrid w:val="0"/><w:jc w:val="center"/>{rp}</w:pPr><w:r>{rp}<w:fldChar w:fldCharType="begin"/></w:r><w:r>{rp}<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
+        f'<w:r>{rp}<w:fldChar w:fldCharType="separate"/></w:r><w:r>{rp}<w:t>1</w:t></w:r><w:r>{rp}<w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>'
+    )
+    # 文档设置：按 Word 2013 以上版式打开（不进兼容模式）；行首禁则加入“[”，引文号不会单独落到下一行
+    after = "$([{£¥·‘“〈《「『【〔〖〝﹙﹛﹝＄（．［｛￡￥"
+    before = "[!%),.:;>?]}¢¨°·ˇˉ―‖’”…‰′″›℃∶、。〃〉》」』】〕〗〞︶︺︾﹀﹄﹚﹜﹞！＂％＇），．：；？］｀｜｝～￠"
+    settings_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:zoom w:percent="100"/><w:bordersDoNotSurroundHeader/><w:bordersDoNotSurroundFooter/><w:defaultTabStop w:val="420"/><w:drawingGridVerticalSpacing w:val="156"/>'
+        '<w:characterSpacingControl w:val="compressPunctuation"/>'
+        f'<w:noLineBreaksAfter w:lang="zh-CN" w:val="{xml_esc(after)}"/><w:noLineBreaksBefore w:lang="zh-CN" w:val="{xml_esc(before)}"/>'
+        '<w:compat><w:spaceForUL/><w:balanceSingleByteDoubleByteWidth/><w:doNotLeaveBackslashAlone/><w:ulTrailSpace/><w:doNotExpandShiftReturn/><w:adjustLineHeightInTable/><w:useFELayout/>'
+        '<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>'
+        '<w:compatSetting w:name="overrideTableStyleFontSizeAndJustification" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/>'
+        '<w:compatSetting w:name="enableOpenTypeFeatures" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/>'
+        '<w:compatSetting w:name="doNotFlipMirrorIndents" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/></w:compat>'
+        '<w:themeFontLang w:val="en-US" w:eastAsia="zh-CN"/></w:settings>'
+    )
 
     rels = [
         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>',
         '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>',
+        '<Relationship Id="rIdSet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>',
     ] + [f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/{mname}"/>' for rid, mname, _ in media]
     doc_rels_xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(rels) + "</Relationships>"
     root_rels_xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>'
-    ct_xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>'
+    ct_xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>'
 
     core_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">'
@@ -853,6 +893,7 @@ def export_standard_docx(doc: Dict[str, Any]) -> None:
             zf.writestr("word/document.xml", document_xml)
             zf.writestr("word/styles.xml", styles_xml)
             zf.writestr("word/footer1.xml", footer_xml)
+            zf.writestr("word/settings.xml", settings_xml)
             zf.writestr("word/_rels/document.xml.rels", doc_rels_xml)
             for _, mname, src in media:
                 zf.write(src, f"word/media/{mname}", compress_type=zipfile.ZIP_STORED)
@@ -885,8 +926,9 @@ def verify_docx(doc: Dict[str, Any]) -> None:
         assert xml_str.count('<w:gridCol w:w="7026"/>') == 8
 
     w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-    txt = "\n".join("".join(t.text or "" for t in p.iter(f"{w}t")) for p in ET.fromstring(xml_str).iter(f"{w}p"))
-    txt_norm = txt.replace("\u2060", "").replace("\u00a0", " ")
+    txt = "\n".join("".join("-" if t.tag == f"{w}noBreakHyphen" else (t.text or "") for t in p.iter() if t.tag in (f"{w}t", f"{w}noBreakHyphen")) for p in ET.fromstring(xml_str).iter(f"{w}p"))
+    assert "\u2060" not in txt, "不可见连接符在部分字体下会显示成方框"
+    txt_norm = txt.replace("\u00a0", " ")
     forbidden = [
         "log2", "六安电厂", "芜铜线", "卡洪山口", "Cajon Pass",
         "0.00%", "0.000", "0.00 m", "5.00%", "100.0%", "第一性", "剥离", "不可约",

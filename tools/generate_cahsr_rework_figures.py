@@ -118,7 +118,7 @@ def fig2() -> None:
     k = full.width / 3200
     a = a.crop([int(v * k) for v in (372, 360, 2350, 1518)])
     b = b.crop([int(v * k) for v in (372, 430, 2350, 1518)])
-    W, w = 12.25, 6.0  # 整幅宽、下排单幅宽（cm），居中排
+    W, w = 14.6, 7.2  # 整幅宽、下排单幅宽（cm），居中排
     x0 = (14.6 - W) / 2
     H = W * full.height / full.width + 0.7 + w * a.height / a.width + 0.75
     fig = plt.figure(figsize=(WIDTH, H * CM))
