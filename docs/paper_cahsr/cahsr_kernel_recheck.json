@@ -1,0 +1,164 @@
+{
+ "machine": "x86_64",
+ "system": "Linux",
+ "predicates": [
+  {
+   "epsilon": 0.001,
+   "n_triples": 2000,
+   "methods": {
+    "expanded": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "naive": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "centroid": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "robust": {
+     "flips": 0,
+     "pct": 0.0
+    }
+   }
+  },
+  {
+   "epsilon": 1e-05,
+   "n_triples": 2000,
+   "methods": {
+    "expanded": {
+     "flips": 56,
+     "pct": 2.8000000000000003
+    },
+    "naive": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "centroid": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "robust": {
+     "flips": 0,
+     "pct": 0.0
+    }
+   }
+  },
+  {
+   "epsilon": 1e-07,
+   "n_triples": 2000,
+   "methods": {
+    "expanded": {
+     "flips": 1508,
+     "pct": 75.4
+    },
+    "naive": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "centroid": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "robust": {
+     "flips": 0,
+     "pct": 0.0
+    }
+   }
+  },
+  {
+   "epsilon": 1e-09,
+   "n_triples": 2000,
+   "methods": {
+    "expanded": {
+     "flips": 1686,
+     "pct": 84.3
+    },
+    "naive": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "centroid": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "robust": {
+     "flips": 0,
+     "pct": 0.0
+    }
+   }
+  },
+  {
+   "epsilon": 1e-11,
+   "n_triples": 2000,
+   "methods": {
+    "expanded": {
+     "flips": 1151,
+     "pct": 57.550000000000004
+    },
+    "naive": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "centroid": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "robust": {
+     "flips": 0,
+     "pct": 0.0
+    }
+   }
+  },
+  {
+   "epsilon": 1e-13,
+   "n_triples": 2000,
+   "methods": {
+    "expanded": {
+     "flips": 1156,
+     "pct": 57.8
+    },
+    "naive": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "centroid": {
+     "flips": 0,
+     "pct": 0.0
+    },
+    "robust": {
+     "flips": 0,
+     "pct": 0.0
+    }
+   }
+  }
+ ],
+ "meshing": [
+  {
+   "n": 1000,
+   "cpp_ms": 0.259035,
+   "qhull_ms": 2.309784,
+   "speedup": 8.916879958306792
+  },
+  {
+   "n": 10000,
+   "cpp_ms": 2.426855,
+   "qhull_ms": 38.167227,
+   "speedup": 15.727032311365942
+  },
+  {
+   "n": 100000,
+   "cpp_ms": 35.628617,
+   "qhull_ms": 1304.520378,
+   "speedup": 36.614398420236185
+  },
+  {
+   "n": 600000,
+   "cpp_ms": 187.931442,
+   "qhull_ms": 11080.306003,
+   "speedup": 58.959298588258584
+  }
+ ]
+}
